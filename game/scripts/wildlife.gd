@@ -29,6 +29,7 @@ var _base_scale: Vector2 = Vector2.ONE
 var _base_tint: Color = Color.WHITE
 var _hit_flash_timer: float = 0.0
 var _target_h: float = 38.0
+var _sim_accum: float = 0.0
 
 @onready var sprite: Sprite2D = $Sprite2D
 @onready var shadow: ColorRect = $Shadow
@@ -41,6 +42,7 @@ func setup(p_controller: Node, p_species: String, start_pos: Vector2, hp_scale: 
 	species = p_species
 	position = start_pos
 	is_elite = p_elite
+	_sim_accum = randf_range(0.0, 0.05)
 
 	var eff_dmg_scale := hp_scale if dmg_scale < 0.0 else dmg_scale
 	var edef: Dictionary = GameData.ENEMY_DEFS.get(species, GameData.ENEMY_DEFS["boar"])
@@ -179,6 +181,14 @@ func _process(delta: float) -> void:
 	var dt: float = delta * controller.time_scale
 	if dt <= 0.0:
 		return
+	_sim_accum += dt
+	var interval := 0.1
+	if not controller.is_near_camera(position):
+		interval = 0.3
+	if _sim_accum < interval:
+		return
+	dt = _sim_accum
+	_sim_accum = 0.0
 
 	if slow_timer > 0.0:
 		slow_timer -= dt
@@ -240,7 +250,8 @@ func _process(delta: float) -> void:
 	var dist := dir.length()
 	var cur_range := 30.0 if target_unit != null else attack_range
 	if dist > cur_range:
-		position += (dir / dist) * move_speed * eff_dt
+		var step := minf(dist - cur_range, move_speed * eff_dt)
+		position += (dir / dist) * step
 		if sprite != null:
 			sprite.flip_h = dir.x < 0.0
 			if _use_sheet:
@@ -265,7 +276,7 @@ func _process(delta: float) -> void:
 					sprite.frame = _anim_frame
 		attack_timer += eff_dt
 		if attack_timer >= attack_cooldown:
-			attack_timer = 0.0
+			attack_timer -= attack_cooldown
 			if target_unit != null and is_instance_valid(target_unit) and target_unit.has_method("take_damage"):
 				target_unit.take_damage(attack_damage, "被荒野敌袭重伤")
 			elif bld_id != -1:

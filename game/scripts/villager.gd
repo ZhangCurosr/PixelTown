@@ -152,6 +152,9 @@ func setup(p_controller: Node, p_name: String, start_pos: Vector2, p_trait_id: S
 	faith_need = randf_range(74.0, 90.0)
 	energy = randf_range(85.0, 100.0)
 	hp = max_hp
+	idle_timer = randf_range(0.2, 0.9)
+	_threat_cache_timer = randf_range(0.0, 0.18)
+	_sim_accum = randf_range(0.0, 0.05)
 	_refresh_appearance()
 	_refresh_name_label()
 
@@ -273,6 +276,10 @@ var _hit_flash_timer: float = 0.0
 var _status_col: Color = Color.TRANSPARENT
 var _warmth_check_timer: float = 0.0
 var _has_warmth_cached: bool = true
+var _threat_cache_timer: float = 0.0
+var _cached_near_enemy: Node2D = null
+var _needs_accum: float = 0.0
+var _sim_accum: float = 0.0
 
 
 func take_damage(amount: float, cause: String = "重伤", flash: bool = true) -> void:
@@ -336,16 +343,30 @@ func _process(delta: float) -> void:
 	var sim_dt: float = delta * controller.time_scale
 	if sim_dt <= 0.0:
 		return
+	_sim_accum += sim_dt
+	var interval := 0.05
+	if is_hiding:
+		interval = 0.4
+	elif not controller.is_near_camera(position):
+		interval = 0.2
+	if _sim_accum < interval:
+		return
+	var step_dt := _sim_accum
+	_sim_accum = 0.0
 
 	if _hit_flash_timer > 0.0:
-		_hit_flash_timer -= sim_dt
+		_hit_flash_timer -= step_dt
 		if _hit_flash_timer <= 0.0 and sprite != null:
 			sprite.modulate = Color.WHITE
 
-	_tick_needs(sim_dt)
+	_needs_accum += step_dt
+	if _needs_accum >= 0.1:
+		var ndt := _needs_accum
+		_needs_accum = 0.0
+		_tick_needs(ndt)
 	if is_dead:
 		return
-	_tick_ai(sim_dt)
+	_tick_ai(step_dt)
 
 
 func _tick_needs(dt: float) -> void:
@@ -504,6 +525,14 @@ func _exit_hiding_to_work() -> void:
 		_set_status("")
 
 
+func _refresh_threat_cache(force: bool, dt: float) -> Node2D:
+	_threat_cache_timer -= dt
+	if force or _threat_cache_timer <= 0.0 or (_cached_near_enemy != null and (not is_instance_valid(_cached_near_enemy) or _cached_near_enemy.is_queued_for_deletion())):
+		_threat_cache_timer = randf_range(0.18, 0.28)
+		_cached_near_enemy = controller.find_nearest_enemy(position, 360.0)
+	return _cached_near_enemy
+
+
 func _tick_ai(dt: float) -> void:
 	var speed_mult: float = controller.get_villager_speed_mult() * get_bond_speed_mult()
 	if is_sick or hunger < 15.0 or thirst < 15.0:
@@ -511,7 +540,9 @@ func _tick_ai(dt: float) -> void:
 	var is_moving := false
 
 	# Priority threat check: regular villagers NEVER fight enemies — they immediately flee to shelter!
-	var near_enemy: Node2D = controller.find_nearest_enemy(position, 360.0)
+	var near_enemy: Node2D = _cached_near_enemy
+	if not is_hiding:
+		near_enemy = _refresh_threat_cache(false, dt)
 	var threat_active: bool = (near_enemy != null) or controller.is_threat_active()
 	if threat_active and state != State.FLEEING and state != State.HIDING:
 		_start_fleeing(near_enemy)
@@ -543,7 +574,7 @@ func _tick_ai(dt: float) -> void:
 								if perp.dot(move_dir) < 0.0:
 									perp = -perp
 								move_dir = (away * 0.65 + perp * 0.55 + move_dir * 0.35).normalized()
-					position += move_dir * move_speed * dt * speed_mult * 1.45
+					position += move_dir * minf(dist_s - 24.0, move_speed * dt * speed_mult * 1.45)
 					if sprite != null and absf(move_dir.x) > 0.05:
 						sprite.flip_h = move_dir.x < 0.0
 					is_moving = true
@@ -624,7 +655,7 @@ func _tick_ai(dt: float) -> void:
 				else:
 					work_timer += dt
 					if work_timer >= 0.9:
-						work_timer = 0.0
+						work_timer -= 0.9
 						controller.extinguish_building(target_building_id, true)
 						state = State.IDLE
 						_set_status("")
@@ -644,7 +675,7 @@ func _tick_ai(dt: float) -> void:
 					if sprite != null:
 						sprite.rotation = sin(work_timer * 18.0) * 0.14
 					if work_timer >= 1.1 / controller.get_gather_speed_mult():
-						work_timer = 0.0
+						work_timer -= 1.1 / controller.get_gather_speed_mult()
 						if sprite != null:
 							sprite.rotation = 0.0
 						if not controller.villager_repair_building(target_building_id):
@@ -688,7 +719,7 @@ func _tick_ai(dt: float) -> void:
 					if sprite != null:
 						sprite.rotation = sin(work_timer * 18.0) * 0.14
 					if work_timer >= 1.55 / (controller.get_gather_speed_mult() * get_bond_speed_mult()):
-						work_timer = 0.0
+						work_timer -= 1.55 / (controller.get_gather_speed_mult() * get_bond_speed_mult())
 						if sprite != null:
 							sprite.rotation = 0.0
 						var harvested: Dictionary = controller.harvest_resource_node(target_node_id, 4)
@@ -714,7 +745,7 @@ func _tick_ai(dt: float) -> void:
 				sprite.rotation = 0.0
 			idle_timer -= dt
 			if idle_timer <= 0.0:
-				idle_timer = 0.35
+				idle_timer = randf_range(0.25, 0.45)
 				_pick_next_task()
 			elif state == State.MOVING:
 				if position.distance_to(target_pos) > 8.0:
@@ -723,12 +754,13 @@ func _tick_ai(dt: float) -> void:
 				else:
 					state = State.IDLE
 
-	_animate(dt, is_moving)
+	if not is_hiding:
+		_animate(dt, is_moving)
 
 
 func _pick_next_task() -> void:
 	# 0. Safety first: if any threat is active, flee to shelter immediately (never fight!)
-	var near_enemy: Node2D = controller.find_nearest_enemy(position, 360.0)
+	var near_enemy: Node2D = _refresh_threat_cache(true, 0.0)
 	if near_enemy != null or controller.is_threat_active():
 		_start_fleeing(near_enemy)
 		return

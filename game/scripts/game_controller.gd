@@ -102,6 +102,9 @@ var specialty_crops: Dictionary = {
 var active_commissions: Array[Dictionary] = []
 var next_commission_id: int = 1
 var heart_particles: Array[Dictionary] = []
+var _float_labels: Array[Label] = []
+var _float_ages: Array[float] = []
+var _float_cursor := 0
 
 # Territory Prestige & Noble Rank Progression
 var noble_rank_index: int = 0
@@ -165,6 +168,10 @@ var chunk_resource_ids: Dictionary = {} # Vector2i -> Array[int]
 var _active_res_chunks: Dictionary = {} # Vector2i -> true
 var _last_vis_chunk_rect: Rect2i = Rect2i(999999, 999999, 0, 0)
 var _unlocked_res_ids: Array[int] = []
+var _unlocked_res_chunks: Dictionary = {} # Vector2i -> Array[int]
+var _priority_res_ids: Array[int] = []
+var _res_bounds: Rect2 = Rect2()
+var _res_bounds_valid := false
 var _unlocked_res_dirty: bool = true
 var _irrigation_dirty: bool = true
 var _jobs_dirty: bool = true
@@ -173,6 +180,41 @@ var _res_atlas_tex: ImageTexture = null
 var _res_atlas_regions: Dictionary = {} # rtype -> AtlasTexture
 var _bld_tex_cache: Dictionary = {}
 var _pending_chunks: Array[Vector2i] = []
+
+# Spatial hash indexes: nearest-target lookups avoid scanning every entity.
+const _SPATIAL_CELL_SIZE := 384.0
+const _BUILDING_CELL_SIZE := 128.0
+const _RES_CELL_SIZE := 128.0
+var _enemy_spatial: Dictionary = {} # Vector2i -> Array[Node2D]
+var _enemy_query_cache: Dictionary = {} # Vector2i -> Node2D
+var _villager_spatial: Dictionary = {} # Vector2i -> Array[Node2D]
+var _building_spatial: Dictionary = {} # Vector2i -> Array[int]
+var _shelter_query_cache: Dictionary = {} # Vector4i -> Dictionary
+var _building_spatial_dirty := true
+var _enemy_spatial_dirty := true
+var _villager_spatial_dirty := true
+var _spatial_timer := 0.0
+var _ring_cells: Array[Vector2i] = []
+
+# Fire lookup and throttled subsystem accumulators.
+var _burning_ids: Dictionary = {} # bid -> true
+var _burning_index_dirty := true
+var _damaged_ids: Array[int] = []
+var _damaged_index_dirty := true
+var _damaged_cache_timer := 0.0
+var _building_tick_ids: Array[int] = []
+var _building_tick_filter: Dictionary = {}
+var _building_tick_cursor := 0
+var _industry_bonus_cache := 0.0
+var _blacksmith_bonus_cache := 0.0
+var _industry_cache_dirty := true
+var _building_prestige_cache := 0
+var _building_prestige_dirty := true
+var _happiness_tick_accum := 0.0
+var _weather_tick_accum := 0.0
+var _cull_timer := 0.0
+var _camera_world_rect: Rect2 = Rect2(-100000.0, -100000.0, 200000.0, 200000.0)
+var perf_log_enabled := false
 
 const _DEFENSE_BUILDING_SET: Dictionary = {
 	"wall": true,
@@ -338,6 +380,10 @@ func _ready() -> void:
 	_prepare_upcoming_wave_preview()
 	_init_weather_particles()
 	_setup_auto_save()
+	_industry_cache_dirty = true
+	_building_prestige_dirty = true
+	_hud_refresh_timer = 0.1
+	_refresh_spatial_indexes(true)
 	_refresh_hud()
 	_refresh_build_bar()
 	_update_milestone_ui()
@@ -372,6 +418,126 @@ func _world_to_cell(wpos: Vector2) -> Vector2i:
 func _cell_to_chunk(cell: Vector2i) -> Vector2i:
 	var cs := float(GameData.CHUNK_SIZE)
 	return Vector2i(int(floor(float(cell.x) / cs)), int(floor(float(cell.y) / cs)))
+
+
+func _spatial_key(pos: Vector2) -> Vector2i:
+	return Vector2i(floori(pos.x / _SPATIAL_CELL_SIZE), floori(pos.y / _SPATIAL_CELL_SIZE))
+
+
+func _building_spatial_key(pos: Vector2) -> Vector2i:
+	return Vector2i(floori(pos.x / _BUILDING_CELL_SIZE), floori(pos.y / _BUILDING_CELL_SIZE))
+
+
+func _res_spatial_key(pos: Vector2) -> Vector2i:
+	return Vector2i(floori(pos.x / _RES_CELL_SIZE), floori(pos.y / _RES_CELL_SIZE))
+
+
+func _res_spatial_insert(grid: Dictionary, pos: Vector2, value: Variant) -> void:
+	var key := _res_spatial_key(pos)
+	var bucket: Array = grid.get(key, [])
+	if bucket.is_empty():
+		grid[key] = bucket
+	bucket.append(value)
+
+
+func _spatial_insert(grid: Dictionary, pos: Vector2, value: Variant) -> void:
+	var key := _spatial_key(pos)
+	var bucket: Array = grid.get(key, [])
+	if bucket.is_empty():
+		grid[key] = bucket
+	bucket.append(value)
+
+
+func _building_spatial_insert(grid: Dictionary, pos: Vector2, value: Variant) -> void:
+	var key := _building_spatial_key(pos)
+	var bucket: Array = grid.get(key, [])
+	if bucket.is_empty():
+		grid[key] = bucket
+	bucket.append(value)
+
+
+func _rebuild_enemy_spatial() -> void:
+	_enemy_spatial.clear()
+	_enemy_query_cache.clear()
+	for e in enemies:
+		if is_instance_valid(e) and not e.is_queued_for_deletion():
+			_spatial_insert(_enemy_spatial, e.position, e)
+	_enemy_spatial_dirty = false
+
+
+func _rebuild_villager_spatial() -> void:
+	_villager_spatial.clear()
+	for v in villagers:
+		if is_instance_valid(v) and not v.is_queued_for_deletion():
+			_spatial_insert(_villager_spatial, v.position, v)
+	_villager_spatial_dirty = false
+
+
+func _rebuild_building_spatial() -> void:
+	_building_spatial.clear()
+	_shelter_query_cache.clear()
+	for bid in buildings:
+		var b: Dictionary = buildings[bid]
+		_building_spatial_insert(_building_spatial, b["world_pos"], int(bid))
+	_building_spatial_dirty = false
+
+
+func _fill_ring_cells(center: Vector2i, ring: int) -> void:
+	_ring_cells.clear()
+	if ring == 0:
+		_ring_cells.append(center)
+		return
+	for dx in range(-ring, ring + 1):
+		_ring_cells.append(center + Vector2i(dx, -ring))
+		_ring_cells.append(center + Vector2i(dx, ring))
+	for dy in range(-ring + 1, ring):
+		_ring_cells.append(center + Vector2i(-ring, dy))
+		_ring_cells.append(center + Vector2i(ring, dy))
+
+
+func _refresh_spatial_indexes(force: bool = false) -> void:
+	_spatial_timer += get_process_delta_time()
+	if not force and _spatial_timer < 0.08:
+		return
+	_spatial_timer = 0.0
+	_rebuild_enemy_spatial()
+	_rebuild_villager_spatial()
+	if _building_spatial_dirty:
+		_rebuild_building_spatial()
+
+
+func _log_perf(label: String, start_usec: int) -> void:
+	if not perf_log_enabled:
+		return
+	var elapsed := Time.get_ticks_usec() - start_usec
+	if elapsed >= 2000:
+		print("PERF %s %.2fms damaged=%d burning=%d projectiles=%d enemies=%d" % [label, float(elapsed) / 1000.0, _damaged_ids.size(), _burning_ids.size(), projectiles.size(), enemies.size()])
+
+
+func _cull_entity_visuals() -> void:
+	if camera == null:
+		return
+	var view := _camera_world_rect
+	for b in buildings.values():
+		var node: Variant = b.get("node")
+		if node != null and is_instance_valid(node):
+			(node as Node2D).visible = view.has_point(b["world_pos"])
+	for e in enemies:
+		if is_instance_valid(e) and not e.is_queued_for_deletion():
+			e.visible = view.has_point(e.position)
+
+
+func _update_camera_world_rect() -> void:
+	if camera == null:
+		return
+	var vp := get_viewport_rect().size
+	var half_w := (vp.x * 0.5) / maxf(0.25, camera.zoom.x) + 220.0
+	var half_h := (vp.y * 0.5) / maxf(0.25, camera.zoom.y) + 220.0
+	_camera_world_rect = Rect2(camera.position - Vector2(half_w, half_h), Vector2(half_w * 2.0, half_h * 2.0))
+
+
+func is_near_camera(wpos: Vector2) -> bool:
+	return _camera_world_rect.has_point(wpos)
 
 
 func _init_noise(seed_val: int) -> void:
@@ -760,6 +926,13 @@ func _index_building_add(bid: int, btype: String) -> void:
 	if btype == "sprinkler" or btype == "farm" or btype == "orchard":
 		_irrigation_dirty = true
 	_jobs_dirty = true
+	_building_spatial_dirty = true
+	_damaged_index_dirty = true
+	_building_tick_ids.append(bid)
+	_industry_cache_dirty = true
+	_building_prestige_dirty = true
+	if bool(buildings[bid].get("on_fire", false)):
+		_burning_ids[bid] = true
 
 
 func _index_building_remove(bid: int, btype: String) -> void:
@@ -768,6 +941,12 @@ func _index_building_remove(bid: int, btype: String) -> void:
 	if btype == "sprinkler" or btype == "farm" or btype == "orchard":
 		_irrigation_dirty = true
 	_jobs_dirty = true
+	_building_spatial_dirty = true
+	_burning_ids.erase(bid)
+	_damaged_index_dirty = true
+	_building_tick_ids.erase(bid)
+	_industry_cache_dirty = true
+	_building_prestige_dirty = true
 
 
 func _sync_villager_jobs() -> void:
@@ -923,6 +1102,7 @@ func _spawn_villager(vname: String, pos: Vector2, trait_id: String = "", init_af
 	entities_root.add_child(v)
 	v.setup(self, vname, pos, trait_id, init_affinity)
 	villagers.append(v)
+	_villager_spatial_dirty = true
 	_jobs_dirty = true
 	return v
 
@@ -1421,6 +1601,12 @@ func _spawn_resource_node(rtype: String, cell: Vector2i, amount: int) -> int:
 	(chunk_resource_ids[cpos] as Array).append(id)
 	if not _unlocked_res_dirty and is_cell_unlocked(cell):
 		_unlocked_res_ids.append(id)
+		_res_spatial_insert(_unlocked_res_chunks, wpos, id)
+		if not _res_bounds_valid:
+			_res_bounds = Rect2(wpos, Vector2.ZERO)
+			_res_bounds_valid = true
+		else:
+			_res_bounds = _res_bounds.expand(wpos)
 	if _active_res_chunks.has(cpos):
 		_mount_resource_node_visual(rn)
 	return id
@@ -1540,7 +1726,7 @@ func _spawn_building(btype: String, cell: Vector2i, free_placement: bool = false
 		"hp": max_hp,
 		"max_hp": max_hp,
 		"on_fire": false,
-		"prod_timer": 0.0,
+		"prod_timer": randf() * float(bdef.get("produce_interval", bdef.get("fire_interval", 2.0))) * 0.5,
 		"fire_timer": 0.0,
 		"target_mode": 0, # 0=最近, 1=重甲/高血, 2=攻城/最快
 		"crop_id": init_crop_id,
@@ -1927,30 +2113,44 @@ func adjust_morale(delta_val: float) -> void:
 	morale = clampf(morale + delta_val, 0.0, 100.0)
 
 
+func _ensure_float_pool() -> void:
+	if not _float_labels.is_empty():
+		return
+	for i in range(48):
+		var lbl := Label.new()
+		lbl.z_index = 4000
+		lbl.add_theme_font_size_override("font_size", 14)
+		lbl.add_theme_constant_override("outline_size", 3)
+		lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+		lbl.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		lbl.visible = false
+		fx_root.add_child(lbl)
+		_float_labels.append(lbl)
+		_float_ages.append(0.0)
+
+
 func _spawn_floating_text(txt: String, wpos: Vector2, col: Color) -> void:
-	var lbl := Label.new()
+	_ensure_float_pool()
+	if _float_labels.is_empty():
+		return
+	var idx := _float_cursor
+	_float_cursor = (_float_cursor + 1) % _float_labels.size()
+	var lbl: Label = _float_labels[idx]
 	lbl.text = txt
 	lbl.position = wpos + Vector2(-28, 0)
-	lbl.z_index = 4000
-	lbl.add_theme_font_size_override("font_size", 14)
 	lbl.add_theme_color_override("font_color", col)
-	lbl.add_theme_constant_override("outline_size", 3)
-	lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-	lbl.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	fx_root.add_child(lbl)
-
-	var tw := create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(lbl, "position:y", lbl.position.y - 34.0, 1.1).set_ease(Tween.EASE_OUT)
-	tw.tween_property(lbl, "modulate:a", 0.0, 1.1).set_delay(0.2)
-	tw.chain().tween_callback(lbl.queue_free)
+	lbl.modulate = Color.WHITE
+	lbl.visible = true
+	_float_ages[idx] = 0.0
 
 
 func _process(delta: float) -> void:
 	if is_game_over:
 		return
+	var perf_frame_start := Time.get_ticks_usec()
 
 	_handle_camera_keyboard(delta)
+	_update_camera_world_rect()
 
 	_chunk_check_timer += delta
 	if _chunk_check_timer >= 0.18:
@@ -1958,6 +2158,17 @@ func _process(delta: float) -> void:
 		_ensure_chunks_around(camera.position, 2, 2)
 		_sync_visible_resource_chunks(false)
 	_process_pending_chunks(2)
+	var perf_t := Time.get_ticks_usec()
+	_refresh_spatial_indexes()
+	_log_perf("spatial", perf_t)
+	if _damaged_cache_timer > 0.0:
+		_damaged_cache_timer -= delta
+	_cull_timer += delta
+	if _cull_timer >= 0.25:
+		_cull_timer = 0.0
+		perf_t = Time.get_ticks_usec()
+		_cull_entity_visuals()
+		_log_perf("cull", perf_t)
 
 	if _alert_hide_timer > 0.0:
 		_alert_hide_timer -= delta
@@ -1967,9 +2178,25 @@ func _process(delta: float) -> void:
 	var sim_dt := delta * time_scale
 	if sim_dt > 0.0:
 		_tick_time_and_seasons(sim_dt)
-		_tick_happiness(sim_dt)
+		_happiness_tick_accum += sim_dt
+		if _happiness_tick_accum >= 0.5:
+			var hdt := _happiness_tick_accum
+			_happiness_tick_accum = 0.0
+			_tick_happiness(hdt)
 		_tick_taxes(sim_dt)
-		_tick_buildings(sim_dt)
+		var bcount := _building_tick_ids.size()
+		if bcount > 0:
+			var slices := mini(30, bcount)
+			var chunk := int(ceil(float(bcount) / float(slices)))
+			_building_tick_filter.clear()
+			for i in range(chunk):
+				var idx := (_building_tick_cursor + i) % bcount
+				_building_tick_filter[_building_tick_ids[idx]] = true
+			_building_tick_cursor = (_building_tick_cursor + chunk) % bcount
+			var bdt := sim_dt * float(slices)
+			var perf_b := Time.get_ticks_usec()
+			_tick_buildings(bdt, _building_tick_filter)
+			_log_perf("buildings", perf_b)
 		_tick_research(sim_dt)
 		_tick_hero_and_abilities(sim_dt)
 		_tick_projectiles(sim_dt)
@@ -1977,7 +2204,11 @@ func _process(delta: float) -> void:
 		_tick_expedition(sim_dt)
 		_tick_caravan(sim_dt)
 		_tick_events(sim_dt)
-		_tick_weather(sim_dt)
+		_weather_tick_accum += sim_dt
+		if _weather_tick_accum >= 0.05:
+			var wdt := _weather_tick_accum
+			_weather_tick_accum = 0.0
+			_tick_weather(wdt)
 
 	if caravan_active and caravan_node != null and is_instance_valid(caravan_node):
 		caravan_node.position = caravan_world_pos + Vector2(0.0, sin(Time.get_ticks_msec() * 0.005) * 2.5)
@@ -1987,7 +2218,9 @@ func _process(delta: float) -> void:
 	_hud_refresh_timer += delta
 	if _hud_refresh_timer >= 0.2:
 		_hud_refresh_timer = 0.0
+		var perf_h := Time.get_ticks_usec()
 		_refresh_hud()
+		_log_perf("hud", perf_h)
 		if selected_building_id != -1:
 			_refresh_inspector()
 		if tech_tree_modal != null and tech_tree_modal.is_open():
@@ -1998,6 +2231,7 @@ func _process(delta: float) -> void:
 			noble_rank_modal.refresh()
 		if caravan_market_modal != null and caravan_market_modal.is_open():
 			caravan_market_modal.refresh()
+	_log_perf("controller_total", perf_frame_start)
 
 
 func _handle_camera_keyboard(delta: float) -> void:
@@ -2234,6 +2468,11 @@ func _handle_world_click(wpos: Vector2) -> void:
 		if resource_nodes.has(rnode_id):
 			var rn: Dictionary = resource_nodes[rnode_id]
 			rn["priority"] = not bool(rn["priority"])
+			if bool(rn["priority"]):
+				if not _priority_res_ids.has(rnode_id):
+					_priority_res_ids.append(rnode_id)
+			else:
+				_priority_res_ids.erase(rnode_id)
 			_set_resource_priority_visual(rn, bool(rn["priority"]))
 			var h := harvest_resource_node(rnode_id, 2)
 			if not h.is_empty():
@@ -2270,6 +2509,8 @@ func _upgrade_selected_building() -> void:
 
 	var new_lv := lv + 1
 	b["level"] = new_lv
+	_industry_cache_dirty = true
+	_building_prestige_dirty = true
 	var bdef: Dictionary = GameData.BUILDINGS[b["type"]]
 	var hp_tech_mult := 1.30 if has_tech("tech_masonry") else 1.0
 	b["max_hp"] = float(bdef.get("max_hp", 100)) * (1.0 + float(new_lv - 1) * 0.55) * hp_tech_mult
@@ -2470,6 +2711,19 @@ func _tick_vfx(dt: float) -> void:
 			heart_particles.remove_at(hi)
 		hi -= 1
 
+	for i in range(_float_labels.size()):
+		var lbl: Label = _float_labels[i]
+		if not lbl.visible:
+			continue
+		var age: float = _float_ages[i] + dt
+		_float_ages[i] = age
+		if age >= 1.15:
+			lbl.visible = false
+			continue
+		lbl.position.y -= 31.0 * dt
+		var alpha := 1.0 if age < 0.2 else clampf(1.0 - (age - 0.2) / 0.95, 0.0, 1.0)
+		lbl.modulate = Color(1.0, 1.0, 1.0, alpha)
+
 
 func _spawn_blast_fx(pos: Vector2, radius: float, col: Color, duration: float = 0.36) -> void:
 	blast_effects.append({
@@ -2573,7 +2827,8 @@ func _tick_time_and_seasons(dt: float) -> void:
 			SfxManager.play_sfx("celebrate")
 
 
-func _tick_buildings(dt: float) -> void:
+func _tick_buildings(dt: float, only_ids: Dictionary = {}) -> void:
+	var tick_all := only_ids.is_empty()
 	var season_crop: float = float(GameData.SEASONS[season_index]["crop_mult"])
 	if drought_timer > 0.0:
 		season_crop *= 0.65
@@ -2599,7 +2854,8 @@ func _tick_buildings(dt: float) -> void:
 	if _jobs_dirty:
 		_sync_villager_jobs()
 
-	for bid in buildings.keys():
+	var tick_ids: Array = buildings.keys() if tick_all else only_ids.keys()
+	for bid in tick_ids:
 		if not buildings.has(bid):
 			continue
 		var b: Dictionary = buildings[bid]
@@ -2615,7 +2871,7 @@ func _tick_buildings(dt: float) -> void:
 			fl.scale.y = (44.0 / maxf(1.0, float(fl.texture.get_height()))) * (0.92 + sin(Time.get_ticks_msec() * 0.025 + float(bid)) * 0.14)
 			b["fire_timer"] = float(b["fire_timer"]) + dt
 			if float(b["fire_timer"]) >= 1.1:
-				b["fire_timer"] = 0.0
+				b["fire_timer"] = float(b["fire_timer"]) - 1.1
 				damage_building(bid, 6.5)
 				if randf() < 0.12:
 					_try_spread_fire(b["world_pos"])
@@ -2653,7 +2909,7 @@ func _tick_buildings(dt: float) -> void:
 				var tmode := int(b.get("target_mode", 0))
 				var enemy := find_priority_enemy(b["world_pos"], rng_rad, tmode)
 				if enemy != null:
-					b["prod_timer"] = 0.0
+					b["prod_timer"] = float(b["prod_timer"]) - interval
 					var dmg := float(bdef.get("damage", 18.0)) * (1.0 + float(lv - 1) * 0.45) * tower_dmg_mult
 					if btype == "ballista":
 						_fire_projectile(b["world_pos"] + Vector2(0, -28), enemy, dmg, "boulder", float(bdef.get("splash_radius", 86.0)))
@@ -2673,14 +2929,18 @@ func _tick_buildings(dt: float) -> void:
 		elif btype == "repair_pylon":
 			b["prod_timer"] = float(b["prod_timer"]) + dt
 			if float(b["prod_timer"]) >= 0.75:
-				b["prod_timer"] = 0.0
+				b["prod_timer"] = float(b["prod_timer"]) - 0.75
 				var rad := float(bdef.get("radius", 240.0)) + float(lv - 1) * 35.0
 				var max_targets := 1 + lv
 				var repaired := 0
 				var heal_amt := 14.0 * lv_mult * (1.35 if has_masonry else 1.0)
-				for obid in buildings.keys():
+				if _damaged_index_dirty or _damaged_cache_timer <= 0.0:
+					_rebuild_damaged_index()
+				for obid in _damaged_ids:
 					if repaired >= max_targets:
 						break
+					if not buildings.has(obid):
+						continue
 					var ob: Dictionary = buildings[obid]
 					if float(ob["hp"]) < float(ob["max_hp"]) * 0.995:
 						if (b["world_pos"] as Vector2).distance_to(ob["world_pos"]) <= rad:
@@ -2701,7 +2961,7 @@ func _tick_buildings(dt: float) -> void:
 				b["prod_timer"] = float(b["prod_timer"]) + dt
 				b["status_note"] = "训练新卫兵 (%d/%d)" % [cur_g, lv]
 				if float(b["prod_timer"]) >= 16.0:
-					b["prod_timer"] = 0.0
+					b["prod_timer"] = float(b["prod_timer"]) - 16.0
 					_spawn_guard(int(bid), b["world_pos"], lv)
 					_spawn_floating_text("卫兵出列!", (b["world_pos"] as Vector2) + Vector2(0, -28), Color(0.45, 0.88, 1.0))
 			else:
@@ -2712,7 +2972,7 @@ func _tick_buildings(dt: float) -> void:
 		elif btype == "tavern":
 			b["prod_timer"] = float(b["prod_timer"]) + dt
 			if float(b["prod_timer"]) >= 8.5:
-				b["prod_timer"] = 0.0
+				b["prod_timer"] = float(b["prod_timer"]) - 8.5
 				var max_guests := 6 * lv
 				var served := 0
 				if int(resources.get("ale", 0)) >= 2:
@@ -2747,7 +3007,7 @@ func _tick_buildings(dt: float) -> void:
 		elif btype == "church":
 			b["prod_timer"] = float(b["prod_timer"]) + dt
 			if float(b["prod_timer"]) >= 8.0:
-				b["prod_timer"] = 0.0
+				b["prod_timer"] = float(b["prod_timer"]) - 8.0
 				var max_blessed := 6 * lv
 				var blessed := 0
 				for v in villagers:
@@ -2763,7 +3023,7 @@ func _tick_buildings(dt: float) -> void:
 		elif btype == "market":
 			b["prod_timer"] = float(b["prod_timer"]) + dt * morale_mult
 			if float(b["prod_timer"]) >= 10.5:
-				b["prod_timer"] = 0.0
+				b["prod_timer"] = float(b["prod_timer"]) - 10.5
 				var mgold := int(round((11.0 + float(villagers.size()) * 1.4) * lv_mult * market_gold_mult))
 				add_resource("gold", mgold, b["world_pos"])
 				b["status_note"] = "商队往来 (+%d金币/轮)" % mgold
@@ -2805,7 +3065,7 @@ func _tick_buildings(dt: float) -> void:
 			b["prod_timer"] = float(b["prod_timer"]) + dt * morale_mult * prod_speed_tech * extra_speed
 			var p_int := float(bdef.get("produce_interval", 6.0))
 			if float(b["prod_timer"]) >= p_int:
-				b["prod_timer"] = 0.0
+				b["prod_timer"] = float(b["prod_timer"]) - p_int
 				var ptype: String = str(bdef["produce_type"])
 				var amt: float = float(bdef.get("produce_amount", 4)) * lv_mult
 
@@ -3277,7 +3537,7 @@ func _open_pastoral_modal(tab_idx: int = 0, focus_villager: Node2D = null) -> vo
 
 
 func _try_spread_fire(origin: Vector2) -> void:
-	for bid in buildings.keys():
+	for bid in buildings:
 		var b: Dictionary = buildings[bid]
 		if not bool(b["on_fire"]) and b["type"] != "well" and b["type"] != "campfire":
 			if origin.distance_to(b["world_pos"]) <= 72.0:
@@ -3311,17 +3571,33 @@ func _fire_radiant_beams(start_pos: Vector2, max_range: float, target_mode: int,
 		tgt.take_damage(dmg, "radiant")
 
 
-func _find_secondary_enemy(from_pos: Vector2, max_range: float, exclude: Node2D) -> Node2D:
+func find_nearest_enemy_excluding(from_pos: Vector2, max_range: float, exclude: Node2D) -> Node2D:
+	if enemies.is_empty():
+		return null
+	if _enemy_spatial_dirty:
+		_rebuild_enemy_spatial()
 	var best: Node2D = null
 	var best_d := max_range
-	for e in enemies:
-		if e == exclude or not is_instance_valid(e) or e.is_queued_for_deletion():
-			continue
-		var d := from_pos.distance_to(e.position)
-		if d < best_d:
-			best_d = d
-			best = e
+	var center := _spatial_key(from_pos)
+	var max_ring := int(ceil(max_range / _SPATIAL_CELL_SIZE))
+	for ring in range(max_ring + 1):
+		if best != null and (float(ring) - 1.0) * _SPATIAL_CELL_SIZE > best_d:
+			break
+		_fill_ring_cells(center, ring)
+		for key in _ring_cells:
+			var bucket: Array = _enemy_spatial.get(key, [])
+			for e in bucket:
+				if e == exclude or not is_instance_valid(e) or e.is_queued_for_deletion():
+					continue
+				var d := from_pos.distance_to(e.position)
+				if d < best_d:
+					best_d = d
+					best = e
 	return best
+
+
+func _find_secondary_enemy(from_pos: Vector2, max_range: float, exclude: Node2D) -> Node2D:
+	return find_nearest_enemy_excluding(from_pos, max_range, exclude)
 
 
 func _fire_projectile(start_pos: Vector2, target: Node2D, dmg: float, kind: String, splash: float) -> void:
@@ -3499,6 +3775,8 @@ func ignite_building(bid: int) -> void:
 	b["on_fire"] = true
 	b["fire_timer"] = 0.0
 	(b["flame"] as Sprite2D).visible = true
+	_burning_ids[bid] = true
+	_burning_index_dirty = false
 	if str(b["type"]) == "sprinkler":
 		_irrigation_dirty = true
 	SfxManager.play_sfx("alarm")
@@ -3508,7 +3786,7 @@ func ignite_building(bid: int) -> void:
 
 func _trigger_fire_disaster() -> void:
 	var candidates: Array[int] = []
-	for bid in buildings.keys():
+	for bid in buildings:
 		var b: Dictionary = buildings[bid]
 		if not bool(b["on_fire"]) and b["type"] != "well" and b["type"] != "campfire":
 			candidates.append(int(bid))
@@ -3526,6 +3804,8 @@ func extinguish_building(bid: int, by_villager: bool) -> void:
 		return
 	b["on_fire"] = false
 	(b["flame"] as Sprite2D).visible = false
+	_burning_ids.erase(bid)
+	_burning_index_dirty = false
 	if str(b["type"]) == "sprinkler":
 		_irrigation_dirty = true
 	b["hp"] = minf(float(b["max_hp"]), float(b["hp"]) + 15.0)
@@ -3791,6 +4071,7 @@ func _spawn_queued_enemy(entry: Dictionary) -> void:
 		bool(entry.get("elite", false))
 	)
 	enemies.append(w)
+	_enemy_spatial_dirty = true
 	blast_effects.append({
 		"pos": spos,
 		"radius": 28.0 if bool(entry.get("elite", false)) else 20.0,
@@ -3802,6 +4083,7 @@ func _spawn_queued_enemy(entry: Dictionary) -> void:
 
 func on_enemy_defeated(enemy: Node2D) -> void:
 	enemies.erase(enemy)
+	_enemy_spatial_dirty = true
 	var edef: Dictionary = GameData.ENEMY_DEFS.get(enemy.species, GameData.ENEMY_DEFS["boar"])
 	var gold_reward: int = int(edef.get("gold", 6))
 	var bonus_res: String = str(edef.get("bonus_res", "food"))
@@ -3846,6 +4128,7 @@ func on_enemy_defeated(enemy: Node2D) -> void:
 func on_villager_died(v: Node2D, cause: String) -> void:
 	villagers.erase(v)
 	villagers_lost += 1
+	_villager_spatial_dirty = true
 	_jobs_dirty = true
 	adjust_morale(-18.0)
 	SfxManager.play_sfx("alarm")
@@ -3872,6 +4155,8 @@ func damage_building(bid: int, dmg: float) -> void:
 		return
 	var b: Dictionary = buildings[bid]
 	b["hp"] = float(b["hp"]) - dmg
+	if float(b["hp"]) < float(b["max_hp"]) * 0.995 and not _damaged_ids.has(bid):
+		_damaged_ids.append(bid)
 	_update_building_hp_visual(b)
 	if float(b["hp"]) <= 0.0:
 		var was_wall := str(b["type"]) == "wall"
@@ -3935,15 +4220,26 @@ func get_villager_speed_mult() -> float:
 	return m
 
 
+func _refresh_industry_cache() -> void:
+	if not _industry_cache_dirty:
+		return
+	_industry_bonus_cache = 0.0
+	_blacksmith_bonus_cache = 0.0
+	for bid in get_buildings_of_type("smelter"):
+		if buildings.has(bid):
+			_industry_bonus_cache += 0.15 * float(int(buildings[bid].get("level", 1)))
+	for bid in get_buildings_of_type("blacksmith"):
+		if buildings.has(bid):
+			var lv := int(buildings[bid].get("level", 1))
+			_industry_bonus_cache += 0.20 * float(lv)
+			_blacksmith_bonus_cache += 0.15 * float(lv)
+	_industry_cache_dirty = false
+
+
 func get_gather_speed_mult() -> float:
 	var m := clampf(0.65 + morale * 0.005, 0.62, 1.15)
-	var ind_bonus := 0.0
-	for b in buildings.values():
-		if b["type"] == "smelter":
-			ind_bonus += 0.15 * float(int(b.get("level", 1)))
-		elif b["type"] == "blacksmith":
-			ind_bonus += 0.20 * float(int(b.get("level", 1)))
-	m += minf(1.4, ind_bonus)
+	_refresh_industry_cache()
+	m += minf(1.4, _industry_bonus_cache)
 	var metal_mult := 2.0 if has_tech("tech_metallurgy") else 1.0
 	if int(resources.get("iron", 0)) > 0:
 		m += 0.12 * metal_mult
@@ -3960,11 +4256,8 @@ func get_gather_speed_mult() -> float:
 
 func get_tower_damage_mult() -> float:
 	var m := 1.0
-	var bs_bonus := 0.0
-	for b in buildings.values():
-		if b["type"] == "blacksmith":
-			bs_bonus += 0.15 * float(int(b.get("level", 1)))
-	m += minf(0.90, bs_bonus)
+	_refresh_industry_cache()
+	m += minf(0.90, _blacksmith_bonus_cache)
 	if int(resources.get("tools", 0)) > 0:
 		m += 0.15
 	if has_tech("tech_piercing_arrows"):
@@ -4047,6 +4340,9 @@ func harvest_resource_node(rid: int, amount: int) -> Dictionary:
 		occupancy.erase(cell)
 		if chunk_resource_ids.has(cpos):
 			(chunk_resource_ids[cpos] as Array).erase(rid)
+		if _unlocked_res_chunks.has(_res_spatial_key(rn["world_pos"])):
+			(_unlocked_res_chunks[_res_spatial_key(rn["world_pos"])] as Array).erase(rid)
+		_priority_res_ids.erase(rid)
 		if is_instance_valid(rn["node"]):
 			(rn["node"] as Node).queue_free()
 		resource_nodes.erase(rid)
@@ -4054,11 +4350,19 @@ func harvest_resource_node(rid: int, amount: int) -> Dictionary:
 
 
 func find_burning_building_id(from_pos: Vector2) -> int:
+	if _burning_index_dirty:
+		_burning_ids.clear()
+		for bid in buildings:
+			if bool(buildings[bid].get("on_fire", false)):
+				_burning_ids[bid] = true
+		_burning_index_dirty = false
 	var best_id := -1
 	var best_dist := INF
-	for bid in buildings.keys():
+	for bid in _burning_ids.keys():
+		if not buildings.has(bid):
+			continue
 		var b: Dictionary = buildings[bid]
-		if bool(b["on_fire"]):
+		if bool(b.get("on_fire", false)):
 			var d := from_pos.distance_to(b["world_pos"])
 			if d < best_dist:
 				best_dist = d
@@ -4066,50 +4370,90 @@ func find_burning_building_id(from_pos: Vector2) -> int:
 	return best_id
 
 
+func _rebuild_damaged_index() -> void:
+	_damaged_ids.clear()
+	for bid in buildings:
+		var b: Dictionary = buildings[bid]
+		if not bool(b.get("on_fire", false)) and float(b["hp"]) < float(b["max_hp"]) * 0.995:
+			_damaged_ids.append(int(bid))
+	_damaged_index_dirty = false
+	_damaged_cache_timer = 1.0
+
+
 func find_damaged_building_id(from_pos: Vector2) -> int:
+	if _damaged_index_dirty or _damaged_cache_timer <= 0.0:
+		_rebuild_damaged_index()
 	var best_id := -1
 	var best_dist := INF
-	for bid in buildings.keys():
+	for bid in _damaged_ids:
+		if not buildings.has(bid):
+			continue
 		var b: Dictionary = buildings[bid]
-		if not bool(b["on_fire"]) and float(b["hp"]) < float(b["max_hp"]) * 0.9:
+		if not bool(b.get("on_fire", false)) and float(b["hp"]) < float(b["max_hp"]) * 0.9:
 			var d := from_pos.distance_to(b["world_pos"])
 			if d < best_dist:
 				best_dist = d
-				best_id = int(bid)
+				best_id = bid
 	return best_id
 
 
 func find_nearest_enemy(from_pos: Vector2, max_range: float) -> Node2D:
+	if enemies.is_empty():
+		return null
+	if _enemy_spatial_dirty:
+		_rebuild_enemy_spatial()
+	var cache_key := _spatial_key(from_pos)
+	if _enemy_query_cache.has(cache_key):
+		var cached: Node2D = _enemy_query_cache[cache_key]
+		if is_instance_valid(cached) and not cached.is_queued_for_deletion() and from_pos.distance_to(cached.position) <= max_range:
+			return cached
 	var best: Node2D = null
 	var best_d := max_range
-	for e in enemies:
-		if is_instance_valid(e) and not e.is_queued_for_deletion():
-			var d := from_pos.distance_to(e.position)
-			if d < best_d:
-				best_d = d
-				best = e
+	var center := _spatial_key(from_pos)
+	var max_ring := int(ceil(max_range / _SPATIAL_CELL_SIZE))
+	for ring in range(max_ring + 1):
+		if best != null and (float(ring) - 1.0) * _SPATIAL_CELL_SIZE > best_d:
+			break
+		_fill_ring_cells(center, ring)
+		for key in _ring_cells:
+			var bucket: Array = _enemy_spatial.get(key, [])
+			for e in bucket:
+				if is_instance_valid(e) and not e.is_queued_for_deletion():
+					var d := from_pos.distance_to(e.position)
+					if d < best_d:
+						best_d = d
+						best = e
+	if best != null:
+		_enemy_query_cache[cache_key] = best
 	return best
 
 
 func find_priority_enemy(from_pos: Vector2, max_range: float, target_mode: int = 0) -> Node2D:
-	# target_mode: 0=最近, 1=重甲/最高血量, 2=攻城兵/最快
+	if _enemy_spatial_dirty:
+		_rebuild_enemy_spatial()
 	var best: Node2D = null
 	var best_score := -INF
-	for e in enemies:
-		if not is_instance_valid(e) or e.is_queued_for_deletion():
-			continue
-		var d := from_pos.distance_to(e.position)
-		if d > max_range:
-			continue
-		var score := -d
-		if target_mode == 1:
-			score = float(e.hp) * 2.5 - d * 0.25
-		elif target_mode == 2:
-			var siege_bonus := 500.0 if e.species == "siege_bomber" else 0.0
-			score = siege_bonus + float(e.move_speed) * 2.0 - d * 0.3
-		if score > best_score:
-			best_score = score
-			best = e
+	var center := _spatial_key(from_pos)
+	var max_ring := int(ceil(max_range / _SPATIAL_CELL_SIZE))
+	for ring in range(max_ring + 1):
+		_fill_ring_cells(center, ring)
+		for key in _ring_cells:
+			var bucket: Array = _enemy_spatial.get(key, [])
+			for e in bucket:
+				if not is_instance_valid(e) or e.is_queued_for_deletion():
+					continue
+				var d := from_pos.distance_to(e.position)
+				if d > max_range:
+					continue
+				var score := -d
+				if target_mode == 1:
+					score = float(e.hp) * 2.5 - d * 0.25
+				elif target_mode == 2:
+					var siege_bonus := 500.0 if e.species == "siege_bomber" else 0.0
+					score = siege_bonus + float(e.move_speed) * 2.0 - d * 0.3
+				if score > best_score:
+					best_score = score
+					best = e
 	return best
 
 
@@ -4137,33 +4481,54 @@ func is_threat_active() -> bool:
 func find_nearest_shelter(from_pos: Vector2, threat_pos: Vector2 = Vector2.ZERO) -> Dictionary:
 	# Prefer intact, non-burning civilian buildings (houses, campfire plaza, warehouse, church, tavern, clinic, etc.)
 	# Exclude front-line walls, turrets, and barracks so villagers hide safely behind defenses.
+	if _building_spatial_dirty:
+		_rebuild_building_spatial()
+	var cache_key := Vector4i(
+		_building_spatial_key(from_pos).x, _building_spatial_key(from_pos).y,
+		_building_spatial_key(threat_pos).x, _building_spatial_key(threat_pos).y
+	)
+	if _shelter_query_cache.has(cache_key):
+		var cached: Dictionary = _shelter_query_cache[cache_key]
+		var cid := int(cached.get("id", -1))
+		if cid == -1 or (buildings.has(cid) and not bool(buildings[cid].get("on_fire", false))):
+			return cached
 	var best: Dictionary = {}
 	var best_score := INF
-	for bid in buildings.keys():
-		var b: Dictionary = buildings[bid]
-		var bt: String = str(b["type"])
-		if _DEFENSE_BUILDING_SET.has(bt):
-			continue
-		if bool(b.get("on_fire", false)):
-			continue
-		var bpos: Vector2 = b["world_pos"]
-		var d := from_pos.distance_to(bpos)
-		var score := d
-		if _PRIORITY_SHELTER_SET.has(bt):
-			score -= 90.0
-		# Prefer shelters farther away from the active threat so villagers don't run toward enemies
-		if threat_pos != Vector2.ZERO:
-			var threat_dist := bpos.distance_to(threat_pos)
-			score -= clampf(threat_dist * 0.45, 0.0, 220.0)
-			if threat_dist < 90.0:
-				score += 240.0
-		if score < best_score:
-			best_score = score
-			best = {
-				"id": int(bid),
-				"pos": bpos,
-				"name": str(GameData.BUILDINGS.get(bt, {}).get("name", "建筑")),
-			}
+	var center := _building_spatial_key(from_pos)
+	for ring in range(0, 49):
+		if not best.is_empty() and (float(ring) - 1.0) * _BUILDING_CELL_SIZE - 310.0 > best_score:
+			break
+		_fill_ring_cells(center, ring)
+		for key in _ring_cells:
+			var bucket: Array = _building_spatial.get(key, [])
+			for bid_v in bucket:
+				var bid: int = int(bid_v)
+				if not buildings.has(bid):
+					continue
+				var b: Dictionary = buildings[bid]
+				var bt: String = str(b["type"])
+				if _DEFENSE_BUILDING_SET.has(bt):
+					continue
+				if bool(b.get("on_fire", false)):
+					continue
+				var bpos: Vector2 = b["world_pos"]
+				var d := from_pos.distance_to(bpos)
+				var score := d
+				if _PRIORITY_SHELTER_SET.has(bt):
+					score -= 90.0
+				# Prefer shelters farther away from the active threat so villagers don't run toward enemies
+				if threat_pos != Vector2.ZERO:
+					var threat_dist := bpos.distance_to(threat_pos)
+					score -= clampf(threat_dist * 0.45, 0.0, 220.0)
+					if threat_dist < 90.0:
+						score += 240.0
+				if score < best_score:
+					best_score = score
+					best = {
+						"id": int(bid),
+						"pos": bpos,
+						"name": str(GameData.BUILDINGS.get(bt, {}).get("name", "建筑")),
+					}
 	if best.is_empty():
 		var safe_pos := get_town_center_pos()
 		if threat_pos != Vector2.ZERO:
@@ -4171,66 +4536,157 @@ func find_nearest_shelter(from_pos: Vector2, threat_pos: Vector2 = Vector2.ZERO)
 			if away.length() > 1.0:
 				safe_pos = from_pos + away.normalized() * 140.0
 		return {"id": -1, "pos": safe_pos, "name": "安全区"}
+	_shelter_query_cache[cache_key] = best
 	return best
 
 
 func find_nearest_villager(from_pos: Vector2, max_range: float) -> Node2D:
+	if _villager_spatial_dirty:
+		_rebuild_villager_spatial()
 	var best: Node2D = null
 	var best_d := max_range
-	for v in villagers:
-		if is_instance_valid(v) and not v.is_queued_for_deletion() and v.visible and not bool(v.get("is_hiding")):
-			var d := from_pos.distance_to(v.position)
-			if d < best_d:
-				best_d = d
-				best = v
+	var center := _spatial_key(from_pos)
+	var max_ring := int(ceil(max_range / _SPATIAL_CELL_SIZE))
+	for ring in range(max_ring + 1):
+		if best != null and (float(ring) - 1.0) * _SPATIAL_CELL_SIZE > best_d:
+			break
+		_fill_ring_cells(center, ring)
+		for key in _ring_cells:
+			var bucket: Array = _villager_spatial.get(key, [])
+			for v in bucket:
+				if is_instance_valid(v) and not v.is_queued_for_deletion() and v.visible and not bool(v.get("is_hiding")):
+					var d := from_pos.distance_to(v.position)
+					if d < best_d:
+						best_d = d
+						best = v
 	return best
 
 
 func find_nearest_building(from_pos: Vector2, prefer_defense: bool = false) -> Dictionary:
+	if buildings.is_empty():
+		return {}
+	if _building_spatial_dirty:
+		_rebuild_building_spatial()
 	var best: Dictionary = {}
 	var best_score := INF
-	for b in buildings.values():
-		var d := from_pos.distance_to(b["world_pos"])
-		var score := d
-		if prefer_defense and _DEFENSE_BUILDING_SET.has(str(b["type"])):
-			score -= 160.0
-		if score < best_score:
-			best_score = score
-			best = b
+	var center := _building_spatial_key(from_pos)
+	for ring in range(0, 65):
+		if not best.is_empty() and (float(ring) - 1.0) * _BUILDING_CELL_SIZE - 160.0 > best_score:
+			break
+		_fill_ring_cells(center, ring)
+		for key in _ring_cells:
+			var bucket: Array = _building_spatial.get(key, [])
+			for bid_v in bucket:
+				var bid: int = int(bid_v)
+				if not buildings.has(bid):
+					continue
+				var b: Dictionary = buildings[bid]
+				var d := from_pos.distance_to(b["world_pos"])
+				var score := d
+				if prefer_defense and _DEFENSE_BUILDING_SET.has(str(b["type"])):
+					score -= 160.0
+				if score < best_score:
+					best_score = score
+					best = b
 	return best
 
 
 func _rebuild_unlocked_res_ids() -> void:
 	_unlocked_res_dirty = false
 	_unlocked_res_ids.clear()
+	_unlocked_res_chunks.clear()
+	_priority_res_ids.clear()
+	_res_bounds = Rect2()
+	_res_bounds_valid = false
 	for rid in resource_nodes.keys():
 		var rn: Dictionary = resource_nodes[rid]
 		if is_cell_unlocked(rn["cell"]):
 			_unlocked_res_ids.append(int(rid))
+			_res_spatial_insert(_unlocked_res_chunks, rn["world_pos"], int(rid))
+			if bool(rn.get("priority", false)):
+				_priority_res_ids.append(int(rid))
+			var wpos: Vector2 = rn["world_pos"]
+			if not _res_bounds_valid:
+				_res_bounds = Rect2(wpos, Vector2.ZERO)
+				_res_bounds_valid = true
+			else:
+				_res_bounds = _res_bounds.expand(wpos)
+
+
+func _res_matches_pref(rtype: String, pref_type: String) -> bool:
+	if pref_type.is_empty():
+		return false
+	return rtype == pref_type or (pref_type == "ore" and (rtype == "gold_ore" or rtype == "crystal"))
 
 
 func find_best_resource_node_id(from_pos: Vector2, pref_type: String = "") -> int:
 	if _unlocked_res_dirty:
 		_rebuild_unlocked_res_ids()
+	if _unlocked_res_ids.size() <= 256:
+		var linear_best := -1
+		var linear_score := INF
+		for rid in _unlocked_res_ids:
+			if not resource_nodes.has(rid):
+				continue
+			var rn: Dictionary = resource_nodes[rid]
+			var d_sq := from_pos.distance_squared_to(rn["world_pos"])
+			var score := d_sq - (1960000.0 if bool(rn.get("priority", false)) else 0.0)
+			if _res_matches_pref(str(rn["type"]), pref_type):
+				score -= 360000.0
+			if score < linear_score:
+				linear_score = score
+				linear_best = rid
+		return linear_best
 	var best_id := -1
 	var best_score := INF
-	var has_stale := false
-	for rid in _unlocked_res_ids:
+	# Priority nodes carry a huge distance bonus, so check that short list first.
+	for rid in _priority_res_ids:
 		if not resource_nodes.has(rid):
-			has_stale = true
 			continue
 		var rn: Dictionary = resource_nodes[rid]
 		var d_sq := from_pos.distance_squared_to(rn["world_pos"])
-		var score := d_sq - (1960000.0 if bool(rn["priority"]) else 0.0)
-		if not pref_type.is_empty():
-			var rtype := str(rn["type"])
-			if rtype == pref_type or (pref_type == "ore" and (rtype == "gold_ore" or rtype == "crystal")):
-				score -= 360000.0
+		var score := d_sq - 1960000.0
+		if _res_matches_pref(str(rn["type"]), pref_type):
+			score -= 360000.0
 		if score < best_score:
 			best_score = score
 			best_id = rid
-	if has_stale:
-		_unlocked_res_ids = _unlocked_res_ids.filter(func(x: int) -> bool: return resource_nodes.has(x))
+	# Non-priority nodes: expand chunk rings; stop when the nearest possible node
+	# in the next ring cannot beat the current best score.
+	var chunk_px := _RES_CELL_SIZE
+	var search_pos := from_pos
+	if _res_bounds_valid and not _res_bounds.has_point(search_pos):
+		search_pos = Vector2(
+			clampf(search_pos.x, _res_bounds.position.x, _res_bounds.end.x),
+			clampf(search_pos.y, _res_bounds.position.y, _res_bounds.end.y)
+		)
+	var anchor_dist := from_pos.distance_to(search_pos)
+	var base := _res_spatial_key(search_pos)
+	var max_bonus := 0.0 if pref_type.is_empty() else 360000.0
+	var max_rings := 65
+	if _res_bounds_valid:
+		max_rings = int(ceil(_res_bounds.size.length() / _RES_CELL_SIZE)) + 2
+	for ring in range(0, max_rings):
+		var ring_min := maxf(0.0, anchor_dist - chunk_px) + maxf(0.0, (float(ring) - 1.0) * chunk_px)
+		if best_id != -1 and ring_min * ring_min - max_bonus > best_score:
+			break
+		_fill_ring_cells(base, ring)
+		for key in _ring_cells:
+			var bucket: Array = _unlocked_res_chunks.get(key, [])
+			for rid_v in bucket:
+				var rid: int = int(rid_v)
+				if not resource_nodes.has(rid):
+					continue
+				var rn: Dictionary = resource_nodes[rid]
+				if bool(rn.get("priority", false)):
+					continue
+				var d_sq := from_pos.distance_squared_to(rn["world_pos"])
+				var score := d_sq
+				if _res_matches_pref(str(rn["type"]), pref_type):
+					score -= 360000.0
+				if score < best_score:
+					best_score = score
+					best_id = rid
 	return best_id
 
 
@@ -4621,10 +5077,13 @@ func _sync_rank_territory_radius() -> void:
 
 func get_prestige_breakdown() -> Dictionary:
 	var pop_pts: int = villagers.size() * 14
-	var building_pts: int = 0
-	for b in buildings.values():
-		var lv: int = int(b.get("level", 1))
-		building_pts += 10 + (lv - 1) * 14
+	if _building_prestige_dirty:
+		_building_prestige_cache = 0
+		for b in buildings.values():
+			var lv: int = int(b.get("level", 1))
+			_building_prestige_cache += 10 + (lv - 1) * 14
+		_building_prestige_dirty = false
+	var building_pts: int = _building_prestige_cache
 	var happiness_pts: int = int(round(maxf(0.0, morale - 40.0) * 1.5))
 	var defense_pts: int = raids_repelled * 35
 	var order_pts: int = earned_prestige
@@ -7209,60 +7668,70 @@ func _refresh_happiness_panel() -> void:
 		hap_tip_label.text = tip
 
 
+func _set_label_text(lbl: Control, text: String) -> void:
+	if lbl.text != text:
+		lbl.text = text
+
+
+func _set_label_color(lbl: Control, col: Color) -> void:
+	if lbl.get_theme_color("font_color") != col:
+		lbl.add_theme_color_override("font_color", col)
+
+
 func _refresh_hud() -> void:
 	for rkey in res_labels.keys():
 		var lbl: Label = res_labels[rkey]
 		var val: int = int(resources.get(rkey, 0))
-		lbl.text = "%d" % val
+		_set_label_text(lbl, "%d" % val)
 		if (rkey == "food" and val < 8 and int(resources.get("ration", 0)) < 2) or (rkey == "water" and val < 8) or (rkey == "clothes" and val == 0 and season_index == 3):
-			lbl.add_theme_color_override("font_color", Color(1.0, 0.35, 0.30))
+			_set_label_color(lbl, Color(1.0, 0.35, 0.30))
 		elif rkey == "gold":
-			lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.32))
+			_set_label_color(lbl, Color(1.0, 0.90, 0.32))
 		else:
-			lbl.add_theme_color_override("font_color", Color(0.97, 0.94, 0.86))
+			_set_label_color(lbl, Color(0.97, 0.94, 0.86))
 
 	if pop_label != null:
 		var g_txt := ("+%d卫" % guards.size()) if not guards.is_empty() else ""
-		pop_label.text = "人 %d/%d%s" % [villagers.size(), get_pop_cap(), g_txt]
-		pop_label.add_theme_color_override("font_color", Color(1.0, 0.4, 0.35) if villagers.size() <= 1 else Color(0.97, 0.94, 0.86))
+		_set_label_text(pop_label, "人 %d/%d%s" % [villagers.size(), get_pop_cap(), g_txt])
+		_set_label_color(pop_label, Color(1.0, 0.4, 0.35) if villagers.size() <= 1 else Color(0.97, 0.94, 0.86))
 	if happiness_btn != null:
 		var buff_txt := "★" if celebration_buff_timer > 0.0 else ("⚠" if morale < 35.0 else "")
-		happiness_btn.text = "%s幸 %d%% ▾" % [buff_txt, int(round(morale))]
+		_set_label_text(happiness_btn, "%s幸 %d%% ▾" % [buff_txt, int(round(morale))])
 		var hap_style := "hud_btn_danger" if morale < 40.0 else ("hud_ghost" if morale < 75.0 else "hud_ghost")
 		if hap_style != _last_hap_btn_style:
 			_last_hap_btn_style = hap_style
 			UITheme.style_button(happiness_btn, hap_style)
 		var hcol := Color(0.56, 0.96, 0.68) if morale >= 75.0 else (Color(1.0, 0.90, 0.48) if morale >= 45.0 else Color(1.0, 0.50, 0.44))
-		happiness_btn.add_theme_color_override("font_color", hcol)
+		_set_label_color(happiness_btn, hcol)
 	if happiness_panel != null and happiness_panel.visible:
 		_refresh_happiness_panel()
 	if time_label != null:
 		var sdict: Dictionary = GameData.SEASONS[season_index]
 		var sname: String = str(sdict["name"])
 		var tod := "夜" if day_progress > 0.72 else "昼"
-		time_label.text = "%d年%s D%d %s" % [year, sname.left(1), day_in_season, tod]
+		_set_label_text(time_label, "%d年%s D%d %s" % [year, sname.left(1), day_in_season, tod])
 		var s_cols := [
 			Color(0.76, 0.98, 0.74),
 			Color(1.0, 0.92, 0.54),
 			Color(1.0, 0.74, 0.42),
 			Color(0.74, 0.92, 1.0),
 		]
-		time_label.add_theme_color_override("font_color", s_cols[clampi(season_index, 0, 3)])
+		_set_label_color(time_label, s_cols[clampi(season_index, 0, 3)])
 	if tax_btn != null:
 		var tcfg: Dictionary = GameData.TAX_RATES[clampi(tax_rate_index, 0, GameData.TAX_RATES.size() - 1)]
-		tax_btn.text = "税:" + str(tcfg["name"])
+		_set_label_text(tax_btn, "税:" + str(tcfg["name"]))
 	if research_btn != null:
 		var acad_lv := get_academy_total_levels()
 		var desired_rstyle := "hud_btn"
 		if not active_research.is_empty():
 			var pct := clampf(float(active_research.get("elapsed", 0.0)) / maxf(1.0, float(active_research.get("duration", 1.0))) * 100.0, 0.0, 100.0)
-			research_btn.text = "科技 %.0f%%" % pct
+			_set_label_text(research_btn, "科技 %.0f%%" % pct)
 			desired_rstyle = "hud_btn_active"
 		elif acad_lv > 0:
-			research_btn.text = "科技 %d/%d" % [researched_techs.size(), GameData.TECHNOLOGIES.size()]
+			_set_label_text(research_btn, "科技 %d/%d" % [researched_techs.size(), GameData.TECHNOLOGIES.size()])
 			desired_rstyle = "hud_btn"
 		else:
-			research_btn.text = "科技"
+			_set_label_text(research_btn, "科技")
 			desired_rstyle = "hud_btn"
 		if desired_rstyle != _last_research_btn_style:
 			_last_research_btn_style = desired_rstyle
@@ -7273,53 +7742,53 @@ func _refresh_hud() -> void:
 		var sum_tag := (" · " + prev_sum) if not prev_sum.is_empty() else ""
 		if raid_warning_timer > 0.0:
 			var dir_tag := ("%s+%s" % [pending_raid_dir.left(2), pending_flank_dir.left(2)]) if pending_has_flank else pending_raid_dir
-			status_badge_label.text = "⚠ 第%d波 (%ds·%s)%s" % [wave_number, int(ceil(raid_warning_timer)), dir_tag, sum_tag]
-			status_badge_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.25))
+			_set_label_text(status_badge_label, "⚠ 第%d波 (%ds·%s)%s" % [wave_number, int(ceil(raid_warning_timer)), dir_tag, sum_tag])
+			_set_label_color(status_badge_label, Color(1.0, 0.35, 0.25))
 		elif not enemies.is_empty() or not active_spawn_queue.is_empty():
 			var rem_total := enemies.size() + active_spawn_queue.size()
-			status_badge_label.text = "⚔ 第%d波·%s (剩%d敌)" % [wave_number, current_wave_title, rem_total]
-			status_badge_label.add_theme_color_override("font_color", Color(1.0, 0.42, 0.28))
+			_set_label_text(status_badge_label, "⚔ 第%d波·%s (剩%d敌)" % [wave_number, current_wave_title, rem_total])
+			_set_label_color(status_badge_label, Color(1.0, 0.42, 0.28))
 		elif drought_timer > 0.0:
-			status_badge_label.text = "☀ 干旱%ds · 第%d波 %ds" % [int(ceil(drought_timer)), wave_number + 1, int(ceil(next_wave_timer))]
-			status_badge_label.add_theme_color_override("font_color", Color(1.0, 0.65, 0.25))
+			_set_label_text(status_badge_label, "☀ 干旱%ds · 第%d波 %ds" % [int(ceil(drought_timer)), wave_number + 1, int(ceil(next_wave_timer))])
+			_set_label_color(status_badge_label, Color(1.0, 0.65, 0.25))
 		elif blizzard_timer > 0.0:
-			status_badge_label.text = "❄ 暴雪%ds · 第%d波 %ds" % [int(ceil(blizzard_timer)), wave_number + 1, int(ceil(next_wave_timer))]
-			status_badge_label.add_theme_color_override("font_color", Color(0.6, 0.88, 1.0))
+			_set_label_text(status_badge_label, "❄ 暴雪%ds · 第%d波 %ds" % [int(ceil(blizzard_timer)), wave_number + 1, int(ceil(next_wave_timer))])
+			_set_label_color(status_badge_label, Color(0.6, 0.88, 1.0))
 		else:
-			status_badge_label.text = "第%d波·%s (%ds)%s" % [wave_number + 1, prev_title, int(ceil(next_wave_timer)), sum_tag]
-			status_badge_label.add_theme_color_override("font_color", Color(0.76, 0.94, 0.82))
+			_set_label_text(status_badge_label, "第%d波·%s (%ds)%s" % [wave_number + 1, prev_title, int(ceil(next_wave_timer)), sum_tag])
+			_set_label_color(status_badge_label, Color(0.76, 0.94, 0.82))
 	if wave_call_btn != null:
 		wave_call_btn.disabled = (raid_warning_timer > 0.0 or not enemies.is_empty() or not active_spawn_queue.is_empty())
 
 	if hero_btn != null:
-		hero_btn.text = "英雄 Lv.%d" % hero_level
+		_set_label_text(hero_btn, "英雄 Lv.%d" % hero_level)
 	if hero_hud_lv_label != null and hero_hud_hp_bar != null:
 		var hero_alive: bool = hero != null and is_instance_valid(hero) and not bool(hero.is_downed)
 		if hero_alive:
-			hero_hud_lv_label.text = "%s Lv.%d" % [GameData.HERO_NAME, hero_level]
+			_set_label_text(hero_hud_lv_label, "%s Lv.%d" % [GameData.HERO_NAME, hero_level])
 			hero_hud_hp_bar.max_value = maxf(1.0, float(hero.max_hp))
 			hero_hud_hp_bar.value = float(hero.hp)
 		else:
-			hero_hud_lv_label.text = "休整 %ds" % int(ceil(maxf(0.0, hero_respawn_timer)))
+			_set_label_text(hero_hud_lv_label, "休整 %ds" % int(ceil(maxf(0.0, hero_respawn_timer))))
 			hero_hud_hp_bar.max_value = 100.0
 			hero_hud_hp_bar.value = 0.0
 		if hero_ww_btn != null:
 			hero_ww_btn.disabled = (not hero_alive) or hero_whirlwind_cd > 0.05
-			hero_ww_btn.text = ("%.0fs" % ceil(hero_whirlwind_cd)) if hero_whirlwind_cd > 0.05 else "Q"
+			_set_label_text(hero_ww_btn, ("%.0fs" % ceil(hero_whirlwind_cd)) if hero_whirlwind_cd > 0.05 else "Q")
 		if hero_wc_btn != null:
 			hero_wc_btn.disabled = (not hero_alive) or hero_warcry_cd > 0.05
 			if hero_warcry_timer > 0.05:
-				hero_wc_btn.text = "%.0fs" % ceil(hero_warcry_timer)
+				_set_label_text(hero_wc_btn, "%.0fs" % ceil(hero_warcry_timer))
 			elif hero_warcry_cd > 0.05:
-				hero_wc_btn.text = "%.0fs" % ceil(hero_warcry_cd)
+				_set_label_text(hero_wc_btn, "%.0fs" % ceil(hero_warcry_cd))
 			else:
-				hero_wc_btn.text = "E"
+				_set_label_text(hero_wc_btn, "E")
 
 	if villagers_btn != null:
-		villagers_btn.text = "镇民(%d)" % villagers.size()
+		_set_label_text(villagers_btn, "镇民(%d)" % villagers.size())
 	if commissions_btn != null:
 		var rcnt := count_ready_commissions()
-		commissions_btn.text = "可交(%d)" % rcnt if rcnt > 0 else "委托(%d)" % active_commissions.size()
+		_set_label_text(commissions_btn, "可交(%d)" % rcnt if rcnt > 0 else "委托(%d)" % active_commissions.size())
 		var cstyle := "hud_btn_active" if rcnt > 0 else "hud_btn"
 		if cstyle != _last_comm_btn_style:
 			_last_comm_btn_style = cstyle
@@ -7330,9 +7799,9 @@ func _refresh_hud() -> void:
 		var pchk: Dictionary = can_promote_rank()
 		var can_prom: bool = bool(pchk.get("ok", false))
 		if can_prom:
-			noble_rank_btn.text = "★可晋升"
+			_set_label_text(noble_rank_btn, "★可晋升")
 		else:
-			noble_rank_btn.text = "%s %d★" % [str(rdef["title"]).right(2), int(bd["total"])]
+			_set_label_text(noble_rank_btn, "%s %d★" % [str(rdef["title"]).right(2), int(bd["total"])])
 		var nstyle := "hud_btn_active" if can_prom else "hud_btn"
 		if nstyle != _last_noble_btn_style:
 			_last_noble_btn_style = nstyle
@@ -7342,12 +7811,12 @@ func _refresh_hud() -> void:
 		var desired_cm_style := "hud_btn"
 		if caravan_active:
 			if c_ready > 0:
-				caravan_market_btn.text = "商队(%d)" % c_ready
+				_set_label_text(caravan_market_btn, "商队(%d)" % c_ready)
 			else:
-				caravan_market_btn.text = "商队%ds" % int(ceil(maxf(0.0, caravan_timer)))
+				_set_label_text(caravan_market_btn, "商队%ds" % int(ceil(maxf(0.0, caravan_timer))))
 			desired_cm_style = "hud_btn_active"
 		else:
-			caravan_market_btn.text = "集市"
+			_set_label_text(caravan_market_btn, "集市")
 			desired_cm_style = "hud_btn"
 		if desired_cm_style != _last_caravan_btn_style:
 			_last_caravan_btn_style = desired_cm_style

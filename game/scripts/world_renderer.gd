@@ -622,16 +622,21 @@ func _draw() -> void:
 	# 3. Chunk-baked uncharted frontier fog overlay + glowing border
 	var border_col := Color(0.44, 0.96, 0.82, 0.68)
 	var fog_fill := Color(0.05, 0.07, 0.12, 0.52)
+	var fog_baked := 0
 	for cy in range(min_cy, max_cy + 1):
 		for cx in range(min_cx, max_cx + 1):
 			var cpos := Vector2i(cx, cy)
+			var crect := Rect2(cx * chunk_world_size, cy * chunk_world_size, chunk_world_size, chunk_world_size)
 			if not _fog_chunk_cache.has(cpos):
+				if fog_baked >= 2:
+					draw_rect(crect, fog_fill)
+					continue
 				_fog_chunk_cache[cpos] = _bake_fog_chunk(cpos, t_ver)
+				fog_baked += 1
 			var fentry: Dictionary = _fog_chunk_cache[cpos]
 			var mode: int = int(fentry["mode"])
 			if mode == 0:
 				continue
-			var crect := Rect2(cx * chunk_world_size, cy * chunk_world_size, chunk_world_size, chunk_world_size)
 			if mode == 1:
 				draw_rect(crect, fog_fill)
 			else:
