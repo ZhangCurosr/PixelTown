@@ -1,0 +1,21 @@
+检查了 7 份文档（“中”一档）：1 个错误，8 个警告。
+每份文档：字数 / 提到的代码名 / 每千字的代码名/ 代码里找不到的名字：
+  01-architecture.md  2118 / 203 / 87.5 / 0（共 134 个代码名）
+  02-pipeline.md  2214 / 217 / 89.3 / 0（共 137 个代码名）
+  03-modules.md  4396 / 484 / 99.2 / 0（共 344 个代码名）
+  04-running.md  1288 / 82 / 59.9 / 0（共 39 个代码名）
+  05-troubleshooting.md  1916 / 101 / 50.1 / 0（共 72 个代码名）
+  10-capabilities.md  1868 / 148 / 73.4 / 0（共 88 个代码名）
+  README.md  1766 / 102 / 54.6 / 0（共 70 个代码名）
+提到的代码名在仓库里找得到的比例：100.0%（884/884）
+  [错误] 03-modules.md:1  每千字只提到 99.2 个代码里的名字，这份手册至少要 100 个：手册是给人查的，方法、参数默认值、字段、配置项、文件要写全（用户认可的文档在 66 到 285 之间）。不要往句子里塞名字凑数：什么样的表格合适、什么算凑数，见 references/style.md 的“代码名的密度怎么达到”
+  [警告] 01-architecture.md  自动部分 tree 过时了，运行 docdoc.py refresh
+  [警告] 10-capabilities.md  自动部分 closure game/scripts/game_controller.gd 过时了，运行 docdoc.py refresh
+  [警告] 10-capabilities.md  自动部分 closure game/scripts/game_controller.gd 过时了，运行 docdoc.py refresh
+  [警告] README.md  自动部分 repo-info 过时了，运行 docdoc.py refresh
+  [警告]   按仓库的规模（代码 0 行、0 个模块（小：不超过 3000 行且不超过 6 个模块；中：不超过 3 万行且不超过 20 个模块））应该用“小”一档，现在用的是“中”：小仓库分得太细会读得支离破碎，大仓库合得太多会找不到东西。确实有理由的，在首页说明
+  [警告] 02-pipeline.md:176  提到的路径不存在：pillowfort_storage.json（运行时才生成的文件，在同一行写明“运行时生成”，或在文档里加一行 <!-- repo-docs:runtime pillowfort_storage.json -->；同一个名字只报第一次）
+  [警告] 04-running.md:35  提到的路径不存在：export_presets.cfg（运行时才生成的文件，在同一行写明“运行时生成”，或在文档里加一行 <!-- repo-docs:runtime export_presets.cfg -->；同一个名字只报第一次）
+  [警告] 04-running.md:116  提到的路径不存在：game/assets/sprites/bld_wind_well.png（运行时才生成的文件，在同一行写明“运行时生成”，或在文档里加一行 <!-- repo-docs:runtime bld_wind_well.png -->；同一个名字只报第一次）
+用到的图：flowchart 5 张
+“未核实”共 1 处：README.md 1
