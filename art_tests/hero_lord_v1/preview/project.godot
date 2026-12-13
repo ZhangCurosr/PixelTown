@@ -1,0 +1,16 @@
+; 独立预览工程：只用来按游戏真实比例摆放候选精灵并截图，不属于游戏本体。
+config_version=5
+
+[application]
+config/name="Hero Preview"
+run/main_scene="res://preview.tscn"
+config/features=PackedStringArray("4.5", "GL Compatibility")
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+textures/canvas_textures/default_texture_filter=0
+environment/defaults/default_clear_color=Color(0.16, 0.13, 0.1, 1)
