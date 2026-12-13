@@ -26,9 +26,22 @@ const LIGHT_BUILDINGS := {
 }
 
 
+var _redraw_accum: float = 0.0
+
+
 func _process(delta: float) -> void:
 	anim_time += delta
-	queue_redraw()
+	if controller == null:
+		return
+	var has_fast_fx: bool = (not controller.projectiles.is_empty()) or (not controller.active_repair_beams.is_empty()) or (not controller.active_radiant_beams.is_empty()) or (not controller.blast_effects.is_empty())
+	if has_fast_fx:
+		_redraw_accum = 0.0
+		queue_redraw()
+		return
+	_redraw_accum += delta
+	if _redraw_accum >= 0.033:
+		_redraw_accum = 0.0
+		queue_redraw()
 
 
 func _draw() -> void:
@@ -41,28 +54,38 @@ func _draw() -> void:
 	var half_h := (vp_size.y * 0.5) / maxf(0.25, cam.zoom.y)
 	var cam_pos := cam.position
 
-	# 0. Ambient Chimney Smoke & Warm Dusk/Night Torchlight Glow on buildings
+	# 0. Ambient Chimney Smoke & Warm Dusk/Night Torchlight Glow (type-bucketed)
 	var dusk_glow := 0.0
 	if float(controller.day_progress) > 0.62:
 		dusk_glow = sin(((float(controller.day_progress) - 0.62) / 0.38) * PI)
-	for bid in controller.buildings.keys():
-		var b: Dictionary = controller.buildings[bid]
-		var wpos: Vector2 = b["world_pos"]
-		if absf(wpos.x - cam_pos.x) > half_w + 140.0 or absf(wpos.y - cam_pos.y) > half_h + 140.0:
-			continue
-		var btype: String = str(b["type"])
-		# Warm campfire/torchlight glow at dusk & night (campfire always glows softly)
-		if LIGHT_BUILDINGS.has(btype):
-			var base_r: float = float(LIGHT_BUILDINGS[btype])
-			var alpha_scale := maxf(dusk_glow, 0.35 if btype == "campfire" else 0.0)
-			if alpha_scale > 0.04:
-				var flicker := 1.0 + sin(anim_time * 7.5 + float(bid) * 1.9) * 0.08
-				var r := base_r * flicker
-				draw_circle(wpos + Vector2(0, -6), r, Color(1.0, 0.72, 0.24, 0.11 * alpha_scale))
-				draw_circle(wpos + Vector2(0, -6), r * 0.55, Color(1.0, 0.84, 0.36, 0.16 * alpha_scale))
 
-		# Cozy rising pixel chimney smoke puffs
-		if SMOKE_BUILDINGS.has(btype) and not bool(b.get("on_fire", false)):
+	for btype in LIGHT_BUILDINGS.keys():
+		var alpha_scale := maxf(dusk_glow, 0.35 if btype == "campfire" else 0.0)
+		if alpha_scale <= 0.04:
+			continue
+		var base_r: float = float(LIGHT_BUILDINGS[btype])
+		for bid in controller.get_buildings_of_type(btype):
+			if not controller.buildings.has(bid):
+				continue
+			var b: Dictionary = controller.buildings[bid]
+			var wpos: Vector2 = b["world_pos"]
+			if absf(wpos.x - cam_pos.x) > half_w + 140.0 or absf(wpos.y - cam_pos.y) > half_h + 140.0:
+				continue
+			var flicker := 1.0 + sin(anim_time * 7.5 + float(bid) * 1.9) * 0.08
+			var r := base_r * flicker
+			draw_circle(wpos + Vector2(0, -6), r, Color(1.0, 0.72, 0.24, 0.11 * alpha_scale))
+			draw_circle(wpos + Vector2(0, -6), r * 0.55, Color(1.0, 0.84, 0.36, 0.16 * alpha_scale))
+
+	for btype in SMOKE_BUILDINGS.keys():
+		for bid in controller.get_buildings_of_type(btype):
+			if not controller.buildings.has(bid):
+				continue
+			var b: Dictionary = controller.buildings[bid]
+			if bool(b.get("on_fire", false)):
+				continue
+			var wpos: Vector2 = b["world_pos"]
+			if absf(wpos.x - cam_pos.x) > half_w + 140.0 or absf(wpos.y - cam_pos.y) > half_h + 140.0:
+				continue
 			var base_smoke_pos := wpos + Vector2(6.0 if btype != "campfire" else 0.0, -24.0)
 			for p_idx in range(3):
 				var cycle := fmod(anim_time * 0.52 + float(bid) * 0.37 + float(p_idx) * 0.33, 1.0)
@@ -73,24 +96,31 @@ func _draw() -> void:
 				var scol := Color(0.84, 0.82, 0.80, sa) if btype != "smelter" else Color(0.55, 0.50, 0.48, sa)
 				draw_rect(Rect2(sx - sz * 0.5, sy - sz * 0.5, sz, sz), scol)
 
-		# Rotating 4-nozzle pixel water-spray VFX on active Irrigation Sprinklers
-		if btype == "sprinkler" and not bool(b.get("on_fire", false)):
-			var nozzle_pos := wpos + Vector2(0.0, -18.0)
-			var base_ang := anim_time * 2.6 + float(bid) * 0.7
-			var max_spray := 42.0 + float(int(b.get("level", 1)) - 1) * 12.0
-			for arm in range(4):
-				var ang := base_ang + float(arm) * (PI * 0.5)
-				var dir := Vector2(cos(ang), sin(ang))
-				for drop_i in range(4):
-					var prog := fmod(anim_time * 2.2 + float(drop_i) * 0.25 + float(arm) * 0.12, 1.0)
-					var dist := 8.0 + prog * max_spray
-					var arc_y := -sin(prog * PI) * 14.0
-					var dp := nozzle_pos + dir * dist + Vector2(0.0, arc_y)
-					var d_alpha := sin(prog * PI) * 0.90
-					var d_sz := 3.5 if drop_i % 2 == 0 else 2.5
-					draw_rect(Rect2(dp.x - d_sz * 0.5, dp.y - d_sz * 0.5, d_sz, d_sz), Color(0.45, 0.90, 1.0, d_alpha))
-					if prog > 0.72:
-						draw_rect(Rect2(dp.x - 1.5, dp.y - 1.5, 3.0, 3.0), Color(0.92, 0.98, 1.0, d_alpha * 0.9))
+	for bid in controller.get_buildings_of_type("sprinkler"):
+		if not controller.buildings.has(bid):
+			continue
+		var b: Dictionary = controller.buildings[bid]
+		if bool(b.get("on_fire", false)):
+			continue
+		var wpos: Vector2 = b["world_pos"]
+		if absf(wpos.x - cam_pos.x) > half_w + 140.0 or absf(wpos.y - cam_pos.y) > half_h + 140.0:
+			continue
+		var nozzle_pos := wpos + Vector2(0.0, -18.0)
+		var base_ang := anim_time * 2.6 + float(bid) * 0.7
+		var max_spray := 42.0 + float(int(b.get("level", 1)) - 1) * 12.0
+		for arm in range(4):
+			var ang := base_ang + float(arm) * (PI * 0.5)
+			var dir := Vector2(cos(ang), sin(ang))
+			for drop_i in range(4):
+				var prog := fmod(anim_time * 2.2 + float(drop_i) * 0.25 + float(arm) * 0.12, 1.0)
+				var dist := 8.0 + prog * max_spray
+				var arc_y := -sin(prog * PI) * 14.0
+				var dp := nozzle_pos + dir * dist + Vector2(0.0, arc_y)
+				var d_alpha := sin(prog * PI) * 0.90
+				var d_sz := 3.5 if drop_i % 2 == 0 else 2.5
+				draw_rect(Rect2(dp.x - d_sz * 0.5, dp.y - d_sz * 0.5, d_sz, d_sz), Color(0.45, 0.90, 1.0, d_alpha))
+				if prog > 0.72:
+					draw_rect(Rect2(dp.x - 1.5, dp.y - 1.5, 3.0, 3.0), Color(0.92, 0.98, 1.0, d_alpha * 0.9))
 
 	# 0B. Floating pixel heart particles (from villager gifting & commissions)
 	for hp in controller.heart_particles:

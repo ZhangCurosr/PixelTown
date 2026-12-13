@@ -129,7 +129,7 @@ func _process(delta: float) -> void:
 				barracks_level_cached = blv
 				refresh_progression_stats(false)
 
-	if float(controller.hero_warcry_timer) > 0.0:
+	if float(controller.hero_warcry_timer) > 0.0 and (Engine.get_process_frames() % 4 == 0):
 		queue_redraw()
 
 	# Validate current enemy target
@@ -137,7 +137,7 @@ func _process(delta: float) -> void:
 		target_enemy = null
 
 	# Acquire nearest enemy within 360px of guard or home barracks
-	if target_enemy == null:
+	if target_enemy == null and not controller.enemies.is_empty():
 		target_enemy = controller.find_priority_enemy(position, 360.0, 2)
 		if target_enemy == null:
 			target_enemy = controller.find_nearest_enemy(home_pos, 380.0)

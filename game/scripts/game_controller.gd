@@ -149,6 +149,42 @@ var _smooth_season_tint: Color = Color(1.02, 1.03, 0.96, 1.0)
 
 # Territory expansion centers: [{pos: Vector2, radius: float, bid: int}]
 var territory_zones: Array[Dictionary] = []
+var territory_version: int = 1
+
+# Performance spatial & type indexes
+var buildings_by_type: Dictionary = {} # btype -> Array[int]
+var chunk_resource_ids: Dictionary = {} # Vector2i -> Array[int]
+var _active_res_chunks: Dictionary = {} # Vector2i -> true
+var _last_vis_chunk_rect: Rect2i = Rect2i(999999, 999999, 0, 0)
+var _unlocked_res_ids: Array[int] = []
+var _unlocked_res_dirty: bool = true
+var _irrigation_dirty: bool = true
+var _res_tex_cache: Dictionary = {}
+var _res_atlas_tex: ImageTexture = null
+var _res_atlas_regions: Dictionary = {} # rtype -> AtlasTexture
+var _bld_tex_cache: Dictionary = {}
+var _pending_chunks: Array[Vector2i] = []
+
+const _DEFENSE_BUILDING_SET: Dictionary = {
+	"wall": true,
+	"watchtower": true,
+	"ballista": true,
+	"frost_tower": true,
+	"radiant_tower": true,
+	"repair_pylon": true,
+	"barracks": true,
+}
+const _PRIORITY_SHELTER_SET: Dictionary = {
+	"house": true,
+	"campfire": true,
+	"warehouse": true,
+	"church": true,
+	"tavern": true,
+	"clinic": true,
+	"academy": true,
+	"market": true,
+	"expedition_guild": true,
+}
 
 # Build / Selection / Input State
 var selected_category: String = "gather"
@@ -230,6 +266,16 @@ var research_status_bar: PanelContainer
 var research_status_label: Label
 var research_progress: ProgressBar
 var demolish_btn: Button
+var inventory_popover: PanelContainer
+var quick_menu_popover: PanelContainer
+var milestone_toggle_btn: Button
+var milestone_body_box: VBoxContainer
+var _milestone_expanded: bool = false
+var build_drawer: PanelContainer
+var build_toggle_btn: Button
+var build_active_chip: PanelContainer
+var build_active_label: Label
+var _build_drawer_open: bool = false
 var mute_btn: Button
 var _last_research_btn_style: String = ""
 var _last_speed_scale: float = -1.0
@@ -290,6 +336,8 @@ func _ready() -> void:
 	camera.position = get_town_center_pos()
 	camera.zoom = Vector2(1.0, 1.0)
 	_ensure_chunks_around(camera.position, 2, 99)
+	_recompute_irrigation()
+	_sync_visible_resource_chunks(true)
 
 
 func _exit_tree() -> void:
@@ -438,10 +486,54 @@ func _ensure_chunks_around(world_pos: Vector2, chunk_radius: int = 2, max_per_ca
 		for dx in range(-chunk_radius, chunk_radius + 1):
 			var cpos := Vector2i(center_chunk.x + dx, center_chunk.y + dy)
 			if not chunks.has(cpos):
-				_generate_chunk(cpos, true)
-				generated += 1
-				if generated >= max_per_call:
-					return
+				if generated < max_per_call:
+					_generate_chunk(cpos, true)
+					generated += 1
+				elif not _pending_chunks.has(cpos):
+					_pending_chunks.append(cpos)
+
+
+func _process_pending_chunks(max_per_frame: int = 2) -> void:
+	var done := 0
+	while done < max_per_frame and not _pending_chunks.is_empty():
+		var cpos: Vector2i = _pending_chunks.pop_front()
+		if not chunks.has(cpos):
+			_generate_chunk(cpos, true)
+			done += 1
+	if done > 0:
+		_sync_visible_resource_chunks(true)
+
+
+func _mark_territory_dirty() -> void:
+	territory_version += 1
+	_unlocked_res_dirty = true
+
+
+func get_buildings_of_type(btype: String) -> Array:
+	return buildings_by_type.get(btype, [])
+
+
+func _index_building_add(bid: int, btype: String) -> void:
+	if not buildings_by_type.has(btype):
+		buildings_by_type[btype] = []
+	(buildings_by_type[btype] as Array).append(bid)
+	if btype == "sprinkler" or btype == "farm" or btype == "orchard":
+		_irrigation_dirty = true
+
+
+func _index_building_remove(bid: int, btype: String) -> void:
+	if buildings_by_type.has(btype):
+		(buildings_by_type[btype] as Array).erase(bid)
+	if btype == "sprinkler" or btype == "farm" or btype == "orchard":
+		_irrigation_dirty = true
+
+
+func _get_cached_tex(cache: Dictionary, path: String) -> Texture2D:
+	if cache.has(path):
+		return cache[path]
+	var tex: Texture2D = load(path)
+	cache[path] = tex
+	return tex
 
 
 func _start_fresh_settlement() -> void:
@@ -470,6 +562,7 @@ func _start_fresh_settlement() -> void:
 	}
 
 	territory_zones = [{"pos": get_town_center_pos(), "radius": 385.0, "bid": -1}]
+	_mark_territory_dirty()
 
 	# Pre-generate central 5x5 chunks immediately
 	_ensure_chunks_around(get_town_center_pos(), 2, 30)
@@ -839,6 +932,173 @@ func on_guard_fallen(g: Node2D) -> void:
 	_spawn_floating_text("卫兵阵亡!", g.position + Vector2(0, -24), Color(1.0, 0.45, 0.35))
 
 
+func _get_res_visual_meta(rtype: String) -> Array:
+	match rtype:
+		"wood": return ["res://assets/sprites/tree_oak.png", 56.0]
+		"stone": return ["res://assets/sprites/rock_ore.png", 42.0]
+		"ore": return ["res://assets/sprites/node_iron_ore.png", 44.0]
+		"gold_ore": return ["res://assets/sprites/node_gold_ore.png", 44.0]
+		"crystal": return ["res://assets/sprites/node_crystal.png", 48.0]
+		"berry": return ["res://assets/sprites/node_berry.png", 38.0]
+	return ["res://assets/sprites/tree_oak.png", 54.0]
+
+
+func _build_resource_atlas() -> void:
+	if _res_atlas_tex != null:
+		return
+	var types: Array[String] = ["wood", "stone", "ore", "gold_ore", "crystal", "berry"]
+	var imgs: Dictionary = {}
+	var pad := 4
+	var total_w := pad
+	var max_h := 0
+	for rt in types:
+		var meta := _get_res_visual_meta(rt)
+		var tex: Texture2D = _get_cached_tex(_res_tex_cache, str(meta[0]))
+		if tex == null:
+			continue
+		var im := tex.get_image()
+		if im == null:
+			continue
+		if im.is_compressed():
+			im.decompress()
+		if im.get_format() != Image.FORMAT_RGBA8:
+			im.convert(Image.FORMAT_RGBA8)
+		imgs[rt] = im
+		total_w += im.get_width() + pad
+		max_h = maxi(max_h, im.get_height())
+	if imgs.is_empty() or max_h <= 0:
+		return
+	var atlas_img := Image.create(total_w, max_h + pad * 2, false, Image.FORMAT_RGBA8)
+	atlas_img.fill(Color(0.0, 0.0, 0.0, 0.0))
+	var rects: Dictionary = {}
+	var cursor_x := pad
+	for rt in types:
+		if not imgs.has(rt):
+			continue
+		var im: Image = imgs[rt]
+		var w := im.get_width()
+		var h := im.get_height()
+		atlas_img.blit_rect(im, Rect2i(0, 0, w, h), Vector2i(cursor_x, pad))
+		rects[rt] = Rect2(cursor_x, pad, w, h)
+		cursor_x += w + pad
+	_res_atlas_tex = ImageTexture.create_from_image(atlas_img)
+	for rt in rects.keys():
+		var at := AtlasTexture.new()
+		at.atlas = _res_atlas_tex
+		at.region = rects[rt]
+		_res_atlas_regions[rt] = at
+
+
+func _mount_resource_node_visual(rn: Dictionary) -> void:
+	if rn.get("node") != null and is_instance_valid(rn["node"]):
+		return
+	if _res_atlas_tex == null:
+		_build_resource_atlas()
+
+	var rtype := str(rn["type"])
+	var meta := _get_res_visual_meta(rtype)
+	var tex: Texture2D = _res_atlas_regions.get(rtype, _get_cached_tex(_res_tex_cache, str(meta[0])))
+	var target_h: float = float(meta[1])
+	var spr := Sprite2D.new()
+	spr.position = rn["world_pos"]
+	spr.texture = tex
+	if tex != null:
+		var s := target_h / maxf(1.0, float(tex.get_height()))
+		spr.scale = Vector2(s, s)
+		spr.offset = Vector2(0, -tex.get_height() * 0.20)
+	entities_root.add_child(spr)
+
+	rn["node"] = spr
+	rn["sprite"] = spr
+	rn["prio_label"] = null
+	if bool(rn.get("priority", false)):
+		_set_resource_priority_visual(rn, true)
+
+
+func _unmount_resource_node_visual(rn: Dictionary) -> void:
+	var n: Variant = rn.get("node")
+	if n != null and is_instance_valid(n):
+		(n as Node).queue_free()
+	rn["node"] = null
+	rn["sprite"] = null
+	rn["prio_label"] = null
+
+
+func _set_resource_priority_visual(rn: Dictionary, is_prio: bool) -> void:
+	var lbl: Variant = rn.get("prio_label")
+	if not is_prio:
+		if lbl != null and is_instance_valid(lbl):
+			(lbl as Label).visible = false
+		return
+	var root: Variant = rn.get("node")
+	if root == null or not is_instance_valid(root):
+		return
+	if lbl == null or not is_instance_valid(lbl):
+		var spr_root := root as Node2D
+		var inv_x := 1.0 / maxf(0.05, spr_root.scale.x)
+		var inv_y := 1.0 / maxf(0.05, spr_root.scale.y)
+		var prio_label := Label.new()
+		prio_label.text = "★优先"
+		prio_label.position = Vector2(-22.0 * inv_x, -46.0 * inv_y)
+		prio_label.scale = Vector2(inv_x, inv_y)
+		prio_label.add_theme_font_size_override("font_size", 12)
+		prio_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.3))
+		prio_label.add_theme_constant_override("outline_size", 3)
+		prio_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+		prio_label.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		spr_root.add_child(prio_label)
+		rn["prio_label"] = prio_label
+		lbl = prio_label
+	(lbl as Label).visible = true
+
+
+func _sync_visible_resource_chunks(force: bool = false) -> void:
+	if camera == null:
+		return
+	var ts := float(GameData.TILE_SIZE)
+	var cs := float(GameData.CHUNK_SIZE)
+	var chunk_px := ts * cs
+	var vp_size := get_viewport_rect().size
+	var half_w := (vp_size.x * 0.5) / maxf(0.25, camera.zoom.x)
+	var half_h := (vp_size.y * 0.5) / maxf(0.25, camera.zoom.y)
+	var cam_pos := camera.position
+
+	var pad_px := 96.0
+	var min_cx := int(floor((cam_pos.x - half_w - pad_px) / chunk_px))
+	var max_cx := int(floor((cam_pos.x + half_w + pad_px) / chunk_px))
+	var min_cy := int(floor((cam_pos.y - half_h - pad_px) / chunk_px))
+	var max_cy := int(floor((cam_pos.y + half_h + pad_px) / chunk_px))
+	var vis_rect := Rect2i(min_cx, min_cy, max_cx - min_cx + 1, max_cy - min_cy + 1)
+
+	if not force and vis_rect == _last_vis_chunk_rect:
+		return
+	_last_vis_chunk_rect = vis_rect
+
+	# Mount chunks inside visible rect + 1 margin
+	for cy in range(min_cy, max_cy + 1):
+		for cx in range(min_cx, max_cx + 1):
+			var cpos := Vector2i(cx, cy)
+			if not chunk_resource_ids.has(cpos):
+				continue
+			_active_res_chunks[cpos] = true
+			for rid in chunk_resource_ids[cpos]:
+				if resource_nodes.has(rid):
+					_mount_resource_node_visual(resource_nodes[rid])
+
+	# Unmount chunks outside visible rect + 2 hysteresis margin
+	var to_remove: Array[Vector2i] = []
+	for cpos in _active_res_chunks.keys():
+		var cp: Vector2i = cpos
+		if cp.x < min_cx - 1 or cp.x > max_cx + 1 or cp.y < min_cy - 1 or cp.y > max_cy + 1:
+			to_remove.append(cp)
+	for cp in to_remove:
+		_active_res_chunks.erase(cp)
+		if chunk_resource_ids.has(cp):
+			for rid in chunk_resource_ids[cp]:
+				if resource_nodes.has(rid):
+					_unmount_resource_node_visual(resource_nodes[rid])
+
+
 func _spawn_resource_node(rtype: String, cell: Vector2i, amount: int) -> int:
 	if occupancy.has(cell) or get_terrain_at(cell) == 1:
 		return -1
@@ -846,65 +1106,30 @@ func _spawn_resource_node(rtype: String, cell: Vector2i, amount: int) -> int:
 	var id := next_entity_id
 	next_entity_id += 1
 	var wpos := _cell_to_world(cell)
-
-	var root := Node2D.new()
-	root.position = wpos
-	entities_root.add_child(root)
-
-	var spr := Sprite2D.new()
-	var tex_path := "res://assets/sprites/tree_oak.png"
-	var target_h := 54.0
-	match rtype:
-		"wood":
-			tex_path = "res://assets/sprites/tree_oak.png"
-			target_h = 56.0
-		"stone":
-			tex_path = "res://assets/sprites/rock_ore.png"
-			target_h = 42.0
-		"ore":
-			tex_path = "res://assets/sprites/node_iron_ore.png"
-			target_h = 44.0
-		"gold_ore":
-			tex_path = "res://assets/sprites/node_gold_ore.png"
-			target_h = 44.0
-		"crystal":
-			tex_path = "res://assets/sprites/node_crystal.png"
-			target_h = 48.0
-		"berry":
-			tex_path = "res://assets/sprites/node_berry.png"
-			target_h = 38.0
-	var tex: Texture2D = load(tex_path)
-	spr.texture = tex
-	if tex != null:
-		var s := target_h / maxf(1.0, float(tex.get_height()))
-		spr.scale = Vector2(s, s)
-		spr.offset = Vector2(0, -tex.get_height() * 0.20)
-	root.add_child(spr)
-
-	var prio_label := Label.new()
-	prio_label.text = "★优先"
-	prio_label.visible = false
-	prio_label.position = Vector2(-22, -46)
-	prio_label.add_theme_font_size_override("font_size", 12)
-	prio_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.3))
-	prio_label.add_theme_constant_override("outline_size", 3)
-	prio_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-	prio_label.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	root.add_child(prio_label)
+	var cpos := _cell_to_chunk(cell)
 
 	occupancy[cell] = -id
-	resource_nodes[id] = {
+	var rn: Dictionary = {
 		"id": id,
 		"type": rtype,
 		"cell": cell,
+		"chunk": cpos,
 		"world_pos": wpos,
 		"amount": amount,
 		"max_amount": amount,
 		"priority": false,
-		"node": root,
-		"sprite": spr,
-		"prio_label": prio_label,
+		"node": null,
+		"sprite": null,
+		"prio_label": null,
 	}
+	resource_nodes[id] = rn
+	if not chunk_resource_ids.has(cpos):
+		chunk_resource_ids[cpos] = []
+	(chunk_resource_ids[cpos] as Array).append(id)
+	if not _unlocked_res_dirty and is_cell_unlocked(cell):
+		_unlocked_res_ids.append(id)
+	if _active_res_chunks.has(cpos):
+		_mount_resource_node_visual(rn)
 	return id
 
 
@@ -935,7 +1160,7 @@ func _spawn_building(btype: String, cell: Vector2i, free_placement: bool = false
 		wall_vis.set_script(WALL_VISUAL_SCRIPT)
 		root.add_child(wall_vis)
 	else:
-		var tex: Texture2D = load(str(bdef["sprite"]))
+		var tex: Texture2D = _get_cached_tex(_bld_tex_cache, str(bdef["sprite"]))
 		spr.texture = tex
 		if tex != null:
 			var target_h := 56.0
@@ -987,7 +1212,7 @@ func _spawn_building(btype: String, cell: Vector2i, free_placement: bool = false
 
 	# Fire flame overlay
 	var flame := Sprite2D.new()
-	var ftex: Texture2D = load("res://assets/sprites/fire_flame.png")
+	var ftex: Texture2D = _get_cached_tex(_bld_tex_cache, "res://assets/sprites/fire_flame.png")
 	flame.texture = ftex
 	if ftex != null:
 		var fs := 44.0 / maxf(1.0, float(ftex.get_height()))
@@ -1040,6 +1265,7 @@ func _spawn_building(btype: String, cell: Vector2i, free_placement: bool = false
 	}
 	if lv > 1:
 		lv_label.text = "Lv.%d" % lv
+	_index_building_add(id, btype)
 	if btype == "wall" and not batch_mode:
 		_refresh_wall_connections_around(cell)
 
@@ -1047,7 +1273,8 @@ func _spawn_building(btype: String, cell: Vector2i, free_placement: bool = false
 	if btype == "beacon":
 		var rad := float(bdef.get("radius", 320.0)) + float(lv - 1) * 110.0
 		territory_zones.append({"pos": wpos, "radius": rad, "bid": id})
-		_ensure_chunks_around(wpos, 2, 16)
+		_mark_territory_dirty()
+		_ensure_chunks_around(wpos, 2, 2)
 		if not free_placement:
 			show_alert("拓荒界碑已激活！领地向无尽荒野大幅扩张，新金矿与遗迹已显现！", Color(0.3, 0.92, 0.85), 4.5)
 	elif btype == "sprinkler" and not free_placement:
@@ -1118,9 +1345,9 @@ func _recalc_caps() -> void:
 	var rank_def: Dictionary = GameData.get_noble_rank_def(noble_rank_index)
 	var cap := 250 + int(rank_def.get("storage_bonus", 0))
 	var wh_mult := 1.40 if has_tech("tech_automation") else 1.0
-	for b in buildings.values():
-		if b["type"] == "warehouse":
-			cap += int(round(150.0 * float(int(b.get("level", 1))) * wh_mult))
+	for bid in get_buildings_of_type("warehouse"):
+		if buildings.has(bid):
+			cap += int(round(150.0 * float(int(buildings[bid].get("level", 1))) * wh_mult))
 	resource_cap = cap
 
 
@@ -1128,16 +1355,17 @@ func get_pop_cap() -> int:
 	var rank_def: Dictionary = GameData.get_noble_rank_def(noble_rank_index)
 	var cap := 4 + int(rank_def.get("pop_cap_bonus", 0))
 	var house_bonus := 1 if has_tech("tech_frontier_prosperity") else 0
-	for b in buildings.values():
-		if b["type"] == "house":
-			cap += 2 * int(b.get("level", 1)) + house_bonus
+	for bid in get_buildings_of_type("house"):
+		if buildings.has(bid):
+			cap += 2 * int(buildings[bid].get("level", 1)) + house_bonus
 	return cap
 
 
 func is_cell_unlocked(cell: Vector2i) -> bool:
 	var wpos := _cell_to_world(cell)
 	for z in territory_zones:
-		if wpos.distance_to(z["pos"]) <= float(z["radius"]):
+		var r := float(z["radius"])
+		if wpos.distance_squared_to(z["pos"]) <= r * r:
 			return true
 	return false
 
@@ -1434,7 +1662,9 @@ func _process(delta: float) -> void:
 	_chunk_check_timer += delta
 	if _chunk_check_timer >= 0.18:
 		_chunk_check_timer = 0.0
-		_ensure_chunks_around(camera.position, 2, 3)
+		_ensure_chunks_around(camera.position, 2, 2)
+		_sync_visible_resource_chunks(false)
+	_process_pending_chunks(2)
 
 	if _alert_hide_timer > 0.0:
 		_alert_hide_timer -= delta
@@ -1509,12 +1739,21 @@ func _unhandled_input(event: InputEvent) -> void:
 					hero_garrison_modal.close()
 				elif tech_tree_modal != null and tech_tree_modal.is_open():
 					tech_tree_modal.close()
+				elif inventory_popover != null and inventory_popover.visible:
+					inventory_popover.visible = false
+				elif quick_menu_popover != null and quick_menu_popover.visible:
+					quick_menu_popover.visible = false
+				elif _build_drawer_open:
+					_set_build_drawer_open(false)
 				elif not selected_build_id.is_empty() or demolish_mode:
 					_clear_build_selection()
 				elif selected_building_id != -1:
 					_close_inspector()
 				else:
 					_toggle_pause_modal()
+			KEY_B:
+				SfxManager.play_sfx("click", 0.04, -3.0)
+				_set_build_drawer_open(not _build_drawer_open)
 			KEY_R:
 				_toggle_noble_rank_modal()
 			KEY_M:
@@ -1702,7 +1941,7 @@ func _handle_world_click(wpos: Vector2) -> void:
 		if resource_nodes.has(rnode_id):
 			var rn: Dictionary = resource_nodes[rnode_id]
 			rn["priority"] = not bool(rn["priority"])
-			(rn["prio_label"] as Label).visible = bool(rn["priority"])
+			_set_resource_priority_visual(rn, bool(rn["priority"]))
 			var h := harvest_resource_node(rnode_id, 2)
 			if not h.is_empty():
 				add_resource(str(h["type"]), int(h["amount"]), rn["world_pos"])
@@ -1752,7 +1991,10 @@ func _upgrade_selected_building() -> void:
 		for z in territory_zones:
 			if int(z.get("bid", -999)) == selected_building_id:
 				z["radius"] = float(bdef.get("radius", 320.0)) + float(new_lv - 1) * 110.0
-		_ensure_chunks_around(b["world_pos"], 3, 20)
+		_mark_territory_dirty()
+		_ensure_chunks_around(b["world_pos"], 3, 2)
+	elif b["type"] == "sprinkler":
+		_irrigation_dirty = true
 	elif b["type"] == "workshop":
 		_spawn_pushcart(b["world_pos"])
 	elif b["type"] == "barracks":
@@ -1814,9 +2056,12 @@ func _demolish_building(bid: int) -> void:
 		for i in range(territory_zones.size() - 1, -1, -1):
 			if int(territory_zones[i].get("bid", -999)) == bid:
 				territory_zones.remove_at(i)
+		_mark_territory_dirty()
 	if is_instance_valid(b["node"]):
 		(b["node"] as Node).queue_free()
+	var btype_rm := str(b["type"])
 	buildings.erase(bid)
+	_index_building_remove(bid, btype_rm)
 	if was_wall:
 		_refresh_wall_connections_around(cell)
 	if selected_building_id == bid:
@@ -2056,7 +2301,10 @@ func _tick_buildings(dt: float) -> void:
 	var has_metallurgy := has_tech("tech_metallurgy")
 	var market_gold_mult := 1.0 + float(rank_def.get("tax_mult", 0.0)) + (0.20 if has_tech("tech_automation") else 0.0) + (0.20 if has_tech("tech_frontier_prosperity") else 0.0)
 
-	for bid in buildings.keys().duplicate():
+	if _irrigation_dirty:
+		_recompute_irrigation()
+
+	for bid in buildings.keys():
 		if not buildings.has(bid):
 			continue
 		var b: Dictionary = buildings[bid]
@@ -2225,14 +2473,9 @@ func _tick_buildings(dt: float) -> void:
 				add_resource("gold", mgold, b["world_pos"])
 				b["status_note"] = "商队往来 (+%d金币/轮)" % mgold
 
-		# Irrigation Sprinkler: tracks covered farms & orchards
+		# Irrigation Sprinkler: reads cached covered farms & orchards count
 		elif btype == "sprinkler":
-			var srad := 165.0 + float(lv - 1) * 45.0
-			var covered := 0
-			for ob in buildings.values():
-				var otype := str(ob["type"])
-				if (otype == "farm" or otype == "orchard") and (b["world_pos"] as Vector2).distance_to(ob["world_pos"]) <= srad:
-					covered += 1
+			var covered: int = int(b.get("covered_count", 0))
 			b["status_note"] = "自动灌溉中 · 覆盖 %d 处农田/果园 (+35%%生长与产量)" % covered
 
 		# Town Notice Board: displays active & ready villager commissions
@@ -2245,8 +2488,7 @@ func _tick_buildings(dt: float) -> void:
 			var extra_speed := 1.0
 			var irrigated := false
 			if btype == "farm" or btype == "orchard":
-				irrigated = is_building_irrigated(b["world_pos"])
-				b["is_irrigated"] = irrigated
+				irrigated = bool(b.get("is_irrigated", false))
 				if irrigated:
 					extra_speed *= 1.35
 
@@ -2377,23 +2619,55 @@ func _tick_buildings(dt: float) -> void:
 
 # --- Pastoral Simulation Helpers (Seasonal Crops, Irrigation, Bonds & Commissions) ---
 
+func _recompute_irrigation() -> void:
+	_irrigation_dirty = false
+	var active_sprinklers: Array[Dictionary] = []
+	for sid in get_buildings_of_type("sprinkler"):
+		if not buildings.has(sid):
+			continue
+		var sb: Dictionary = buildings[sid]
+		sb["covered_count"] = 0
+		if not bool(sb.get("on_fire", false)):
+			var srad := 165.0 + float(int(sb.get("level", 1)) - 1) * 45.0
+			active_sprinklers.append({"b": sb, "pos": sb["world_pos"], "rad_sq": srad * srad})
+	for ftype in ["farm", "orchard"]:
+		for fid in get_buildings_of_type(ftype):
+			if not buildings.has(fid):
+				continue
+			var fb: Dictionary = buildings[fid]
+			var fpos: Vector2 = fb["world_pos"]
+			var irr := false
+			for sp in active_sprinklers:
+				if fpos.distance_squared_to(sp["pos"]) <= float(sp["rad_sq"]):
+					irr = true
+					var sb: Dictionary = sp["b"]
+					sb["covered_count"] = int(sb.get("covered_count", 0)) + 1
+			fb["is_irrigated"] = irr
+
+
 func is_building_irrigated(wpos: Vector2) -> bool:
-	for b in buildings.values():
-		if str(b["type"]) == "sprinkler" and not bool(b.get("on_fire", false)):
+	for sid in get_buildings_of_type("sprinkler"):
+		if not buildings.has(sid):
+			continue
+		var b: Dictionary = buildings[sid]
+		if not bool(b.get("on_fire", false)):
 			var srad := 165.0 + float(int(b.get("level", 1)) - 1) * 45.0
-			if wpos.distance_to(b["world_pos"]) <= srad:
+			if wpos.distance_squared_to(b["world_pos"]) <= srad * srad:
 				return true
 	return false
 
 
 func get_farm_irrigation_summary() -> Dictionary:
+	if _irrigation_dirty:
+		_recompute_irrigation()
 	var total := 0
 	var irrigated := 0
-	for b in buildings.values():
-		if str(b["type"]) == "farm":
-			total += 1
-			if bool(b.get("is_irrigated", false)) or is_building_irrigated(b["world_pos"]):
-				irrigated += 1
+	for fid in get_buildings_of_type("farm"):
+		if not buildings.has(fid):
+			continue
+		total += 1
+		if bool(buildings[fid].get("is_irrigated", false)):
+			irrigated += 1
 	return {"total": total, "irrigated": irrigated}
 
 
@@ -2926,6 +3200,8 @@ func ignite_building(bid: int) -> void:
 	b["on_fire"] = true
 	b["fire_timer"] = 0.0
 	(b["flame"] as Sprite2D).visible = true
+	if str(b["type"]) == "sprinkler":
+		_irrigation_dirty = true
 	SfxManager.play_sfx("alarm")
 	var bname := str(GameData.BUILDINGS[b["type"]]["name"])
 	show_alert("火警！【%s】起火了！点击着火建筑泼水灭火，或等待村民扑救（不扑灭会蔓延）！" % bname, Color(1.0, 0.35, 0.22), 6.5)
@@ -2951,6 +3227,8 @@ func extinguish_building(bid: int, by_villager: bool) -> void:
 		return
 	b["on_fire"] = false
 	(b["flame"] as Sprite2D).visible = false
+	if str(b["type"]) == "sprinkler":
+		_irrigation_dirty = true
 	b["hp"] = minf(float(b["max_hp"]), float(b["hp"]) + 15.0)
 	_update_building_hp_visual(b)
 	SfxManager.play_sfx("splash")
@@ -3304,9 +3582,12 @@ func damage_building(bid: int, dmg: float) -> void:
 			for i in range(territory_zones.size() - 1, -1, -1):
 				if int(territory_zones[i].get("bid", -999)) == bid:
 					territory_zones.remove_at(i)
+			_mark_territory_dirty()
 		if is_instance_valid(b["node"]):
 			(b["node"] as Node).queue_free()
+		var btype_dead := str(b["type"])
 		buildings.erase(bid)
+		_index_building_remove(bid, btype_dead)
 		if was_wall:
 			_refresh_wall_connections_around(cell)
 		if selected_building_id == bid:
@@ -3394,34 +3675,37 @@ func get_tower_damage_mult() -> float:
 
 
 func has_warmth_coverage(wpos: Vector2) -> bool:
-	for b in buildings.values():
-		if b["type"] == "campfire" or b["type"] == "tavern" or b["type"] == "house":
-			var rad := 300.0 if b["type"] != "house" else 140.0
-			if wpos.distance_to(b["world_pos"]) <= rad:
+	for bt in ["campfire", "tavern", "house"]:
+		var rad := 300.0 if bt != "house" else 140.0
+		var rad_sq := rad * rad
+		for bid in get_buildings_of_type(bt):
+			if buildings.has(bid) and wpos.distance_squared_to(buildings[bid]["world_pos"]) <= rad_sq:
 				return true
 	return false
 
 
 func has_house_nearby(wpos: Vector2) -> bool:
-	for b in buildings.values():
-		if b["type"] == "house" and wpos.distance_to(b["world_pos"]) <= 90.0:
+	for bid in get_buildings_of_type("house"):
+		if buildings.has(bid) and wpos.distance_squared_to(buildings[bid]["world_pos"]) <= 8100.0:
 			return true
 	return false
 
 
 func has_building_type(btype: String) -> bool:
-	return _count_buildings(btype) > 0
+	return not get_buildings_of_type(btype).is_empty()
 
 
 func get_nearest_building_pos(btype: String, from_pos: Vector2) -> Vector2:
 	var best := get_town_center_pos()
-	var best_d := INF
-	for b in buildings.values():
-		if b["type"] == btype:
-			var d := from_pos.distance_to(b["world_pos"])
-			if d < best_d:
-				best_d = d
-				best = b["world_pos"]
+	var best_d_sq := INF
+	for bid in get_buildings_of_type(btype):
+		if not buildings.has(bid):
+			continue
+		var bpos: Vector2 = buildings[bid]["world_pos"]
+		var d_sq := from_pos.distance_squared_to(bpos)
+		if d_sq < best_d_sq:
+			best_d_sq = d_sq
+			best = bpos
 	return best
 
 
@@ -3459,7 +3743,10 @@ func harvest_resource_node(rid: int, amount: int) -> Dictionary:
 		tw.tween_property(spr, "rotation", 0.0, 0.08)
 	if int(rn["amount"]) <= 0:
 		var cell: Vector2i = rn["cell"]
+		var cpos: Vector2i = rn.get("chunk", _cell_to_chunk(cell))
 		occupancy.erase(cell)
+		if chunk_resource_ids.has(cpos):
+			(chunk_resource_ids[cpos] as Array).erase(rid)
 		if is_instance_valid(rn["node"]):
 			(rn["node"] as Node).queue_free()
 		resource_nodes.erase(rid)
@@ -3552,19 +3839,17 @@ func find_nearest_shelter(from_pos: Vector2, threat_pos: Vector2 = Vector2.ZERO)
 	# Exclude front-line walls, turrets, and barracks so villagers hide safely behind defenses.
 	var best: Dictionary = {}
 	var best_score := INF
-	var defense_types := ["wall", "watchtower", "ballista", "frost_tower", "radiant_tower", "repair_pylon", "barracks"]
-	var priority_shelters := ["house", "campfire", "warehouse", "church", "tavern", "clinic", "academy", "market", "expedition_guild"]
 	for bid in buildings.keys():
 		var b: Dictionary = buildings[bid]
 		var bt: String = str(b["type"])
-		if bt in defense_types:
+		if _DEFENSE_BUILDING_SET.has(bt):
 			continue
 		if bool(b.get("on_fire", false)):
 			continue
 		var bpos: Vector2 = b["world_pos"]
 		var d := from_pos.distance_to(bpos)
 		var score := d
-		if bt in priority_shelters:
+		if _PRIORITY_SHELTER_SET.has(bt):
 			score -= 90.0
 		# Prefer shelters farther away from the active threat so villagers don't run toward enemies
 		if threat_pos != Vector2.ZERO:
@@ -3607,52 +3892,71 @@ func find_nearest_building(from_pos: Vector2, prefer_defense: bool = false) -> D
 	for b in buildings.values():
 		var d := from_pos.distance_to(b["world_pos"])
 		var score := d
-		if prefer_defense:
-			var bt: String = str(b["type"])
-			if bt in ["wall", "watchtower", "ballista", "frost_tower", "radiant_tower", "repair_pylon", "barracks"]:
-				score -= 160.0
+		if prefer_defense and _DEFENSE_BUILDING_SET.has(str(b["type"])):
+			score -= 160.0
 		if score < best_score:
 			best_score = score
 			best = b
 	return best
 
 
-func find_best_resource_node_id(from_pos: Vector2) -> int:
-	var best_id := -1
-	var best_score := INF
+func _rebuild_unlocked_res_ids() -> void:
+	_unlocked_res_dirty = false
+	_unlocked_res_ids.clear()
 	for rid in resource_nodes.keys():
 		var rn: Dictionary = resource_nodes[rid]
-		if not is_cell_unlocked(rn["cell"]):
+		if is_cell_unlocked(rn["cell"]):
+			_unlocked_res_ids.append(int(rid))
+
+
+func find_best_resource_node_id(from_pos: Vector2) -> int:
+	if _unlocked_res_dirty:
+		_rebuild_unlocked_res_ids()
+	var best_id := -1
+	var best_score := INF
+	var has_stale := false
+	for rid in _unlocked_res_ids:
+		if not resource_nodes.has(rid):
+			has_stale = true
 			continue
-		var d := from_pos.distance_to(rn["world_pos"])
-		var score := d - (1400.0 if bool(rn["priority"]) else 0.0)
+		var rn: Dictionary = resource_nodes[rid]
+		var d_sq := from_pos.distance_squared_to(rn["world_pos"])
+		var score := d_sq - (1960000.0 if bool(rn["priority"]) else 0.0)
 		if score < best_score:
 			best_score = score
-			best_id = int(rid)
+			best_id = rid
+	if has_stale:
+		_unlocked_res_ids = _unlocked_res_ids.filter(func(x: int) -> bool: return resource_nodes.has(x))
 	return best_id
 
 
 func get_nearest_dropoff_pos(from_pos: Vector2) -> Vector2:
 	var best := get_town_center_pos()
-	var best_d := from_pos.distance_to(best)
-	for b in buildings.values():
-		if b["type"] == "warehouse" or b["type"] == "campfire":
-			var d := from_pos.distance_to(b["world_pos"])
-			if d < best_d:
-				best_d = d
-				best = b["world_pos"]
+	var best_d_sq := from_pos.distance_squared_to(best)
+	for bt in ["warehouse", "campfire"]:
+		for bid in get_buildings_of_type(bt):
+			if not buildings.has(bid):
+				continue
+			var bpos: Vector2 = buildings[bid]["world_pos"]
+			var d_sq := from_pos.distance_squared_to(bpos)
+			if d_sq < best_d_sq:
+				best_d_sq = d_sq
+				best = bpos
 	return best
 
 
 func get_home_rest_pos(from_pos: Vector2) -> Vector2:
 	var best := get_town_center_pos()
-	var best_d := INF
-	for b in buildings.values():
-		if b["type"] == "house" or b["type"] == "tavern" or b["type"] == "campfire":
-			var d := from_pos.distance_to(b["world_pos"])
-			if d < best_d:
-				best_d = d
-				best = b["world_pos"]
+	var best_d_sq := INF
+	for bt in ["house", "tavern", "campfire"]:
+		for bid in get_buildings_of_type(bt):
+			if not buildings.has(bid):
+				continue
+			var bpos: Vector2 = buildings[bid]["world_pos"]
+			var d_sq := from_pos.distance_squared_to(bpos)
+			if d_sq < best_d_sq:
+				best_d_sq = d_sq
+				best = bpos
 	return best
 
 
@@ -3668,15 +3972,16 @@ func pick_random_production_building() -> Dictionary:
 
 
 func _is_near_building_type(wpos: Vector2, btype: String, rad: float) -> bool:
-	for b in buildings.values():
-		if b["type"] == btype and wpos.distance_to(b["world_pos"]) <= rad:
+	var rad_sq := rad * rad
+	for bid in get_buildings_of_type(btype):
+		if buildings.has(bid) and wpos.distance_squared_to(buildings[bid]["world_pos"]) <= rad_sq:
 			return true
 	return false
 
 
 func _is_near_water_or_well(wpos: Vector2) -> bool:
-	for b in buildings.values():
-		if b["type"] == "well" and wpos.distance_to(b["world_pos"]) <= 220.0:
+	for bid in get_buildings_of_type("well"):
+		if buildings.has(bid) and wpos.distance_squared_to(buildings[bid]["world_pos"]) <= 48400.0:
 			return true
 	var cell := _world_to_cell(wpos)
 	for dr in range(-3, 4):
@@ -3687,18 +3992,25 @@ func _is_near_water_or_well(wpos: Vector2) -> bool:
 
 
 func _is_near_resource(wpos: Vector2, rtype: String, rad: float) -> bool:
-	for rn in resource_nodes.values():
-		if rn["type"] == rtype and wpos.distance_to(rn["world_pos"]) <= rad:
-			return true
+	var rad_sq := rad * rad
+	var center_c := _cell_to_chunk(_world_to_cell(wpos))
+	var cr := int(ceil(rad / float(GameData.CHUNK_SIZE * GameData.TILE_SIZE)))
+	for dy in range(-cr, cr + 1):
+		for dx in range(-cr, cr + 1):
+			var cpos := Vector2i(center_c.x + dx, center_c.y + dy)
+			if not chunk_resource_ids.has(cpos):
+				continue
+			for rid in chunk_resource_ids[cpos]:
+				if not resource_nodes.has(rid):
+					continue
+				var rn: Dictionary = resource_nodes[rid]
+				if rn["type"] == rtype and wpos.distance_squared_to(rn["world_pos"]) <= rad_sq:
+					return true
 	return false
 
 
 func _count_buildings(btype: String) -> int:
-	var c := 0
-	for b in buildings.values():
-		if b["type"] == btype:
-			c += 1
-	return c
+	return get_buildings_of_type(btype).size()
 
 
 func _respawn_wild_resources(max_add: int = 6) -> void:
@@ -3760,9 +4072,9 @@ func is_building_unlocked(btype: String) -> bool:
 
 func get_academy_total_levels() -> int:
 	var total := 0
-	for b in buildings.values():
-		if b["type"] == "academy" and not bool(b.get("on_fire", false)):
-			total += int(b.get("level", 1))
+	for bid in get_buildings_of_type("academy"):
+		if buildings.has(bid) and not bool(buildings[bid].get("on_fire", false)):
+			total += int(buildings[bid].get("level", 1))
 	return total
 
 
@@ -3932,8 +4244,10 @@ func _sync_rank_territory_radius() -> void:
 	for z in territory_zones:
 		if int(z.get("bid", 0)) == -1:
 			z["radius"] = target_r
+			_mark_territory_dirty()
 			return
 	territory_zones.insert(0, {"pos": get_town_center_pos(), "radius": target_r, "bid": -1})
+	_mark_territory_dirty()
 
 
 func get_prestige_breakdown() -> Dictionary:
@@ -4455,15 +4769,21 @@ func _check_milestones() -> void:
 func _update_milestone_ui() -> void:
 	if milestone_title == null:
 		return
+	var arrow := " ▴" if _milestone_expanded else " ▾"
 	for m in GameData.MILESTONES:
 		if not completed_milestones.has(m["id"]):
-			milestone_title.text = "目标：" + str(m["title"])
+			var title_str := str(m["title"])
+			milestone_title.text = "目标：" + title_str
 			milestone_desc.text = str(m["desc"])
 			milestone_reward.text = "奖励：" + str(m["reward_text"])
+			if milestone_toggle_btn != null:
+				milestone_toggle_btn.text = "★ " + title_str + arrow
 			return
 	milestone_title.text = "无尽边境霸主！"
 	milestone_desc.text = "全部里程碑已达成，继续向无尽荒野扩张你的钢铁之城吧！"
 	milestone_reward.text = "无尽生存沙盒"
+	if milestone_toggle_btn != null:
+		milestone_toggle_btn.text = "★ 无尽边境霸主" + arrow
 
 
 # --- Weather Particles (Camera-relative for infinite world) ---
@@ -4639,6 +4959,7 @@ func _hydrate_from_save(data: Dictionary) -> void:
 	_init_noise(int(data.get("world_seed", 202612)))
 	GameData.selected_difficulty = clampi(int(data.get("difficulty", 1)), 0, 2)
 	territory_zones = [{"pos": get_town_center_pos(), "radius": 385.0, "bid": -1}]
+	_mark_territory_dirty()
 
 	if data.get("resources") is Dictionary:
 		var rdict: Dictionary = data["resources"]
@@ -4782,13 +5103,19 @@ func _hydrate_from_save(data: Dictionary) -> void:
 
 # --- HUD & Modals Construction ---
 
-func _make_res_pill(rkey: String, is_touch: bool) -> PanelContainer:
-	var pill := PanelContainer.new()
-	pill.custom_minimum_size = Vector2(0, 26)
-	UITheme.style_panel(pill, "pill")
-	pill.tooltip_text = GameData.get_resource_name(rkey)
+func _make_hud_vsep() -> ColorRect:
+	var sep := ColorRect.new()
+	sep.custom_minimum_size = Vector2(1, 18)
+	sep.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sep.color = Color(0.56, 0.43, 0.25, 0.42)
+	sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return sep
+
+
+func _make_res_inline(rkey: String, is_touch: bool, with_name: bool = false) -> HBoxContainer:
 	var rbox := HBoxContainer.new()
-	rbox.add_theme_constant_override("separation", 3)
+	rbox.add_theme_constant_override("separation", 4)
+	rbox.tooltip_text = GameData.get_resource_name(rkey)
 	var icon := TextureRect.new()
 	icon.texture = GameData.get_resource_icon(rkey)
 	icon.custom_minimum_size = Vector2(17, 17)
@@ -4796,14 +5123,53 @@ func _make_res_pill(rkey: String, is_touch: bool) -> PanelContainer:
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	rbox.add_child(icon)
+	if with_name:
+		var nlbl := Label.new()
+		nlbl.text = GameData.get_resource_name(rkey)
+		nlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		nlbl.add_theme_font_size_override("font_size", 12)
+		nlbl.add_theme_color_override("font_color", Color(0.84, 0.80, 0.72))
+		rbox.add_child(nlbl)
 	var lbl := Label.new()
 	lbl.text = "0"
-	lbl.custom_minimum_size = Vector2(20, 0)
-	lbl.add_theme_font_size_override("font_size", 14 if is_touch else 12)
+	lbl.custom_minimum_size = Vector2(22, 0)
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if with_name else HORIZONTAL_ALIGNMENT_LEFT
+	lbl.add_theme_font_size_override("font_size", 14 if is_touch else 13)
 	rbox.add_child(lbl)
-	pill.add_child(rbox)
 	res_labels[rkey] = lbl
-	return pill
+	return rbox
+
+
+func _set_build_drawer_open(is_open: bool) -> void:
+	_build_drawer_open = is_open
+	if build_drawer != null:
+		build_drawer.visible = is_open
+	if build_toggle_btn != null:
+		UITheme.style_button(build_toggle_btn, "hud_btn_primary" if is_open else "hud_btn")
+	if tooltip_panel != null:
+		tooltip_panel.offset_bottom = -176 if is_open else -96
+		if not is_open and selected_build_id.is_empty():
+			tooltip_panel.visible = false
+	_update_build_active_chip()
+
+
+func _update_build_active_chip() -> void:
+	if build_active_chip == null or build_active_label == null:
+		return
+	if _build_drawer_open:
+		build_active_chip.visible = false
+		return
+	if demolish_mode:
+		build_active_label.text = "拆除模式 · 左键拆建筑(退50%) · 右键/Esc退出"
+		build_active_label.add_theme_color_override("font_color", Color(1.0, 0.56, 0.48))
+		build_active_chip.visible = true
+	elif not selected_build_id.is_empty() and GameData.BUILDINGS.has(selected_build_id):
+		var bname := str(GameData.BUILDINGS[selected_build_id]["name"])
+		build_active_label.text = "建造中：【%s】 · 左键放置 · [B]换建筑 · 右键/Esc取消" % bname
+		build_active_label.add_theme_color_override("font_color", Color(0.68, 0.98, 0.72))
+		build_active_chip.visible = true
+	else:
+		build_active_chip.visible = false
 
 
 func _build_hud() -> void:
@@ -4814,8 +5180,6 @@ func _build_hud() -> void:
 	hud_layer.layer = 10
 	add_child(hud_layer)
 
-	# Full-rect Control root so top bar, bottom dock, floating tooltip, and side columns
-	# are independently edge-anchored and can NEVER push or bounce each other vertically!
 	var root := Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -4823,117 +5187,223 @@ func _build_hud() -> void:
 	root.theme = ui_theme
 	hud_layer.add_child(root)
 
-	# --- 1. TOP BAR (Anchored independently to top edge) ---
-	var top_panel := PanelContainer.new()
-	top_panel.anchor_left = 0.0
-	top_panel.anchor_right = 1.0
-	top_panel.anchor_top = 0.0
-	top_panel.anchor_bottom = 0.0
-	top_panel.offset_left = 10
-	top_panel.offset_right = -10
-	top_panel.offset_top = 8
-	top_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	UITheme.style_panel(top_panel, "topbar")
-	root.add_child(top_panel)
+	# --- 1A. TOP-LEFT FLOATING RESOURCE ISLAND (Single slim translucent bar) ---
+	var top_left_island := PanelContainer.new()
+	top_left_island.anchor_left = 0.0
+	top_left_island.anchor_right = 0.0
+	top_left_island.anchor_top = 0.0
+	top_left_island.anchor_bottom = 0.0
+	top_left_island.offset_left = 12
+	top_left_island.offset_top = 10
+	top_left_island.mouse_filter = Control.MOUSE_FILTER_STOP
+	UITheme.style_panel(top_left_island, "hud_island")
+	root.add_child(top_left_island)
 
-	var top_vb := VBoxContainer.new()
-	top_vb.add_theme_constant_override("separation", 5)
-	top_panel.add_child(top_vb)
+	var tl_hb := HBoxContainer.new()
+	tl_hb.add_theme_constant_override("separation", 9)
+	top_left_island.add_child(tl_hb)
 
-	# Row 1: Core 11 Resources + Pop + Clickable Happiness Button
-	var res_row := HBoxContainer.new()
-	res_row.custom_minimum_size = Vector2(0, 28)
-	res_row.add_theme_constant_override("separation", 4)
-	top_vb.add_child(res_row)
+	var primary_res := ["gold", "wood", "stone", "food", "water", "blueprint"]
+	for rkey in primary_res:
+		tl_hb.add_child(_make_res_inline(rkey, is_touch, false))
 
-	var res_order := ["gold", "wood", "stone", "ore", "iron", "tools", "food", "flour", "ration", "water", "blueprint"]
-	for rkey in res_order:
-		res_row.add_child(_make_res_pill(rkey, is_touch))
+	tl_hb.add_child(_make_hud_vsep())
 
-	var r_spacer := Control.new()
-	r_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	r_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	res_row.add_child(r_spacer)
-
-	var pop_pill := PanelContainer.new()
-	pop_pill.custom_minimum_size = Vector2(0, 26)
-	UITheme.style_panel(pop_pill, "pill")
 	pop_label = Label.new()
-	pop_label.text = "人口 4/4"
+	pop_label.text = "人 4/4"
 	pop_label.add_theme_font_size_override("font_size", 13)
-	pop_pill.add_child(pop_label)
-	res_row.add_child(pop_pill)
-
-	noble_rank_btn = Button.new()
-	noble_rank_btn.text = "开拓村长·0★"
-	noble_rank_btn.icon = load("res://assets/sprites/icon_crown.png")
-	noble_rank_btn.expand_icon = true
-	noble_rank_btn.custom_minimum_size = Vector2(162, 26)
-	noble_rank_btn.focus_mode = Control.FOCUS_NONE
-	noble_rank_btn.add_theme_font_size_override("font_size", 12)
-	UITheme.style_button(noble_rank_btn, "compact")
-	noble_rank_btn.pressed.connect(_toggle_noble_rank_modal)
-	res_row.add_child(noble_rank_btn)
+	tl_hb.add_child(pop_label)
 
 	happiness_btn = Button.new()
-	happiness_btn.text = "幸福度 80% ▾"
-	happiness_btn.custom_minimum_size = Vector2(114, 26)
+	happiness_btn.text = "幸 80% ▾"
 	happiness_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(happiness_btn, "compact_active")
+	happiness_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(happiness_btn, "hud_ghost")
 	happiness_btn.pressed.connect(func() -> void:
 		SfxManager.play_sfx("click", 0.04, -3.0)
+		if inventory_popover != null:
+			inventory_popover.visible = false
 		if happiness_panel != null:
 			happiness_panel.visible = not happiness_panel.visible
 			_refresh_happiness_panel()
 	)
-	res_row.add_child(happiness_btn)
+	tl_hb.add_child(happiness_btn)
 	morale_label = null
 
-	# Row 2: 5 New Lifestyle Resources (Wool/Cloth/Clothes/Fruit/Ale) + Time/Wave + Controls
-	var ctrl_row := HBoxContainer.new()
-	ctrl_row.custom_minimum_size = Vector2(0, 28)
-	ctrl_row.add_theme_constant_override("separation", 5)
-	top_vb.add_child(ctrl_row)
+	var inv_btn := Button.new()
+	inv_btn.text = "仓库 ▾"
+	inv_btn.focus_mode = Control.FOCUS_NONE
+	inv_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(inv_btn, "hud_btn")
+	inv_btn.pressed.connect(func() -> void:
+		SfxManager.play_sfx("click", 0.04, -3.0)
+		if happiness_panel != null:
+			happiness_panel.visible = false
+		if quick_menu_popover != null:
+			quick_menu_popover.visible = false
+		if inventory_popover != null:
+			inventory_popover.visible = not inventory_popover.visible
+	)
+	tl_hb.add_child(inv_btn)
 
-	var lifestyle_order := ["wool", "cloth", "clothes", "fruit", "ale"]
-	for lkey in lifestyle_order:
-		ctrl_row.add_child(_make_res_pill(lkey, is_touch))
+	# --- 1B. SECONDARY INVENTORY POPOVER (10 processed/lifestyle resources) ---
+	inventory_popover = PanelContainer.new()
+	inventory_popover.visible = false
+	inventory_popover.z_index = 25
+	inventory_popover.anchor_left = 0.0
+	inventory_popover.anchor_top = 0.0
+	inventory_popover.offset_left = 12
+	inventory_popover.offset_top = 50
+	inventory_popover.mouse_filter = Control.MOUSE_FILTER_STOP
+	UITheme.style_panel(inventory_popover, "hud_drawer")
+	root.add_child(inventory_popover)
 
-	var time_pill := PanelContainer.new()
-	time_pill.custom_minimum_size = Vector2(0, 26)
-	UITheme.style_panel(time_pill, "pill")
+	var inv_vb := VBoxContainer.new()
+	inv_vb.add_theme_constant_override("separation", 6)
+	inventory_popover.add_child(inv_vb)
+
+	var inv_hdr := HBoxContainer.new()
+	var inv_title := Label.new()
+	inv_title.text = "加工与生活库存"
+	inv_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inv_title.add_theme_font_size_override("font_size", 13)
+	inv_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.54))
+	var inv_close := Button.new()
+	inv_close.text = "×"
+	inv_close.custom_minimum_size = Vector2(22, 22)
+	inv_close.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(inv_close, "hud_ghost")
+	inv_close.pressed.connect(func() -> void: inventory_popover.visible = false)
+	inv_hdr.add_child(inv_title)
+	inv_hdr.add_child(inv_close)
+	inv_vb.add_child(inv_hdr)
+
+	var inv_grid := GridContainer.new()
+	inv_grid.columns = 2
+	inv_grid.add_theme_constant_override("h_separation", 18)
+	inv_grid.add_theme_constant_override("v_separation", 6)
+	var extra_res := ["ore", "iron", "tools", "flour", "ration", "wool", "cloth", "clothes", "fruit", "ale"]
+	for ekey in extra_res:
+		var cell_row := _make_res_inline(ekey, is_touch, true)
+		cell_row.custom_minimum_size = Vector2(118, 0)
+		inv_grid.add_child(cell_row)
+	inv_vb.add_child(inv_grid)
+
+	# --- 1C. TOP-RIGHT FLOATING TIME / SPEED / WAVE ISLAND ---
+	var right_col := VBoxContainer.new()
+	right_col.anchor_left = 1.0
+	right_col.anchor_right = 1.0
+	right_col.anchor_top = 0.0
+	right_col.anchor_bottom = 0.0
+	right_col.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	right_col.offset_right = -12
+	right_col.offset_top = 10
+	right_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_col.add_theme_constant_override("separation", 6)
+	root.add_child(right_col)
+
+	var top_right_island := PanelContainer.new()
+	top_right_island.size_flags_horizontal = Control.SIZE_SHRINK_END
+	top_right_island.mouse_filter = Control.MOUSE_FILTER_STOP
+	UITheme.style_panel(top_right_island, "hud_island")
+	right_col.add_child(top_right_island)
+
+	var tr_hb := HBoxContainer.new()
+	tr_hb.add_theme_constant_override("separation", 6)
+	top_right_island.add_child(tr_hb)
+
 	time_label = Label.new()
-	time_label.text = "第1年 春季 第1天"
+	time_label.text = "1年春 D1 昼"
 	time_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.62))
 	time_label.add_theme_font_size_override("font_size", 12)
-	time_pill.add_child(time_label)
-	ctrl_row.add_child(time_pill)
+	tr_hb.add_child(time_label)
 
-	var status_pill := PanelContainer.new()
-	status_pill.custom_minimum_size = Vector2(180, 26)
-	status_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UITheme.style_panel(status_pill, "pill")
+	tr_hb.add_child(_make_hud_vsep())
+
+	var speed_box := HBoxContainer.new()
+	speed_box.add_theme_constant_override("separation", 2)
+	for sp_item in [["⏸", 0.0], ["1x", 1.0], ["2x", 2.0], ["3x", 3.0]]:
+		var btn := Button.new()
+		btn.text = str(sp_item[0])
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.add_theme_font_size_override("font_size", 12)
+		UITheme.style_button(btn, "hud_ghost")
+		var sp_val: float = float(sp_item[1])
+		btn.pressed.connect(func() -> void: _set_time_scale(sp_val))
+		speed_box.add_child(btn)
+		speed_buttons[sp_val] = btn
+	tr_hb.add_child(speed_box)
+
+	tr_hb.add_child(_make_hud_vsep())
+
+	var gear_btn := Button.new()
+	gear_btn.text = "⚙"
+	gear_btn.focus_mode = Control.FOCUS_NONE
+	gear_btn.add_theme_font_size_override("font_size", 15)
+	UITheme.style_button(gear_btn, "hud_ghost")
+	gear_btn.add_theme_color_override("font_color", Color(0.96, 0.90, 0.76, 1.0))
+	gear_btn.pressed.connect(func() -> void:
+		SfxManager.play_sfx("click", 0.04, -3.0)
+		if inventory_popover != null:
+			inventory_popover.visible = false
+		if happiness_panel != null:
+			happiness_panel.visible = false
+		if quick_menu_popover != null:
+			quick_menu_popover.visible = not quick_menu_popover.visible
+	)
+	tr_hb.add_child(gear_btn)
+
+	# Wave slim capsule directly under top-right island
+	var wave_island := PanelContainer.new()
+	wave_island.size_flags_horizontal = Control.SIZE_SHRINK_END
+	wave_island.mouse_filter = Control.MOUSE_FILTER_STOP
+	UITheme.style_panel(wave_island, "hud_island")
+	right_col.add_child(wave_island)
+
+	var wave_hb := HBoxContainer.new()
+	wave_hb.add_theme_constant_override("separation", 8)
+	wave_island.add_child(wave_hb)
+
 	status_badge_label = Label.new()
-	status_badge_label.text = "下一波: 52s"
-	status_badge_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	status_badge_label.clip_text = true
-	status_badge_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	status_badge_label.text = "第1波 (52s)"
 	status_badge_label.add_theme_font_size_override("font_size", 12)
 	status_badge_label.add_theme_color_override("font_color", Color(0.68, 0.95, 0.78))
-	status_pill.add_child(status_badge_label)
-	ctrl_row.add_child(status_pill)
+	wave_hb.add_child(status_badge_label)
 
 	wave_call_btn = Button.new()
 	wave_call_btn.text = "迎敌+金"
 	wave_call_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(wave_call_btn, "compact_active")
+	wave_call_btn.add_theme_font_size_override("font_size", 11)
+	UITheme.style_button(wave_call_btn, "hud_btn_active")
 	wave_call_btn.pressed.connect(call_next_wave_early)
-	ctrl_row.add_child(wave_call_btn)
+	wave_hb.add_child(wave_call_btn)
 
+	# Quick Menu Popover (Anchored directly beneath gear button, floating over wave bar!)
+	quick_menu_popover = PanelContainer.new()
+	quick_menu_popover.visible = false
+	quick_menu_popover.z_index = 25
+	quick_menu_popover.anchor_left = 1.0
+	quick_menu_popover.anchor_right = 1.0
+	quick_menu_popover.anchor_top = 0.0
+	quick_menu_popover.anchor_bottom = 0.0
+	quick_menu_popover.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	quick_menu_popover.offset_right = -12
+	quick_menu_popover.offset_top = 50
+	quick_menu_popover.mouse_filter = Control.MOUSE_FILTER_STOP
+	UITheme.style_panel(quick_menu_popover, "hud_drawer")
+	root.add_child(quick_menu_popover)
+
+	var qm_vb := VBoxContainer.new()
+	qm_vb.add_theme_constant_override("separation", 5)
+	quick_menu_popover.add_child(qm_vb)
+
+	var qm_row1 := HBoxContainer.new()
+	qm_row1.add_theme_constant_override("separation", 5)
 	tax_btn = Button.new()
 	tax_btn.text = "税:平税"
 	tax_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(tax_btn, "compact")
+	tax_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(tax_btn, "hud_btn")
 	tax_btn.pressed.connect(func() -> void:
 		SfxManager.play_sfx("click")
 		tax_rate_index = (tax_rate_index + 1) % GameData.TAX_RATES.size()
@@ -4941,103 +5411,123 @@ func _build_hud() -> void:
 		show_alert("调整税率为【%s】：%s" % [tcfg["name"], tcfg["desc"]], Color(1.0, 0.9, 0.45), 3.0)
 		_refresh_hud()
 	)
-	ctrl_row.add_child(tax_btn)
-
-	research_btn = Button.new()
-	research_btn.text = "科技树"
-	research_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(research_btn, "compact_active")
-	research_btn.pressed.connect(func() -> void:
-		_toggle_tech_tree_modal()
-	)
-	ctrl_row.add_child(research_btn)
-
-	hero_btn = Button.new()
-	hero_btn.text = "英雄 Lv.1"
-	hero_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(hero_btn, "compact_active")
-	hero_btn.pressed.connect(func() -> void:
-		_toggle_hero_garrison_modal()
-	)
-	ctrl_row.add_child(hero_btn)
-
-	var speed_box := HBoxContainer.new()
-	speed_box.add_theme_constant_override("separation", 3)
-	for sp_item in [["暂停", 0.0], ["1x", 1.0], ["2x", 2.0], ["3x", 3.0]]:
-		var btn := Button.new()
-		btn.text = str(sp_item[0])
-		btn.focus_mode = Control.FOCUS_NONE
-		UITheme.style_button(btn, "compact")
-		var sp_val: float = float(sp_item[1])
-		btn.pressed.connect(func() -> void: _set_time_scale(sp_val))
-		speed_box.add_child(btn)
-		speed_buttons[sp_val] = btn
-	ctrl_row.add_child(speed_box)
+	qm_row1.add_child(tax_btn)
 
 	var home_btn := Button.new()
-	home_btn.text = "回城"
+	home_btn.text = "回城 [H]"
 	home_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(home_btn, "compact")
+	home_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(home_btn, "hud_btn")
 	home_btn.pressed.connect(func() -> void:
 		SfxManager.play_sfx("click", 0.05, -4.0)
 		camera.position = get_town_center_pos()
 	)
-	ctrl_row.add_child(home_btn)
+	qm_row1.add_child(home_btn)
 
 	mute_btn = Button.new()
 	mute_btn.text = "音效"
 	mute_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(mute_btn, "compact")
+	mute_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(mute_btn, "hud_btn")
 	mute_btn.pressed.connect(func() -> void:
 		SfxManager.set_muted(not SfxManager.muted)
 		mute_btn.text = "静音" if SfxManager.muted else "音效"
-		UITheme.style_button(mute_btn, "compact_danger" if SfxManager.muted else "compact")
+		UITheme.style_button(mute_btn, "hud_btn_danger" if SfxManager.muted else "hud_btn")
 	)
-	ctrl_row.add_child(mute_btn)
+	qm_row1.add_child(mute_btn)
+	qm_vb.add_child(qm_row1)
+
+	var qm_row2 := HBoxContainer.new()
+	qm_row2.add_theme_constant_override("separation", 5)
+	var zoom_out_btn := Button.new()
+	zoom_out_btn.text = "缩小 -"
+	zoom_out_btn.focus_mode = Control.FOCUS_NONE
+	zoom_out_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(zoom_out_btn, "hud_btn")
+	zoom_out_btn.pressed.connect(func() -> void:
+		var z := clampf(camera.zoom.x * 0.85, 0.50, 1.65)
+		camera.zoom = Vector2(z, z)
+	)
+	qm_row2.add_child(zoom_out_btn)
+
+	var zoom_in_btn := Button.new()
+	zoom_in_btn.text = "放大 +"
+	zoom_in_btn.focus_mode = Control.FOCUS_NONE
+	zoom_in_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(zoom_in_btn, "hud_btn")
+	zoom_in_btn.pressed.connect(func() -> void:
+		var z := clampf(camera.zoom.x * 1.18, 0.50, 1.65)
+		camera.zoom = Vector2(z, z)
+	)
+	qm_row2.add_child(zoom_in_btn)
+
+	var help_btn := Button.new()
+	help_btn.text = "指南"
+	help_btn.focus_mode = Control.FOCUS_NONE
+	help_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(help_btn, "hud_btn")
+	help_btn.pressed.connect(func() -> void:
+		SfxManager.play_sfx("click")
+		quick_menu_popover.visible = false
+		help_modal.visible = not help_modal.visible
+	)
+	qm_row2.add_child(help_btn)
 
 	var menu_btn := Button.new()
-	menu_btn.text = "菜单"
+	menu_btn.text = "系统"
 	menu_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(menu_btn, "compact")
-	menu_btn.pressed.connect(_toggle_pause_modal)
-	ctrl_row.add_child(menu_btn)
+	menu_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(menu_btn, "hud_btn_active")
+	menu_btn.pressed.connect(func() -> void:
+		quick_menu_popover.visible = false
+		_toggle_pause_modal()
+	)
+	qm_row2.add_child(menu_btn)
+	qm_vb.add_child(qm_row2)
 
-	# --- 2. TOP-LEFT OVERLAY COLUMN (Alerts, Expedition, Research) ---
-	var mid_left := VBoxContainer.new()
-	mid_left.anchor_left = 0.0
-	mid_left.anchor_top = 0.0
-	mid_left.offset_left = 10
-	mid_left.offset_top = 96
-	mid_left.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	mid_left.add_theme_constant_override("separation", 6)
-	root.add_child(mid_left)
-
+	# --- 2A. TOP-CENTER FLOATING ALERT BANNER (Lightweight, non-blocking) ---
 	alert_panel = PanelContainer.new()
 	alert_panel.visible = false
+	alert_panel.anchor_left = 0.5
+	alert_panel.anchor_right = 0.5
+	alert_panel.anchor_top = 0.0
+	alert_panel.anchor_bottom = 0.0
+	alert_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	alert_panel.offset_top = 56
 	alert_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	alert_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	UITheme.style_panel(alert_panel, "alert")
+	UITheme.style_panel(alert_panel, "hud_alert")
 	alert_label = Label.new()
+	alert_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	alert_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	alert_label.custom_minimum_size = Vector2(400, 0)
-	alert_label.add_theme_font_size_override("font_size", 14)
+	alert_label.custom_minimum_size = Vector2(460, 0)
+	alert_label.add_theme_font_size_override("font_size", 13)
 	alert_label.add_theme_constant_override("outline_size", 2)
 	alert_label.add_theme_color_override("font_outline_color", Color(0.08, 0.03, 0.02, 0.92))
 	alert_panel.add_child(alert_label)
-	mid_left.add_child(alert_panel)
+	root.add_child(alert_panel)
+
+	# --- 2B. TOP-LEFT ACTIVE PROGRESS CHIPS (Expedition & Research, hidden when idle) ---
+	var mid_left := VBoxContainer.new()
+	mid_left.anchor_left = 0.0
+	mid_left.anchor_top = 0.0
+	mid_left.offset_left = 12
+	mid_left.offset_top = 54
+	mid_left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mid_left.add_theme_constant_override("separation", 5)
+	root.add_child(mid_left)
 
 	expedition_status_bar = PanelContainer.new()
 	expedition_status_bar.visible = false
 	expedition_status_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	UITheme.style_panel(expedition_status_bar, "stone")
+	UITheme.style_panel(expedition_status_bar, "hud_island")
 	var exp_vb := VBoxContainer.new()
-	exp_vb.add_theme_constant_override("separation", 4)
+	exp_vb.add_theme_constant_override("separation", 3)
 	expedition_status_label = Label.new()
 	expedition_status_label.text = "探险中..."
 	expedition_status_label.add_theme_color_override("font_color", Color(0.65, 0.95, 1.0))
-	expedition_status_label.add_theme_font_size_override("font_size", 13)
+	expedition_status_label.add_theme_font_size_override("font_size", 12)
 	expedition_progress = ProgressBar.new()
-	expedition_progress.custom_minimum_size = Vector2(250, 14)
+	expedition_progress.custom_minimum_size = Vector2(210, 10)
 	expedition_progress.show_percentage = false
 	exp_vb.add_child(expedition_status_label)
 	exp_vb.add_child(expedition_progress)
@@ -5047,44 +5537,43 @@ func _build_hud() -> void:
 	research_status_bar = PanelContainer.new()
 	research_status_bar.visible = false
 	research_status_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	UITheme.style_panel(research_status_bar, "stone")
+	UITheme.style_panel(research_status_bar, "hud_island")
 	var res_vb := VBoxContainer.new()
-	res_vb.add_theme_constant_override("separation", 4)
+	res_vb.add_theme_constant_override("separation", 3)
 	var res_hdr := HBoxContainer.new()
 	res_hdr.add_theme_constant_override("separation", 6)
 	research_status_label = Label.new()
 	research_status_label.text = "研发中..."
 	research_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	research_status_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.52))
-	research_status_label.add_theme_font_size_override("font_size", 13)
+	research_status_label.add_theme_font_size_override("font_size", 12)
 	var res_open_btn := Button.new()
 	res_open_btn.text = "查看"
 	res_open_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(res_open_btn, "compact")
+	res_open_btn.add_theme_font_size_override("font_size", 11)
+	UITheme.style_button(res_open_btn, "hud_ghost")
 	res_open_btn.pressed.connect(func() -> void: _toggle_tech_tree_modal())
 	res_hdr.add_child(research_status_label)
 	res_hdr.add_child(res_open_btn)
 	research_progress = ProgressBar.new()
-	research_progress.custom_minimum_size = Vector2(250, 14)
+	research_progress.custom_minimum_size = Vector2(210, 10)
 	research_progress.show_percentage = false
 	res_vb.add_child(res_hdr)
 	res_vb.add_child(research_progress)
 	research_status_bar.add_child(res_vb)
 	mid_left.add_child(research_status_bar)
 
-	# --- 3. HAPPINESS & LIVING NEEDS BREAKDOWN POPOVER (Anchored top-right, left of right_col) ---
+	# --- 3. HAPPINESS POPOVER (Anchored below top-left island) ---
 	happiness_panel = PanelContainer.new()
 	happiness_panel.visible = false
-	happiness_panel.anchor_left = 1.0
-	happiness_panel.anchor_right = 1.0
+	happiness_panel.z_index = 25
+	happiness_panel.anchor_left = 0.0
 	happiness_panel.anchor_top = 0.0
-	happiness_panel.anchor_bottom = 0.0
-	happiness_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	happiness_panel.offset_right = -296
-	happiness_panel.offset_top = 96
-	happiness_panel.custom_minimum_size = Vector2(304, 0)
+	happiness_panel.offset_left = 180
+	happiness_panel.offset_top = 50
+	happiness_panel.custom_minimum_size = Vector2(292, 0)
 	happiness_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	UITheme.style_panel(happiness_panel, "stone")
+	UITheme.style_panel(happiness_panel, "hud_drawer")
 	root.add_child(happiness_panel)
 
 	var hvb := VBoxContainer.new()
@@ -5096,15 +5585,13 @@ func _build_hud() -> void:
 	hap_overall_label = Label.new()
 	hap_overall_label.text = "镇民幸福度：80%"
 	hap_overall_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hap_overall_label.add_theme_font_size_override("font_size", 15)
+	hap_overall_label.add_theme_font_size_override("font_size", 14)
 	hap_overall_label.add_theme_color_override("font_color", Color(0.55, 0.98, 0.68))
-	hap_overall_label.add_theme_constant_override("outline_size", 2)
-	hap_overall_label.add_theme_color_override("font_outline_color", Color(0.08, 0.05, 0.02, 0.92))
 	var h_close := Button.new()
 	h_close.text = "×"
-	h_close.custom_minimum_size = Vector2(26, 26)
+	h_close.custom_minimum_size = Vector2(24, 24)
 	h_close.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(h_close, "close")
+	UITheme.style_button(h_close, "hud_ghost")
 	h_close.pressed.connect(func() -> void: happiness_panel.visible = false)
 	h_hdr.add_child(hap_overall_label)
 	h_hdr.add_child(h_close)
@@ -5115,7 +5602,6 @@ func _build_hud() -> void:
 	hap_effect_label.add_theme_font_size_override("font_size", 12)
 	hap_effect_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.56))
 	hvb.add_child(hap_effect_label)
-	hvb.add_child(UITheme.make_divider())
 
 	var need_defs := [
 		["food_water", "饮食饮水", "麦田·水井·面包房"],
@@ -5140,7 +5626,7 @@ func _build_hud() -> void:
 		nrow.add_child(nlbl)
 		nrow.add_child(vlbl)
 		var bar := ProgressBar.new()
-		bar.custom_minimum_size = Vector2(270, 10)
+		bar.custom_minimum_size = Vector2(260, 9)
 		bar.max_value = 100.0
 		bar.value = 80.0
 		bar.show_percentage = false
@@ -5151,140 +5637,30 @@ func _build_hud() -> void:
 		hap_val_labels[nid] = vlbl
 
 	var htip_pill := PanelContainer.new()
-	UITheme.style_panel(htip_pill, "pill")
+	UITheme.style_panel(htip_pill, "hud_chip")
 	hap_tip_label = Label.new()
 	hap_tip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hap_tip_label.custom_minimum_size = Vector2(262, 0)
+	hap_tip_label.custom_minimum_size = Vector2(256, 0)
 	hap_tip_label.add_theme_font_size_override("font_size", 12)
 	hap_tip_label.add_theme_color_override("font_color", Color(0.75, 0.94, 1.0))
 	htip_pill.add_child(hap_tip_label)
 	hvb.add_child(htip_pill)
 
-	# --- 4. TOP-RIGHT COLUMN (Milestone Card + Quick Controls + Building Inspector) ---
-	var right_col := VBoxContainer.new()
-	right_col.anchor_left = 1.0
-	right_col.anchor_right = 1.0
-	right_col.anchor_top = 0.0
-	right_col.anchor_bottom = 0.0
-	right_col.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	right_col.offset_right = -10
-	right_col.offset_top = 96
-	right_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	right_col.add_theme_constant_override("separation", 6)
-	root.add_child(right_col)
-
-	var m_panel := PanelContainer.new()
-	m_panel.custom_minimum_size = Vector2(276, 0)
-	m_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UITheme.style_panel(m_panel, "card")
-	var m_vb := VBoxContainer.new()
-	m_vb.add_theme_constant_override("separation", 4)
-	milestone_title = Label.new()
-	milestone_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.44))
-	milestone_title.add_theme_font_size_override("font_size", 15)
-	milestone_title.add_theme_constant_override("outline_size", 2)
-	milestone_title.add_theme_color_override("font_outline_color", Color(0.12, 0.06, 0.02, 0.92))
-	milestone_desc = Label.new()
-	milestone_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	milestone_desc.custom_minimum_size = Vector2(248, 0)
-	milestone_desc.add_theme_font_size_override("font_size", 12)
-	milestone_desc.add_theme_color_override("font_color", Color(0.95, 0.92, 0.85))
-	var m_rew_pill := PanelContainer.new()
-	m_rew_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UITheme.style_panel(m_rew_pill, "pill")
-	milestone_reward = Label.new()
-	milestone_reward.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	milestone_reward.custom_minimum_size = Vector2(236, 0)
-	milestone_reward.add_theme_font_size_override("font_size", 12)
-	milestone_reward.add_theme_color_override("font_color", Color(0.55, 0.98, 0.68))
-	m_rew_pill.add_child(milestone_reward)
-	m_vb.add_child(milestone_title)
-	m_vb.add_child(UITheme.make_divider())
-	m_vb.add_child(milestone_desc)
-	m_vb.add_child(m_rew_pill)
-	m_panel.add_child(m_vb)
-	right_col.add_child(m_panel)
-
-	var pastoral_row := HBoxContainer.new()
-	pastoral_row.add_theme_constant_override("separation", 6)
-	right_col.add_child(pastoral_row)
-
-	villagers_btn = Button.new()
-	villagers_btn.text = "镇民名录 [V]"
-	villagers_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	villagers_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(villagers_btn, "compact")
-	villagers_btn.pressed.connect(func() -> void: _open_pastoral_modal(0))
-	pastoral_row.add_child(villagers_btn)
-
-	commissions_btn = Button.new()
-	commissions_btn.text = "镇民委托 (3)"
-	commissions_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	commissions_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(commissions_btn, "compact_active")
-	commissions_btn.pressed.connect(func() -> void: _open_pastoral_modal(1))
-	pastoral_row.add_child(commissions_btn)
-
-	var help_row := HBoxContainer.new()
-	help_row.alignment = BoxContainer.ALIGNMENT_END
-	help_row.add_theme_constant_override("separation", 5)
-	right_col.add_child(help_row)
-
-	caravan_market_btn = Button.new()
-	caravan_market_btn.text = "集市商队 [M]"
-	caravan_market_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	caravan_market_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(caravan_market_btn, "compact")
-	caravan_market_btn.pressed.connect(func() -> void: _open_caravan_market_modal())
-	help_row.add_child(caravan_market_btn)
-
-	var zoom_out_btn := Button.new()
-	zoom_out_btn.text = "-"
-	zoom_out_btn.custom_minimum_size = Vector2(34, 30)
-	zoom_out_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(zoom_out_btn, "compact")
-	zoom_out_btn.pressed.connect(func() -> void:
-		var z := clampf(camera.zoom.x * 0.85, 0.50, 1.65)
-		camera.zoom = Vector2(z, z)
-	)
-	help_row.add_child(zoom_out_btn)
-
-	var zoom_in_btn := Button.new()
-	zoom_in_btn.text = "+"
-	zoom_in_btn.custom_minimum_size = Vector2(34, 30)
-	zoom_in_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(zoom_in_btn, "compact")
-	zoom_in_btn.pressed.connect(func() -> void:
-		var z := clampf(camera.zoom.x * 1.18, 0.50, 1.65)
-		camera.zoom = Vector2(z, z)
-	)
-	help_row.add_child(zoom_in_btn)
-
-	var help_btn := Button.new()
-	help_btn.text = "玩法指南"
-	help_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(help_btn, "compact_active")
-	help_btn.pressed.connect(func() -> void:
-		SfxManager.play_sfx("click")
-		help_modal.visible = not help_modal.visible
-	)
-	help_row.add_child(help_btn)
-
-	# Building Inspector Panel (stone fortress frame, visible when a building is clicked)
+	# --- 4. BUILDING INSPECTOR (Docked inside right_col under wave bar, hidden until click) ---
 	inspector_panel = PanelContainer.new()
 	inspector_panel.visible = false
-	inspector_panel.custom_minimum_size = Vector2(276, 0)
+	inspector_panel.custom_minimum_size = Vector2(268, 0)
 	inspector_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	UITheme.style_panel(inspector_panel, "stone")
+	UITheme.style_panel(inspector_panel, "hud_drawer")
 	var ivb := VBoxContainer.new()
 	ivb.add_theme_constant_override("separation", 6)
 
 	var ihdr := HBoxContainer.new()
 	ihdr.add_theme_constant_override("separation", 6)
 	var icon_slot := PanelContainer.new()
-	UITheme.style_panel(icon_slot, "pill")
+	UITheme.style_panel(icon_slot, "hud_chip")
 	insp_icon = TextureRect.new()
-	insp_icon.custom_minimum_size = Vector2(28, 28)
+	insp_icon.custom_minimum_size = Vector2(26, 26)
 	insp_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	insp_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	insp_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -5293,44 +5669,41 @@ func _build_hud() -> void:
 
 	insp_title = Label.new()
 	insp_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	insp_title.add_theme_font_size_override("font_size", 15)
+	insp_title.add_theme_font_size_override("font_size", 14)
 	insp_title.add_theme_color_override("font_color", Color(1.0, 0.92, 0.48))
-	insp_title.add_theme_constant_override("outline_size", 2)
-	insp_title.add_theme_color_override("font_outline_color", Color(0.08, 0.05, 0.02, 0.92))
 	ihdr.add_child(insp_title)
 
 	var iclose := Button.new()
 	iclose.text = "×"
-	iclose.custom_minimum_size = Vector2(28, 28)
+	iclose.custom_minimum_size = Vector2(24, 24)
 	iclose.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(iclose, "close")
+	UITheme.style_button(iclose, "hud_ghost")
 	iclose.pressed.connect(_close_inspector)
 	ihdr.add_child(iclose)
 	ivb.add_child(ihdr)
 
 	insp_hp_bar = ProgressBar.new()
-	insp_hp_bar.custom_minimum_size = Vector2(0, 10)
+	insp_hp_bar.custom_minimum_size = Vector2(0, 9)
 	insp_hp_bar.show_percentage = false
 	ivb.add_child(insp_hp_bar)
 
 	insp_stats = Label.new()
-	insp_stats.custom_minimum_size = Vector2(248, 0)
+	insp_stats.custom_minimum_size = Vector2(240, 0)
 	insp_stats.add_theme_font_size_override("font_size", 12)
 	insp_stats.add_theme_color_override("font_color", Color(0.75, 0.94, 1.0))
 	insp_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ivb.add_child(insp_stats)
 
 	var desc_pill := PanelContainer.new()
-	UITheme.style_panel(desc_pill, "pill")
+	UITheme.style_panel(desc_pill, "hud_chip")
 	insp_desc = Label.new()
-	insp_desc.custom_minimum_size = Vector2(236, 0)
+	insp_desc.custom_minimum_size = Vector2(232, 0)
 	insp_desc.add_theme_font_size_override("font_size", 12)
 	insp_desc.add_theme_color_override("font_color", Color(0.92, 0.90, 0.84))
 	insp_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	desc_pill.add_child(insp_desc)
 	ivb.add_child(desc_pill)
 
-	# Farm Seasonal Specialty Crop & Irrigation Selector (shown only when a farm is selected)
 	insp_crop_box = VBoxContainer.new()
 	insp_crop_box.visible = false
 	insp_crop_box.add_theme_constant_override("separation", 4)
@@ -5346,7 +5719,7 @@ func _build_hud() -> void:
 	insp_auto_crop_btn.text = "自动应季:开"
 	insp_auto_crop_btn.focus_mode = Control.FOCUS_NONE
 	insp_auto_crop_btn.add_theme_font_size_override("font_size", 11)
-	UITheme.style_button(insp_auto_crop_btn, "compact_active")
+	UITheme.style_button(insp_auto_crop_btn, "hud_btn_active")
 	insp_auto_crop_btn.pressed.connect(func() -> void:
 		if selected_building_id != -1:
 			toggle_farm_auto_crop(selected_building_id)
@@ -5365,7 +5738,7 @@ func _build_hud() -> void:
 		cbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cbtn.focus_mode = Control.FOCUS_NONE
 		cbtn.add_theme_font_size_override("font_size", 11)
-		UITheme.style_button(cbtn, "compact")
+		UITheme.style_button(cbtn, "hud_btn")
 		var crop_key := cid
 		cbtn.pressed.connect(func() -> void:
 			if selected_building_id != -1:
@@ -5379,20 +5752,20 @@ func _build_hud() -> void:
 	insp_action_btn = Button.new()
 	insp_action_btn.visible = false
 	insp_action_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(insp_action_btn, "gold")
+	UITheme.style_button(insp_action_btn, "hud_btn_active")
 	insp_action_btn.pressed.connect(_on_inspector_action)
 	ivb.add_child(insp_action_btn)
 
 	insp_target_btn = Button.new()
 	insp_target_btn.visible = false
 	insp_target_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(insp_target_btn, "wood")
+	UITheme.style_button(insp_target_btn, "hud_btn")
 	insp_target_btn.pressed.connect(_cycle_selected_turret_target)
 	ivb.add_child(insp_target_btn)
 
 	insp_upgrade_btn = Button.new()
 	insp_upgrade_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(insp_upgrade_btn, "primary")
+	UITheme.style_button(insp_upgrade_btn, "hud_btn_primary")
 	insp_upgrade_btn.pressed.connect(_upgrade_selected_building)
 	ivb.add_child(insp_upgrade_btn)
 
@@ -5402,13 +5775,13 @@ func _build_hud() -> void:
 	insp_repair_btn.text = "修缮"
 	insp_repair_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	insp_repair_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(insp_repair_btn, "compact")
+	UITheme.style_button(insp_repair_btn, "hud_btn")
 	insp_repair_btn.pressed.connect(_repair_selected_building)
 	insp_demolish_btn = Button.new()
 	insp_demolish_btn.text = "拆除"
 	insp_demolish_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	insp_demolish_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(insp_demolish_btn, "compact_danger")
+	UITheme.style_button(insp_demolish_btn, "hud_btn_danger")
 	insp_demolish_btn.pressed.connect(func() -> void:
 		if selected_building_id != -1:
 			_demolish_building(selected_building_id)
@@ -5420,7 +5793,7 @@ func _build_hud() -> void:
 	inspector_panel.add_child(ivb)
 	right_col.add_child(inspector_panel)
 
-	# --- 5. FLOATING TOOLTIP ABOVE BOTTOM DOCK (Completely decoupled from bottom_panel!) ---
+	# --- 5. FLOATING TOOLTIP & ACTIVE BUILD STATUS CHIP ---
 	tooltip_panel = PanelContainer.new()
 	tooltip_panel.visible = false
 	tooltip_panel.anchor_left = 0.5
@@ -5429,17 +5802,17 @@ func _build_hud() -> void:
 	tooltip_panel.anchor_bottom = 1.0
 	tooltip_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	tooltip_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	tooltip_panel.offset_bottom = -132
+	tooltip_panel.offset_bottom = -96
 	tooltip_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UITheme.style_panel(tooltip_panel, "tooltip")
+	UITheme.style_panel(tooltip_panel, "hud_drawer")
 	var tt_hb := HBoxContainer.new()
 	tt_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tt_hb.add_theme_constant_override("separation", 10)
 	var tt_icon_slot := PanelContainer.new()
 	tt_icon_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UITheme.style_panel(tt_icon_slot, "pill")
+	UITheme.style_panel(tt_icon_slot, "hud_chip")
 	tooltip_icon = TextureRect.new()
-	tooltip_icon.custom_minimum_size = Vector2(36, 36)
+	tooltip_icon.custom_minimum_size = Vector2(32, 32)
 	tooltip_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tooltip_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	tooltip_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -5449,18 +5822,18 @@ func _build_hud() -> void:
 
 	var tt_vb := VBoxContainer.new()
 	tt_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tt_vb.add_theme_constant_override("separation", 3)
+	tt_vb.add_theme_constant_override("separation", 2)
 	tooltip_title = Label.new()
 	tooltip_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tooltip_title.add_theme_font_size_override("font_size", 15)
+	tooltip_title.add_theme_font_size_override("font_size", 14)
 	tooltip_title.add_theme_color_override("font_color", Color(1.0, 0.92, 0.48))
 	tooltip_cost = Label.new()
 	tooltip_cost.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tooltip_cost.add_theme_color_override("font_color", Color(0.68, 0.95, 1.0))
-	tooltip_cost.add_theme_font_size_override("font_size", 13)
+	tooltip_cost.add_theme_font_size_override("font_size", 12)
 	tooltip_desc = Label.new()
 	tooltip_desc.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tooltip_desc.add_theme_font_size_override("font_size", 13)
+	tooltip_desc.add_theme_font_size_override("font_size", 12)
 	tooltip_desc.add_theme_color_override("font_color", Color(0.95, 0.92, 0.85))
 	tt_vb.add_child(tooltip_title)
 	tt_vb.add_child(tooltip_cost)
@@ -5469,27 +5842,43 @@ func _build_hud() -> void:
 	tooltip_panel.add_child(tt_hb)
 	root.add_child(tooltip_panel)
 
-	# --- 6. BOTTOM BUILD DOCK (Permanently anchored to viewport bottom - NEVER bounces!) ---
-	var bottom_panel := PanelContainer.new()
-	bottom_panel.anchor_left = 0.0
-	bottom_panel.anchor_right = 1.0
-	bottom_panel.anchor_top = 1.0
-	bottom_panel.anchor_bottom = 1.0
-	bottom_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	bottom_panel.offset_left = 10
-	bottom_panel.offset_right = -10
-	bottom_panel.offset_bottom = -8
-	bottom_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	UITheme.style_panel(bottom_panel, "dock")
-	root.add_child(bottom_panel)
+	build_active_chip = PanelContainer.new()
+	build_active_chip.visible = false
+	build_active_chip.anchor_left = 0.5
+	build_active_chip.anchor_right = 0.5
+	build_active_chip.anchor_top = 1.0
+	build_active_chip.anchor_bottom = 1.0
+	build_active_chip.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	build_active_chip.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	build_active_chip.offset_bottom = -64
+	build_active_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UITheme.style_panel(build_active_chip, "hud_island")
+	build_active_label = Label.new()
+	build_active_label.add_theme_font_size_override("font_size", 12)
+	build_active_chip.add_child(build_active_label)
+	root.add_child(build_active_chip)
+
+	# --- 6A. POP-UP BUILD DRAWER (Hidden by default; toggles via Build button or [B]) ---
+	build_drawer = PanelContainer.new()
+	build_drawer.visible = false
+	build_drawer.anchor_left = 0.5
+	build_drawer.anchor_right = 0.5
+	build_drawer.anchor_top = 1.0
+	build_drawer.anchor_bottom = 1.0
+	build_drawer.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	build_drawer.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	build_drawer.offset_bottom = -64
+	build_drawer.custom_minimum_size = Vector2(780, 0)
+	build_drawer.mouse_filter = Control.MOUSE_FILTER_STOP
+	UITheme.style_panel(build_drawer, "hud_drawer")
+	root.add_child(build_drawer)
 
 	var bot_vb := VBoxContainer.new()
 	bot_vb.add_theme_constant_override("separation", 6)
-	bottom_panel.add_child(bot_vb)
+	build_drawer.add_child(bot_vb)
 
 	var tab_row := HBoxContainer.new()
-	tab_row.custom_minimum_size = Vector2(0, 30)
-	tab_row.add_theme_constant_override("separation", 6)
+	tab_row.add_theme_constant_override("separation", 5)
 	bot_vb.add_child(tab_row)
 
 	for cat in GameData.CATEGORIES:
@@ -5497,7 +5886,8 @@ func _build_hud() -> void:
 		var btn := Button.new()
 		btn.text = str(cat["name"])
 		btn.focus_mode = Control.FOCUS_NONE
-		UITheme.style_button(btn, "tab_inactive")
+		btn.add_theme_font_size_override("font_size", 12)
+		UITheme.style_button(btn, "hud_btn")
 		btn.pressed.connect(func() -> void:
 			SfxManager.play_sfx("click")
 			selected_category = cid
@@ -5511,56 +5901,202 @@ func _build_hud() -> void:
 	tab_row.add_child(tab_spacer)
 
 	demolish_btn = Button.new()
-	demolish_btn.text = "拆除 (退50%)"
+	demolish_btn.text = "拆除(退50%)"
 	demolish_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(demolish_btn, "compact")
+	demolish_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(demolish_btn, "hud_btn")
 	demolish_btn.pressed.connect(func() -> void:
 		SfxManager.play_sfx("click")
 		demolish_mode = not demolish_mode
 		if demolish_mode:
 			selected_build_id = ""
 			tooltip_panel.visible = false
+			_set_build_drawer_open(false)
 		_refresh_build_bar()
+		_update_build_active_chip()
 	)
 	tab_row.add_child(demolish_btn)
 
 	var cancel_btn := Button.new()
-	cancel_btn.text = "取消选择"
+	cancel_btn.text = "取消"
 	cancel_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(cancel_btn, "compact")
+	cancel_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(cancel_btn, "hud_ghost")
 	cancel_btn.pressed.connect(_clear_build_selection)
 	tab_row.add_child(cancel_btn)
 
+	var close_drawer_btn := Button.new()
+	close_drawer_btn.text = "×"
+	close_drawer_btn.custom_minimum_size = Vector2(24, 24)
+	close_drawer_btn.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(close_drawer_btn, "hud_ghost")
+	close_drawer_btn.pressed.connect(func() -> void: _set_build_drawer_open(false))
+	tab_row.add_child(close_drawer_btn)
+
 	var build_scroll := ScrollContainer.new()
 	build_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	build_scroll.custom_minimum_size = Vector2(0, 62)
+	build_scroll.custom_minimum_size = Vector2(760, 58)
 	bot_vb.add_child(build_scroll)
 
 	build_grid = HBoxContainer.new()
 	build_grid.add_theme_constant_override("separation", 6)
 	build_scroll.add_child(build_grid)
 
-	# --- 6B. COMPACT HERO ABILITY BAR (Bottom-left above build dock, clear of centered tooltip) ---
+	# --- 6B. BOTTOM-CENTER COMPACT FLOATING ACTION DOCK ---
+	var center_dock := PanelContainer.new()
+	center_dock.anchor_left = 0.5
+	center_dock.anchor_right = 0.5
+	center_dock.anchor_top = 1.0
+	center_dock.anchor_bottom = 1.0
+	center_dock.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	center_dock.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	center_dock.offset_bottom = -12
+	center_dock.mouse_filter = Control.MOUSE_FILTER_STOP
+	UITheme.style_panel(center_dock, "hud_island")
+	root.add_child(center_dock)
+
+	var dock_hb := HBoxContainer.new()
+	dock_hb.add_theme_constant_override("separation", 6)
+	center_dock.add_child(dock_hb)
+
+	build_toggle_btn = Button.new()
+	build_toggle_btn.text = "建造 [B]"
+	build_toggle_btn.focus_mode = Control.FOCUS_NONE
+	build_toggle_btn.custom_minimum_size = Vector2(82, 32)
+	build_toggle_btn.add_theme_font_size_override("font_size", 13)
+	UITheme.style_button(build_toggle_btn, "hud_btn")
+	build_toggle_btn.pressed.connect(func() -> void:
+		SfxManager.play_sfx("click", 0.04, -3.0)
+		_set_build_drawer_open(not _build_drawer_open)
+	)
+	dock_hb.add_child(build_toggle_btn)
+
+	dock_hb.add_child(_make_hud_vsep())
+
+	research_btn = Button.new()
+	research_btn.text = "科技"
+	research_btn.focus_mode = Control.FOCUS_NONE
+	research_btn.custom_minimum_size = Vector2(76, 32)
+	research_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(research_btn, "hud_btn")
+	research_btn.pressed.connect(func() -> void: _toggle_tech_tree_modal())
+	dock_hb.add_child(research_btn)
+
+	noble_rank_btn = Button.new()
+	noble_rank_btn.text = "村长·0★"
+	noble_rank_btn.icon = load("res://assets/sprites/icon_crown.png")
+	noble_rank_btn.expand_icon = true
+	noble_rank_btn.custom_minimum_size = Vector2(118, 32)
+	noble_rank_btn.focus_mode = Control.FOCUS_NONE
+	noble_rank_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(noble_rank_btn, "hud_btn")
+	noble_rank_btn.pressed.connect(_toggle_noble_rank_modal)
+	dock_hb.add_child(noble_rank_btn)
+
+	caravan_market_btn = Button.new()
+	caravan_market_btn.text = "集市"
+	caravan_market_btn.custom_minimum_size = Vector2(74, 32)
+	caravan_market_btn.focus_mode = Control.FOCUS_NONE
+	caravan_market_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(caravan_market_btn, "hud_btn")
+	caravan_market_btn.pressed.connect(func() -> void: _open_caravan_market_modal())
+	dock_hb.add_child(caravan_market_btn)
+
+	villagers_btn = Button.new()
+	villagers_btn.text = "镇民(4)"
+	villagers_btn.custom_minimum_size = Vector2(74, 32)
+	villagers_btn.focus_mode = Control.FOCUS_NONE
+	villagers_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(villagers_btn, "hud_btn")
+	villagers_btn.pressed.connect(func() -> void: _open_pastoral_modal(0))
+	dock_hb.add_child(villagers_btn)
+
+	commissions_btn = Button.new()
+	commissions_btn.text = "委托(3)"
+	commissions_btn.custom_minimum_size = Vector2(74, 32)
+	commissions_btn.focus_mode = Control.FOCUS_NONE
+	commissions_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(commissions_btn, "hud_btn")
+	commissions_btn.pressed.connect(func() -> void: _open_pastoral_modal(1))
+	dock_hb.add_child(commissions_btn)
+
+	# --- 6C. BOTTOM-LEFT COMPACT MILESTONE CHIP + MINI HERO SKILL POD ---
+	var bl_col := VBoxContainer.new()
+	bl_col.anchor_left = 0.0
+	bl_col.anchor_right = 0.0
+	bl_col.anchor_top = 1.0
+	bl_col.anchor_bottom = 1.0
+	bl_col.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	bl_col.offset_left = 12
+	bl_col.offset_bottom = -12
+	bl_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bl_col.add_theme_constant_override("separation", 6)
+	root.add_child(bl_col)
+
+	var m_panel := PanelContainer.new()
+	m_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	m_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	UITheme.style_panel(m_panel, "hud_island")
+	var m_vb := VBoxContainer.new()
+	m_vb.add_theme_constant_override("separation", 4)
+
+	milestone_toggle_btn = Button.new()
+	milestone_toggle_btn.text = "★ 绝境立足 ▾"
+	milestone_toggle_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	milestone_toggle_btn.focus_mode = Control.FOCUS_NONE
+	milestone_toggle_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(milestone_toggle_btn, "hud_ghost")
+	milestone_toggle_btn.add_theme_color_override("font_color", Color(1.0, 0.90, 0.46))
+	milestone_toggle_btn.pressed.connect(func() -> void:
+		SfxManager.play_sfx("click", 0.04, -3.0)
+		_milestone_expanded = not _milestone_expanded
+		if milestone_body_box != null:
+			milestone_body_box.visible = _milestone_expanded
+		_update_milestone_ui()
+	)
+	m_vb.add_child(milestone_toggle_btn)
+
+	milestone_body_box = VBoxContainer.new()
+	milestone_body_box.visible = false
+	milestone_body_box.add_theme_constant_override("separation", 3)
+	milestone_title = Label.new()
+	milestone_title.visible = false
+	milestone_desc = Label.new()
+	milestone_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	milestone_desc.custom_minimum_size = Vector2(228, 0)
+	milestone_desc.add_theme_font_size_override("font_size", 12)
+	milestone_desc.add_theme_color_override("font_color", Color(0.95, 0.92, 0.85))
+	var m_rew_pill := PanelContainer.new()
+	m_rew_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UITheme.style_panel(m_rew_pill, "hud_chip")
+	milestone_reward = Label.new()
+	milestone_reward.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	milestone_reward.custom_minimum_size = Vector2(216, 0)
+	milestone_reward.add_theme_font_size_override("font_size", 11)
+	milestone_reward.add_theme_color_override("font_color", Color(0.55, 0.98, 0.68))
+	m_rew_pill.add_child(milestone_reward)
+	milestone_body_box.add_child(milestone_title)
+	milestone_body_box.add_child(milestone_desc)
+	milestone_body_box.add_child(m_rew_pill)
+	m_vb.add_child(milestone_body_box)
+	m_panel.add_child(m_vb)
+	bl_col.add_child(m_panel)
+
 	hero_skill_bar = PanelContainer.new()
-	hero_skill_bar.anchor_left = 0.0
-	hero_skill_bar.anchor_right = 0.0
-	hero_skill_bar.anchor_top = 1.0
-	hero_skill_bar.anchor_bottom = 1.0
-	hero_skill_bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	hero_skill_bar.offset_left = 10
-	hero_skill_bar.offset_bottom = -134
+	hero_skill_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	hero_skill_bar.mouse_filter = Control.MOUSE_FILTER_STOP
-	UITheme.style_panel(hero_skill_bar, "stone")
-	root.add_child(hero_skill_bar)
+	UITheme.style_panel(hero_skill_bar, "hud_island")
+	bl_col.add_child(hero_skill_bar)
 
 	var hsb := HBoxContainer.new()
-	hsb.add_theme_constant_override("separation", 6)
+	hsb.add_theme_constant_override("separation", 5)
 	hero_skill_bar.add_child(hsb)
 
 	var hero_prof_btn := Button.new()
 	hero_prof_btn.focus_mode = Control.FOCUS_NONE
-	hero_prof_btn.custom_minimum_size = Vector2(118, 42)
-	UITheme.style_button(hero_prof_btn, "compact")
+	hero_prof_btn.custom_minimum_size = Vector2(92, 36)
+	hero_prof_btn.tooltip_text = "打开英雄与驻防面板 [G]"
+	UITheme.style_button(hero_prof_btn, "hud_ghost")
 	hero_prof_btn.pressed.connect(func() -> void: _toggle_hero_garrison_modal())
 	var hpb_hb := HBoxContainer.new()
 	hpb_hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -5568,7 +6104,7 @@ func _build_hud() -> void:
 	hpb_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var hpb_icon := TextureRect.new()
 	hpb_icon.texture = load("res://assets/sprites/unit_hero.png")
-	hpb_icon.custom_minimum_size = Vector2(24, 30)
+	hpb_icon.custom_minimum_size = Vector2(22, 28)
 	hpb_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	hpb_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	hpb_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -5580,12 +6116,12 @@ func _build_hud() -> void:
 	hpb_vb.add_theme_constant_override("separation", 2)
 	hpb_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hero_hud_lv_label = Label.new()
-	hero_hud_lv_label.text = "艾伦 Lv.1"
-	hero_hud_lv_label.add_theme_font_size_override("font_size", 12)
+	hero_hud_lv_label.text = "艾伦1"
+	hero_hud_lv_label.add_theme_font_size_override("font_size", 11)
 	hero_hud_lv_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.48))
 	hero_hud_lv_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hero_hud_hp_bar = ProgressBar.new()
-	hero_hud_hp_bar.custom_minimum_size = Vector2(72, 8)
+	hero_hud_hp_bar.custom_minimum_size = Vector2(56, 6)
 	hero_hud_hp_bar.show_percentage = false
 	hero_hud_hp_bar.value = 100.0
 	hero_hud_hp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -5594,24 +6130,29 @@ func _build_hud() -> void:
 	hpb_hb.add_child(hpb_vb)
 	hero_prof_btn.add_child(hpb_hb)
 	hsb.add_child(hero_prof_btn)
+	hero_btn = null
 
 	hero_ww_btn = Button.new()
-	hero_ww_btn.text = "[Q] 旋风斩"
+	hero_ww_btn.text = "Q"
+	hero_ww_btn.tooltip_text = "[Q] 旋风斩 · 范围斩击并击退附近敌人"
 	hero_ww_btn.icon = load("res://assets/sprites/icon_skill_whirlwind.png")
 	hero_ww_btn.expand_icon = true
-	hero_ww_btn.custom_minimum_size = Vector2(138, 42)
+	hero_ww_btn.custom_minimum_size = Vector2(54, 36)
 	hero_ww_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(hero_ww_btn, "primary")
+	hero_ww_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(hero_ww_btn, "hud_btn_primary")
 	hero_ww_btn.pressed.connect(func() -> void: cast_hero_whirlwind())
 	hsb.add_child(hero_ww_btn)
 
 	hero_wc_btn = Button.new()
-	hero_wc_btn.text = "[E] 战吼"
+	hero_wc_btn.text = "E"
+	hero_wc_btn.tooltip_text = "[E] 战吼 · 鼓舞全镇卫兵与英雄提升攻速伤害"
 	hero_wc_btn.icon = load("res://assets/sprites/icon_skill_warcry.png")
 	hero_wc_btn.expand_icon = true
-	hero_wc_btn.custom_minimum_size = Vector2(126, 42)
+	hero_wc_btn.custom_minimum_size = Vector2(54, 36)
 	hero_wc_btn.focus_mode = Control.FOCUS_NONE
-	UITheme.style_button(hero_wc_btn, "gold")
+	hero_wc_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(hero_wc_btn, "hud_btn_active")
 	hero_wc_btn.pressed.connect(func() -> void: cast_hero_warcry())
 	hsb.add_child(hero_wc_btn)
 
@@ -6099,6 +6640,7 @@ func _clear_build_selection() -> void:
 	if tooltip_panel != null:
 		tooltip_panel.visible = false
 	_refresh_build_bar()
+	_update_build_active_chip()
 
 
 func _refresh_build_bar() -> void:
@@ -6110,10 +6652,10 @@ func _refresh_build_bar() -> void:
 
 	for cid in cat_buttons.keys():
 		var cb: Button = cat_buttons[cid]
-		UITheme.style_button(cb, "tab_active" if cid == selected_category else "tab_inactive")
+		UITheme.style_button(cb, "hud_btn_active" if cid == selected_category else "hud_btn")
 
 	if demolish_btn != null:
-		UITheme.style_button(demolish_btn, "compact_danger" if demolish_mode else "compact")
+		UITheme.style_button(demolish_btn, "hud_btn_danger" if demolish_mode else "hud_btn")
 
 	for bid in GameData.BUILDINGS.keys():
 		var bdef: Dictionary = GameData.BUILDINGS[bid]
@@ -6127,23 +6669,23 @@ func _refresh_build_bar() -> void:
 
 		var btn := Button.new()
 		btn.focus_mode = Control.FOCUS_NONE
-		btn.custom_minimum_size = Vector2(170, 58)
-		UITheme.style_button(btn, "card_selected" if is_sel else "card")
+		btn.custom_minimum_size = Vector2(148, 52)
+		UITheme.style_button(btn, "hud_card_selected" if is_sel else "hud_card")
 		if not is_unlocked:
 			btn.modulate = Color(0.74, 0.72, 0.76, 0.92)
 
 		var hb := HBoxContainer.new()
 		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		hb.add_theme_constant_override("separation", 7)
+		hb.add_theme_constant_override("separation", 6)
 
 		var icon_slot := PanelContainer.new()
 		icon_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		icon_slot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		UITheme.style_panel(icon_slot, "pill")
+		UITheme.style_panel(icon_slot, "hud_chip")
 		var ic := TextureRect.new()
-		ic.texture = load(str(bdef["sprite"]))
-		ic.custom_minimum_size = Vector2(32, 32)
+		ic.texture = _get_cached_tex(_bld_tex_cache, str(bdef["sprite"]))
+		ic.custom_minimum_size = Vector2(28, 28)
 		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -6159,10 +6701,8 @@ func _refresh_build_bar() -> void:
 		tvb.add_theme_constant_override("separation", 2)
 		var nl := Label.new()
 		nl.text = str(bdef["name"]) if is_unlocked else ("🔒 " + str(bdef["name"]))
-		nl.add_theme_font_size_override("font_size", 13)
+		nl.add_theme_font_size_override("font_size", 12)
 		nl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.78) if is_sel else (Color(0.98, 0.95, 0.88) if is_unlocked else Color(0.78, 0.76, 0.82)))
-		nl.add_theme_color_override("font_outline_color", Color(0.08, 0.04, 0.02, 0.92))
-		nl.add_theme_constant_override("outline_size", 2)
 		nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var cl := Label.new()
 		if is_unlocked:
@@ -6170,7 +6710,7 @@ func _refresh_build_bar() -> void:
 			cl.add_theme_color_override("font_color", Color(0.76, 0.95, 0.72) if can_afford else Color(1.0, 0.52, 0.45))
 		else:
 			var rtech_name := str(GameData.TECHNOLOGIES.get(req_tech_id, {}).get("name", "科技"))
-			cl.text = "需科技:" + rtech_name
+			cl.text = "需:" + rtech_name
 			cl.add_theme_color_override("font_color", Color(0.62, 0.86, 1.0))
 		cl.add_theme_font_size_override("font_size", 11)
 		cl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -6181,10 +6721,10 @@ func _refresh_build_bar() -> void:
 		var margin := MarginContainer.new()
 		margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		margin.add_theme_constant_override("margin_left", 7)
-		margin.add_theme_constant_override("margin_right", 7)
-		margin.add_theme_constant_override("margin_top", 4)
-		margin.add_theme_constant_override("margin_bottom", 4)
+		margin.add_theme_constant_override("margin_left", 6)
+		margin.add_theme_constant_override("margin_right", 6)
+		margin.add_theme_constant_override("margin_top", 3)
+		margin.add_theme_constant_override("margin_bottom", 3)
 		margin.add_child(hb)
 		btn.add_child(margin)
 
@@ -6199,8 +6739,11 @@ func _refresh_build_bar() -> void:
 			demolish_mode = false
 			_close_inspector()
 			selected_build_id = "" if selected_build_id == captured_id else captured_id
+			if not selected_build_id.is_empty():
+				_set_build_drawer_open(false)
 			_update_tooltip(selected_build_id)
 			_refresh_build_bar()
+			_update_build_active_chip()
 		)
 		btn.mouse_entered.connect(func() -> void: _update_tooltip(captured_id))
 		btn.mouse_exited.connect(func() -> void:
@@ -6310,24 +6853,25 @@ func _refresh_hud() -> void:
 			lbl.add_theme_color_override("font_color", Color(0.97, 0.94, 0.86))
 
 	if pop_label != null:
-		var g_txt := (" +%d卫" % guards.size()) if not guards.is_empty() else ""
-		pop_label.text = "人口 %d/%d%s" % [villagers.size(), get_pop_cap(), g_txt]
+		var g_txt := ("+%d卫" % guards.size()) if not guards.is_empty() else ""
+		pop_label.text = "人 %d/%d%s" % [villagers.size(), get_pop_cap(), g_txt]
 		pop_label.add_theme_color_override("font_color", Color(1.0, 0.4, 0.35) if villagers.size() <= 1 else Color(0.97, 0.94, 0.86))
 	if happiness_btn != null:
 		var buff_txt := "★" if celebration_buff_timer > 0.0 else ("⚠" if morale < 35.0 else "")
-		happiness_btn.text = "%s幸福 %d%% ▾" % [buff_txt, int(round(morale))]
-		var hap_style := "compact_danger" if morale < 40.0 else ("compact_active" if morale >= 75.0 else "compact")
+		happiness_btn.text = "%s幸 %d%% ▾" % [buff_txt, int(round(morale))]
+		var hap_style := "hud_btn_danger" if morale < 40.0 else ("hud_ghost" if morale < 75.0 else "hud_ghost")
 		if hap_style != _last_hap_btn_style:
 			_last_hap_btn_style = hap_style
 			UITheme.style_button(happiness_btn, hap_style)
+		var hcol := Color(0.56, 0.96, 0.68) if morale >= 75.0 else (Color(1.0, 0.90, 0.48) if morale >= 45.0 else Color(1.0, 0.50, 0.44))
+		happiness_btn.add_theme_color_override("font_color", hcol)
 	if happiness_panel != null and happiness_panel.visible:
 		_refresh_happiness_panel()
 	if time_label != null:
 		var sdict: Dictionary = GameData.SEASONS[season_index]
 		var sname: String = str(sdict["name"])
-		var wtag: String = str(sdict.get("weather_tag", ""))
 		var tod := "夜" if day_progress > 0.72 else "昼"
-		time_label.text = "%d年%s·%s D%d(%s)" % [year, sname.left(1), wtag.left(2), day_in_season, tod]
+		time_label.text = "%d年%s D%d %s" % [year, sname.left(1), day_in_season, tod]
 		var s_cols := [
 			Color(0.76, 0.98, 0.74),
 			Color(1.0, 0.92, 0.54),
@@ -6340,41 +6884,41 @@ func _refresh_hud() -> void:
 		tax_btn.text = "税:" + str(tcfg["name"])
 	if research_btn != null:
 		var acad_lv := get_academy_total_levels()
-		var desired_rstyle := "compact"
+		var desired_rstyle := "hud_btn"
 		if not active_research.is_empty():
 			var pct := clampf(float(active_research.get("elapsed", 0.0)) / maxf(1.0, float(active_research.get("duration", 1.0))) * 100.0, 0.0, 100.0)
 			research_btn.text = "科技 %.0f%%" % pct
-			desired_rstyle = "compact_active"
+			desired_rstyle = "hud_btn_active"
 		elif acad_lv > 0:
-			research_btn.text = "科技树 %d/%d" % [researched_techs.size(), GameData.TECHNOLOGIES.size()]
-			desired_rstyle = "compact_active"
+			research_btn.text = "科技 %d/%d" % [researched_techs.size(), GameData.TECHNOLOGIES.size()]
+			desired_rstyle = "hud_btn"
 		else:
-			research_btn.text = "科技树"
-			desired_rstyle = "compact"
+			research_btn.text = "科技"
+			desired_rstyle = "hud_btn"
 		if desired_rstyle != _last_research_btn_style:
 			_last_research_btn_style = desired_rstyle
 			UITheme.style_button(research_btn, desired_rstyle)
 	if status_badge_label != null:
 		var prev_title: String = str(upcoming_wave_plan.get("title", "荒野来袭"))
 		var prev_sum: String = str(upcoming_wave_plan.get("summary", ""))
-		var sum_tag := (" [" + prev_sum + "]") if not prev_sum.is_empty() else ""
+		var sum_tag := (" · " + prev_sum) if not prev_sum.is_empty() else ""
 		if raid_warning_timer > 0.0:
 			var dir_tag := ("%s+%s" % [pending_raid_dir.left(2), pending_flank_dir.left(2)]) if pending_has_flank else pending_raid_dir
-			status_badge_label.text = "⚠ 第%d波·%s (%ds·%s)%s" % [wave_number, current_wave_title, int(ceil(raid_warning_timer)), dir_tag, sum_tag]
+			status_badge_label.text = "⚠ 第%d波 (%ds·%s)%s" % [wave_number, int(ceil(raid_warning_timer)), dir_tag, sum_tag]
 			status_badge_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.25))
 		elif not enemies.is_empty() or not active_spawn_queue.is_empty():
 			var rem_total := enemies.size() + active_spawn_queue.size()
 			status_badge_label.text = "⚔ 第%d波·%s (剩%d敌)" % [wave_number, current_wave_title, rem_total]
 			status_badge_label.add_theme_color_override("font_color", Color(1.0, 0.42, 0.28))
 		elif drought_timer > 0.0:
-			status_badge_label.text = "☀ 干旱(%ds) · 第%d波:%ds%s" % [int(ceil(drought_timer)), wave_number + 1, int(ceil(next_wave_timer)), sum_tag]
+			status_badge_label.text = "☀ 干旱%ds · 第%d波 %ds" % [int(ceil(drought_timer)), wave_number + 1, int(ceil(next_wave_timer))]
 			status_badge_label.add_theme_color_override("font_color", Color(1.0, 0.65, 0.25))
 		elif blizzard_timer > 0.0:
-			status_badge_label.text = "❄ 暴雪(%ds) · 第%d波:%ds%s" % [int(ceil(blizzard_timer)), wave_number + 1, int(ceil(next_wave_timer)), sum_tag]
+			status_badge_label.text = "❄ 暴雪%ds · 第%d波 %ds" % [int(ceil(blizzard_timer)), wave_number + 1, int(ceil(next_wave_timer))]
 			status_badge_label.add_theme_color_override("font_color", Color(0.6, 0.88, 1.0))
 		else:
 			status_badge_label.text = "第%d波·%s (%ds)%s" % [wave_number + 1, prev_title, int(ceil(next_wave_timer)), sum_tag]
-			status_badge_label.add_theme_color_override("font_color", Color(0.68, 0.95, 0.78))
+			status_badge_label.add_theme_color_override("font_color", Color(0.76, 0.94, 0.82))
 	if wave_call_btn != null:
 		wave_call_btn.disabled = (raid_warning_timer > 0.0 or not enemies.is_empty() or not active_spawn_queue.is_empty())
 
@@ -6392,22 +6936,22 @@ func _refresh_hud() -> void:
 			hero_hud_hp_bar.value = 0.0
 		if hero_ww_btn != null:
 			hero_ww_btn.disabled = (not hero_alive) or hero_whirlwind_cd > 0.05
-			hero_ww_btn.text = ("[Q] %.0fs" % ceil(hero_whirlwind_cd)) if hero_whirlwind_cd > 0.05 else "[Q] 旋风斩"
+			hero_ww_btn.text = ("%.0fs" % ceil(hero_whirlwind_cd)) if hero_whirlwind_cd > 0.05 else "Q"
 		if hero_wc_btn != null:
 			hero_wc_btn.disabled = (not hero_alive) or hero_warcry_cd > 0.05
 			if hero_warcry_timer > 0.05:
-				hero_wc_btn.text = "战吼 %.0fs" % ceil(hero_warcry_timer)
+				hero_wc_btn.text = "%.0fs" % ceil(hero_warcry_timer)
 			elif hero_warcry_cd > 0.05:
-				hero_wc_btn.text = "[E] %.0fs" % ceil(hero_warcry_cd)
+				hero_wc_btn.text = "%.0fs" % ceil(hero_warcry_cd)
 			else:
-				hero_wc_btn.text = "[E] 战吼"
+				hero_wc_btn.text = "E"
 
 	if villagers_btn != null:
-		villagers_btn.text = "镇民名录 (%d)" % villagers.size()
+		villagers_btn.text = "镇民(%d)" % villagers.size()
 	if commissions_btn != null:
 		var rcnt := count_ready_commissions()
-		commissions_btn.text = "委托可交 (%d)" % rcnt if rcnt > 0 else "镇民委托 (%d)" % active_commissions.size()
-		var cstyle := "compact_active" if rcnt > 0 else "compact"
+		commissions_btn.text = "可交(%d)" % rcnt if rcnt > 0 else "委托(%d)" % active_commissions.size()
+		var cstyle := "hud_btn_active" if rcnt > 0 else "hud_btn"
 		if cstyle != _last_comm_btn_style:
 			_last_comm_btn_style = cstyle
 			UITheme.style_button(commissions_btn, cstyle)
@@ -6417,26 +6961,25 @@ func _refresh_hud() -> void:
 		var pchk: Dictionary = can_promote_rank()
 		var can_prom: bool = bool(pchk.get("ok", false))
 		if can_prom:
-			var next_def: Dictionary = pchk["next_def"]
-			noble_rank_btn.text = "★可晋升:%s" % str(next_def["title"])
+			noble_rank_btn.text = "★可晋升"
 		else:
-			noble_rank_btn.text = "%s·%d★" % [str(rdef["title"]), int(bd["total"])]
-		var nstyle := "compact_active" if can_prom else "compact"
+			noble_rank_btn.text = "%s %d★" % [str(rdef["title"]).right(2), int(bd["total"])]
+		var nstyle := "hud_btn_active" if can_prom else "hud_btn"
 		if nstyle != _last_noble_btn_style:
 			_last_noble_btn_style = nstyle
 			UITheme.style_button(noble_rank_btn, nstyle)
 	if caravan_market_btn != null:
 		var c_ready := count_ready_caravan_orders()
-		var desired_cm_style := "compact"
+		var desired_cm_style := "hud_btn"
 		if caravan_active:
 			if c_ready > 0:
-				caravan_market_btn.text = "商队可交(%d)" % c_ready
+				caravan_market_btn.text = "商队(%d)" % c_ready
 			else:
-				caravan_market_btn.text = "商队 %ds" % int(ceil(maxf(0.0, caravan_timer)))
-			desired_cm_style = "compact_active"
+				caravan_market_btn.text = "商队%ds" % int(ceil(maxf(0.0, caravan_timer)))
+			desired_cm_style = "hud_btn_active"
 		else:
-			caravan_market_btn.text = "集市商队 [M]"
-			desired_cm_style = "compact"
+			caravan_market_btn.text = "集市"
+			desired_cm_style = "hud_btn"
 		if desired_cm_style != _last_caravan_btn_style:
 			_last_caravan_btn_style = desired_cm_style
 			UITheme.style_button(caravan_market_btn, desired_cm_style)
@@ -6445,7 +6988,7 @@ func _refresh_hud() -> void:
 		_last_speed_scale = time_scale
 		for sp_val in speed_buttons.keys():
 			var sb: Button = speed_buttons[sp_val]
-			UITheme.style_button(sb, "compact_active" if is_equal_approx(float(sp_val), time_scale) else "compact")
+			UITheme.style_button(sb, "hud_btn_active" if is_equal_approx(float(sp_val), time_scale) else "hud_ghost")
 
 
 func show_alert(msg: String, col: Color = Color(1.0, 0.92, 0.65), duration: float = 4.0) -> void:

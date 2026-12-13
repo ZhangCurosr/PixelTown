@@ -1,9 +1,32 @@
 extends Node2D
 
+const _BAKE_TILE_PX := 24
+const _SHIMMER_REDRAW_INTERVAL := 0.085
+const _MAX_BAKES_PER_FRAME := 4
+
 var controller: Node = null
 var grass_tex: Texture2D = null
 var anim_time: float = 0.0
 var _smooth_ground_mod: Color = Color(0.94, 1.08, 0.90, 1.0)
+
+var _terrain_chunk_cache: Dictionary = {}
+var _terrain_cache_season: int = -1
+var _terrain_cache_drought: bool = false
+
+var _fog_chunk_cache: Dictionary = {}
+var _fog_cache_version: int = -1
+
+var _preview_tex_cache: Dictionary = {}
+var _shimmer_accum: float = 0.0
+var _last_cam_pos: Vector2 = Vector2(INF, INF)
+var _last_cam_zoom: Vector2 = Vector2.ZERO
+var _last_hover_cell: Vector2i = Vector2i(999999, 999999)
+var _last_build_id: String = ""
+var _last_demolish: bool = false
+var _last_selected_bid: int = -2
+var _last_dragging_wall: bool = false
+var _last_wall_preview_count: int = -1
+var _last_ground_mod: Color = Color.TRANSPARENT
 
 
 func _ready() -> void:
@@ -12,13 +35,50 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	anim_time += delta
-	if controller != null:
-		var season: Dictionary = GameData.SEASONS[controller.season_index]
-		var target_mod: Color = season["ground_mod"]
-		if controller.drought_timer > 0.0:
-			target_mod = target_mod.lerp(Color(1.16, 0.94, 0.66, 1.0), 0.45)
-		_smooth_ground_mod = _smooth_ground_mod.lerp(target_mod, minf(1.0, delta * 2.2))
-	queue_redraw()
+	if controller == null or controller.camera == null:
+		return
+
+	var season: Dictionary = GameData.SEASONS[controller.season_index]
+	var target_mod: Color = season["ground_mod"]
+	if controller.drought_timer > 0.0:
+		target_mod = target_mod.lerp(Color(1.16, 0.94, 0.66, 1.0), 0.45)
+	_smooth_ground_mod = _smooth_ground_mod.lerp(target_mod, minf(1.0, delta * 2.2))
+
+	var needs_redraw := false
+	var cam: Camera2D = controller.camera
+	if cam.position.distance_squared_to(_last_cam_pos) > 0.25 or cam.zoom != _last_cam_zoom:
+		needs_redraw = true
+	elif controller.hover_cell != _last_hover_cell:
+		needs_redraw = true
+	elif controller.selected_build_id != _last_build_id or controller.demolish_mode != _last_demolish:
+		needs_redraw = true
+	elif controller.selected_building_id != _last_selected_bid:
+		needs_redraw = true
+	elif controller.is_dragging_wall != _last_dragging_wall or controller.wall_preview_cells.size() != _last_wall_preview_count:
+		needs_redraw = true
+	elif controller.territory_version != _fog_cache_version:
+		needs_redraw = true
+	elif int(controller.season_index) != _terrain_cache_season or (controller.drought_timer > 0.0) != _terrain_cache_drought:
+		needs_redraw = true
+	elif not _smooth_ground_mod.is_equal_approx(_last_ground_mod):
+		needs_redraw = true
+
+	_shimmer_accum += delta
+	if _shimmer_accum >= _SHIMMER_REDRAW_INTERVAL:
+		_shimmer_accum = 0.0
+		needs_redraw = true
+
+	if needs_redraw:
+		_last_cam_pos = cam.position
+		_last_cam_zoom = cam.zoom
+		_last_hover_cell = controller.hover_cell
+		_last_build_id = controller.selected_build_id
+		_last_demolish = controller.demolish_mode
+		_last_selected_bid = controller.selected_building_id
+		_last_dragging_wall = controller.is_dragging_wall
+		_last_wall_preview_count = controller.wall_preview_cells.size()
+		_last_ground_mod = _smooth_ground_mod
+		queue_redraw()
 
 
 func _tile_hash(c: int, r: int) -> int:
@@ -27,11 +87,280 @@ func _tile_hash(c: int, r: int) -> int:
 	return absi(h ^ (h >> 16))
 
 
+func _get_preview_tex(path: String) -> Texture2D:
+	if _preview_tex_cache.has(path):
+		return _preview_tex_cache[path]
+	var tex: Texture2D = load(path)
+	_preview_tex_cache[path] = tex
+	return tex
+
+
+func _fill_px(img: Image, x0: int, y0: int, w: int, h: int, col: Color) -> void:
+	var iw := img.get_width()
+	var ih := img.get_height()
+	var rx0 := maxi(0, x0)
+	var ry0 := maxi(0, y0)
+	var rx1 := mini(iw, x0 + w)
+	var ry1 := mini(ih, y0 + h)
+	if rx1 <= rx0 or ry1 <= ry0:
+		return
+	img.fill_rect(Rect2i(rx0, ry0, rx1 - rx0, ry1 - ry0), col)
+
+
+func _carve_tile_corners(img: Image, px: int, py: int, btype: int, c: int, r: int) -> void:
+	var clear := Color(0.0, 0.0, 0.0, 0.0)
+	var same_l: bool = int(controller.get_terrain_at(Vector2i(c - 1, r))) == btype
+	var same_r: bool = int(controller.get_terrain_at(Vector2i(c + 1, r))) == btype
+	var same_u: bool = int(controller.get_terrain_at(Vector2i(c, r - 1))) == btype
+	var same_d: bool = int(controller.get_terrain_at(Vector2i(c, r + 1))) == btype
+	var m := _BAKE_TILE_PX - 1
+	if not same_l and not same_u:
+		_fill_px(img, px, py, 3, 2, clear)
+		_fill_px(img, px, py + 2, 2, 1, clear)
+	if not same_r and not same_u:
+		_fill_px(img, px + m - 2, py, 3, 2, clear)
+		_fill_px(img, px + m - 1, py + 2, 2, 1, clear)
+	if not same_l and not same_d:
+		_fill_px(img, px, py + m - 1, 3, 2, clear)
+		_fill_px(img, px, py + m - 2, 2, 1, clear)
+	if not same_r and not same_d:
+		_fill_px(img, px + m - 2, py + m - 1, 3, 2, clear)
+		_fill_px(img, px + m - 1, py + m - 2, 2, 1, clear)
+
+
+func _bake_terrain_chunk(cpos: Vector2i, s_idx: int, is_drought: bool) -> Dictionary:
+	var cs: int = GameData.CHUNK_SIZE
+	var px_size := cs * _BAKE_TILE_PX
+	var img := Image.create(px_size, px_size, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.0, 0.0, 0.0, 0.0))
+
+	var water_col := Color(0.14, 0.52, 0.82, 1.0)
+	var shallow_col := Color(0.32, 0.74, 0.92, 0.88)
+	var bank_col := Color(0.76, 0.66, 0.44, 0.95)
+	var bank_edge := Color(0.36, 0.28, 0.18, 0.90)
+	if s_idx == 3:
+		water_col = Color(0.46, 0.74, 0.94, 1.0)
+		shallow_col = Color(0.78, 0.92, 1.0, 0.90)
+		bank_col = Color(0.84, 0.90, 0.96, 0.94)
+	elif is_drought:
+		water_col = Color(0.24, 0.48, 0.62, 1.0)
+		shallow_col = Color(0.42, 0.62, 0.70, 0.80)
+
+	var anim_cells: Array = []
+	var has_content := false
+	var base_c := cpos.x * cs
+	var base_r := cpos.y * cs
+
+	for ly in range(cs):
+		var r := base_r + ly
+		var py := ly * _BAKE_TILE_PX
+		for lx in range(cs):
+			var c := base_c + lx
+			var px := lx * _BAKE_TILE_PX
+			var btype: int = controller.get_terrain_at(Vector2i(c, r))
+			var th := _tile_hash(c, r)
+
+			if btype == 0:
+				if s_idx == 3:
+					if th % 6 == 0:
+						has_content = true
+						var sx := px + 3 + (th % 10)
+						var sy := py + 4 + ((th / 7) % 12)
+						_fill_px(img, sx, sy, 7, 3, Color(0.90, 0.96, 1.0, 0.52))
+						_fill_px(img, sx + 1, sy - 1, 5, 2, Color(0.97, 0.99, 1.0, 0.64))
+					elif th % 11 == 1:
+						has_content = true
+						_fill_px(img, px + 7, py + 13, 4, 2, Color(0.74, 0.86, 0.98, 0.38))
+				elif s_idx == 2:
+					if th % 5 == 0:
+						has_content = true
+						var lx0 := px + 4 + (th % 14)
+						var ly0 := py + 4 + ((th / 5) % 14)
+						var lcol := Color(0.94, 0.58, 0.16, 0.84) if (th % 2 == 0) else Color(0.86, 0.28, 0.16, 0.84)
+						_fill_px(img, lx0, ly0, 2, 2, lcol)
+						_fill_px(img, lx0 + 2, ly0 + 1, 2, 1, Color(0.98, 0.78, 0.24, 0.74))
+				else:
+					var mod_v := th % 16
+					if mod_v == 0 or mod_v == 1:
+						has_content = true
+						var fx := px + 5 + (th % 12)
+						var fy := py + 5 + ((th / 7) % 12)
+						var petal_col := Color(1.0, 0.92, 0.38, 0.92)
+						if th % 4 == 1:
+							petal_col = Color(1.0, 0.76, 0.86, 0.92) if s_idx == 0 else Color(1.0, 0.62, 0.30, 0.92)
+						elif th % 4 == 2:
+							petal_col = Color(0.96, 0.98, 0.94, 0.90)
+						elif th % 4 == 3:
+							petal_col = Color(0.62, 0.86, 1.0, 0.88)
+						_fill_px(img, fx - 1, fy + 1, 2, 2, Color(0.18, 0.42, 0.16, 0.78))
+						_fill_px(img, fx, fy, 2, 2, petal_col)
+						_fill_px(img, fx + 3, fy + 2, 1, 1, petal_col)
+					elif mod_v == 2:
+						has_content = true
+						var pbx := px + 4 + (th % 14)
+						var pby := py + 6 + ((th / 3) % 12)
+						_fill_px(img, pbx, pby + 1, 3, 1, Color(0.24, 0.28, 0.22, 0.45))
+						_fill_px(img, pbx, pby, 2, 1, Color(0.66, 0.68, 0.62, 0.70))
+				continue
+
+			has_content = true
+			if btype == 1:
+				_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, water_col)
+				if controller.get_terrain_at(Vector2i(c - 1, r)) != 1:
+					_fill_px(img, px, py, 4, _BAKE_TILE_PX, shallow_col)
+					_fill_px(img, px, py, 2, _BAKE_TILE_PX, bank_col)
+					_fill_px(img, px, py, 1, _BAKE_TILE_PX, bank_edge)
+				if controller.get_terrain_at(Vector2i(c + 1, r)) != 1:
+					_fill_px(img, px + _BAKE_TILE_PX - 4, py, 4, _BAKE_TILE_PX, shallow_col)
+					_fill_px(img, px + _BAKE_TILE_PX - 2, py, 2, _BAKE_TILE_PX, bank_col)
+					_fill_px(img, px + _BAKE_TILE_PX - 1, py, 1, _BAKE_TILE_PX, bank_edge)
+				if controller.get_terrain_at(Vector2i(c, r - 1)) != 1:
+					_fill_px(img, px, py, _BAKE_TILE_PX, 4, shallow_col)
+					_fill_px(img, px, py, _BAKE_TILE_PX, 2, bank_col)
+					_fill_px(img, px, py, _BAKE_TILE_PX, 1, bank_edge)
+				if controller.get_terrain_at(Vector2i(c, r + 1)) != 1:
+					_fill_px(img, px, py + _BAKE_TILE_PX - 4, _BAKE_TILE_PX, 4, shallow_col)
+					_fill_px(img, px, py + _BAKE_TILE_PX - 2, _BAKE_TILE_PX, 2, bank_col)
+					_fill_px(img, px, py + _BAKE_TILE_PX - 1, _BAKE_TILE_PX, 1, bank_edge)
+				_carve_tile_corners(img, px, py, 1, c, r)
+				if (c + r) % 2 == 0:
+					anim_cells.append(Vector3i(c, r, 1))
+			elif btype == 2:
+				_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, Color(0.46, 0.45, 0.44, 0.56))
+				var rox := (th % 4)
+				var roy := ((th / 4) % 4)
+				if th % 2 == 0:
+					_fill_px(img, px + 3 + rox, py + 4 + roy, 6, 3, Color(0.60, 0.58, 0.56, 0.42))
+					_fill_px(img, px + 3 + rox, py + 7 + roy, 6, 1, Color(0.28, 0.27, 0.28, 0.36))
+				if s_idx != 3 and th % 5 == 2:
+					_fill_px(img, px + 14, py + 14, 4, 3, Color(0.36, 0.58, 0.30, 0.50))
+				_carve_tile_corners(img, px, py, 2, c, r)
+			elif btype == 3:
+				# Natural warm packed earth & varied medieval cobblestone plaza
+				_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, Color(0.68, 0.58, 0.42, 0.56))
+				var stone_a := Color(0.78, 0.70, 0.56, 0.40)
+				var stone_b := Color(0.58, 0.48, 0.34, 0.28)
+				var ox := (th % 3)
+				var oy := ((th / 3) % 3)
+				_fill_px(img, px + 2 + ox, py + 2 + oy, 7, 5, stone_a)
+				_fill_px(img, px + 12, py + 3 + (oy % 2), 8, 5, stone_a)
+				_fill_px(img, px + 3, py + 12 + (ox % 2), 8, 6, stone_a)
+				_fill_px(img, px + 14 - (ox % 2), py + 14, 6, 5, stone_b)
+				if s_idx == 2 and th % 4 == 0:
+					_fill_px(img, px + 9, py + 9, 2, 2, Color(0.95, 0.55, 0.18, 0.74))
+				elif s_idx == 3 and th % 4 == 0:
+					_fill_px(img, px + 7, py + 6, 6, 2, Color(0.92, 0.96, 1.0, 0.42))
+				_carve_tile_corners(img, px, py, 3, c, r)
+			elif btype == 4:
+				_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, Color(0.28, 0.30, 0.42, 0.64))
+				if th % 3 == 0:
+					_fill_px(img, px + 6, py + 8, 5, 3, Color(0.38, 0.44, 0.56, 0.45))
+					anim_cells.append(Vector3i(c, r, 4))
+				_carve_tile_corners(img, px, py, 4, c, r)
+			elif btype == 5:
+				_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, Color(0.46, 0.31, 0.24, 0.64))
+				if th % 4 == 0:
+					anim_cells.append(Vector3i(c, r, 5))
+				_carve_tile_corners(img, px, py, 5, c, r)
+
+	var tex: ImageTexture = ImageTexture.create_from_image(img) if has_content else null
+	return {
+		"tex": tex,
+		"anim_cells": anim_cells,
+	}
+
+
+func _bake_fog_chunk(cpos: Vector2i, t_ver: int) -> Dictionary:
+	var cs: int = GameData.CHUNK_SIZE
+	var ts: float = float(GameData.TILE_SIZE)
+	var base_c := cpos.x * cs
+	var base_r := cpos.y * cs
+	var unlocked_cnt := 0
+	var total := cs * cs
+	var mask := PackedByteArray()
+	mask.resize(total)
+
+	for ly in range(cs):
+		var r := base_r + ly
+		for lx in range(cs):
+			var c := base_c + lx
+			var is_un: bool = bool(controller.is_cell_unlocked(Vector2i(c, r)))
+			if is_un:
+				unlocked_cnt += 1
+				mask[ly * cs + lx] = 1
+			else:
+				mask[ly * cs + lx] = 0
+
+	if unlocked_cnt == total:
+		return {"version": t_ver, "mode": 0}
+	if unlocked_cnt == 0:
+		# Check if any adjacent border cell is unlocked
+		var borders := PackedVector2Array()
+		for lx in range(cs):
+			var c := base_c + lx
+			if controller.is_cell_unlocked(Vector2i(c, base_r - 1)):
+				borders.append(Vector2(c * ts, base_r * ts))
+				borders.append(Vector2((c + 1) * ts, base_r * ts))
+			if controller.is_cell_unlocked(Vector2i(c, base_r + cs)):
+				borders.append(Vector2(c * ts, (base_r + cs) * ts))
+				borders.append(Vector2((c + 1) * ts, (base_r + cs) * ts))
+		for ly in range(cs):
+			var r := base_r + ly
+			if controller.is_cell_unlocked(Vector2i(base_c - 1, r)):
+				borders.append(Vector2(base_c * ts, r * ts))
+				borders.append(Vector2(base_c * ts, (r + 1) * ts))
+			if controller.is_cell_unlocked(Vector2i(base_c + cs, r)):
+				borders.append(Vector2((base_c + cs) * ts, r * ts))
+				borders.append(Vector2((base_c + cs) * ts, (r + 1) * ts))
+		return {"version": t_ver, "mode": 1, "borders": borders}
+
+	var img := Image.create(cs, cs, false, Image.FORMAT_RGBA8)
+	var fog_col := Color(0.05, 0.07, 0.12, 0.52)
+	var clear_col := Color(0.0, 0.0, 0.0, 0.0)
+	var borders := PackedVector2Array()
+
+	for ly in range(cs):
+		var r := base_r + ly
+		for lx in range(cs):
+			var c := base_c + lx
+			if mask[ly * cs + lx] == 1:
+				img.set_pixel(lx, ly, clear_col)
+				continue
+			img.set_pixel(lx, ly, fog_col)
+			var left_un: bool = (mask[ly * cs + (lx - 1)] == 1) if lx > 0 else bool(controller.is_cell_unlocked(Vector2i(c - 1, r)))
+			var right_un: bool = (mask[ly * cs + (lx + 1)] == 1) if lx < cs - 1 else bool(controller.is_cell_unlocked(Vector2i(c + 1, r)))
+			var up_un: bool = (mask[(ly - 1) * cs + lx] == 1) if ly > 0 else bool(controller.is_cell_unlocked(Vector2i(c, r - 1)))
+			var down_un: bool = (mask[(ly + 1) * cs + lx] == 1) if ly < cs - 1 else bool(controller.is_cell_unlocked(Vector2i(c, r + 1)))
+			var x0 := c * ts
+			var y0 := r * ts
+			if left_un:
+				borders.append(Vector2(x0, y0))
+				borders.append(Vector2(x0, y0 + ts))
+			if right_un:
+				borders.append(Vector2(x0 + ts, y0))
+				borders.append(Vector2(x0 + ts, y0 + ts))
+			if up_un:
+				borders.append(Vector2(x0, y0))
+				borders.append(Vector2(x0 + ts, y0))
+			if down_un:
+				borders.append(Vector2(x0, y0 + ts))
+				borders.append(Vector2(x0 + ts, y0 + ts))
+
+	return {
+		"version": t_ver,
+		"mode": 2,
+		"tex": ImageTexture.create_from_image(img),
+		"borders": borders,
+	}
+
+
 func _draw() -> void:
 	if controller == null or controller.camera == null:
 		return
 
 	var ts: int = GameData.TILE_SIZE
+	var cs: int = GameData.CHUNK_SIZE
+	var chunk_world_size := float(cs * ts)
 	var cam: Camera2D = controller.camera
 	var vp_size := get_viewport_rect().size
 	var half_w := (vp_size.x * 0.5) / maxf(0.25, cam.zoom.x)
@@ -43,172 +372,95 @@ func _draw() -> void:
 	var min_r := int(floor((cam_pos.y - half_h) / float(ts))) - 2
 	var max_r := int(ceil((cam_pos.y + half_h) / float(ts))) + 2
 
+	var min_cx := int(floor(float(min_c) / float(cs)))
+	var max_cx := int(floor(float(max_c) / float(cs)))
+	var min_cy := int(floor(float(min_r) / float(cs)))
+	var max_cy := int(floor(float(max_r) / float(cs)))
+
 	var ground_mod: Color = _smooth_ground_mod
 	var s_idx: int = int(controller.season_index)
+	var is_drought: bool = controller.drought_timer > 0.0
 
-	# 1. Tiled pixel grass background across visible camera rect
-	var tile_draw_size: float = 256.0
+	if s_idx != _terrain_cache_season or is_drought != _terrain_cache_drought:
+		_terrain_chunk_cache.clear()
+		_terrain_cache_season = s_idx
+		_terrain_cache_drought = is_drought
+
+	var t_ver: int = int(controller.territory_version)
+	if t_ver != _fog_cache_version:
+		_fog_chunk_cache.clear()
+		_fog_cache_version = t_ver
+
+	# 1. Single-call tiled pixel grass background across visible camera rect
+	var tile_draw_size: float = float(grass_tex.get_width()) if grass_tex != null else 192.0
 	var start_x: float = floorf((cam_pos.x - half_w - tile_draw_size) / tile_draw_size) * tile_draw_size
 	var end_x: float = cam_pos.x + half_w + tile_draw_size
 	var start_y: float = floorf((cam_pos.y - half_h - tile_draw_size) / tile_draw_size) * tile_draw_size
 	var end_y: float = cam_pos.y + half_h + tile_draw_size
-
+	var bg_rect := Rect2(start_x, start_y, end_x - start_x, end_y - start_y)
 	if grass_tex != null:
-		var x: float = start_x
-		while x < end_x:
-			var y: float = start_y
-			while y < end_y:
-				draw_texture_rect(grass_tex, Rect2(x, y, tile_draw_size, tile_draw_size), false, ground_mod)
-				y += tile_draw_size
-			x += tile_draw_size
+		draw_texture_rect(grass_tex, bg_rect, true, ground_mod)
 	else:
-		draw_rect(Rect2(start_x, start_y, end_x - start_x, end_y - start_y), Color(0.28, 0.56, 0.28) * ground_mod)
+		draw_rect(bg_rect, Color(0.28, 0.56, 0.28) * ground_mod)
 
-	# 2. Biome tiles & vibrant 16-bit pixel ambient details
-	for r in range(min_r, max_r + 1):
-		for c in range(min_c, max_c + 1):
-			var btype: int = controller.get_terrain_at(Vector2i(c, r))
-			var rect := Rect2(c * ts, r * ts, ts, ts)
-			var th := _tile_hash(c, r)
-
-			if btype == 0:
-				# Grass ambient pixel details: wildflowers, clover, pebbles, seasonal fallen leaves / snowdrifts
-				if s_idx == 3:
-					# Winter frost patches & soft snowdrifts
-					if th % 5 == 0:
-						var sx := rect.position.x + float(6 + (th % 20))
-						var sy := rect.position.y + float(8 + ((th / 7) % 22))
-						draw_rect(Rect2(sx, sy, 14, 5), Color(0.90, 0.96, 1.0, 0.55))
-						draw_rect(Rect2(sx + 2, sy - 2, 10, 3), Color(0.97, 0.99, 1.0, 0.65))
-					elif th % 9 == 1:
-						draw_rect(Rect2(rect.position.x + 14, rect.position.y + 26, 8, 4), Color(0.74, 0.86, 0.98, 0.42))
-				elif s_idx == 2:
-					# Autumn fallen golden & crimson pixel leaves on grass
-					if th % 4 == 0:
-						var lx := rect.position.x + float(8 + (th % 28))
-						var ly := rect.position.y + float(8 + ((th / 5) % 28))
-						var lcol := Color(0.94, 0.58, 0.16, 0.85) if (th % 2 == 0) else Color(0.86, 0.28, 0.16, 0.85)
-						draw_rect(Rect2(lx, ly, 4, 3), lcol)
-						draw_rect(Rect2(lx + 2, ly + 2, 3, 2), Color(0.98, 0.78, 0.24, 0.75))
+	# 2. Chunk-baked biome tiles & ambient details + sparse animated shimmer
+	var baked_this_frame := 0
+	for cy in range(min_cy, max_cy + 1):
+		for cx in range(min_cx, max_cx + 1):
+			var cpos := Vector2i(cx, cy)
+			if not _terrain_chunk_cache.has(cpos):
+				if baked_this_frame < _MAX_BAKES_PER_FRAME or _terrain_chunk_cache.size() < 25:
+					_terrain_chunk_cache[cpos] = _bake_terrain_chunk(cpos, s_idx, is_drought)
+					baked_this_frame += 1
 				else:
-					# Spring & Summer vibrant wildflowers, moss tufts, pebbles
-					var mod_v := th % 13
-					if mod_v == 0 or mod_v == 1:
-						var fx := rect.position.x + float(10 + (th % 24))
-						var fy := rect.position.y + float(10 + ((th / 7) % 24))
-						var petal_col := Color(1.0, 0.92, 0.34, 0.95)
-						if th % 4 == 1:
-							petal_col = Color(1.0, 0.76, 0.86, 0.95) if s_idx == 0 else Color(1.0, 0.60, 0.28, 0.95)
-						elif th % 4 == 2:
-							petal_col = Color(0.96, 0.98, 1.0, 0.95)
-						elif th % 4 == 3:
-							petal_col = Color(0.56, 0.86, 1.0, 0.92)
-						draw_rect(Rect2(fx - 1, fy + 2, 4, 3), Color(0.14, 0.38, 0.14, 0.85))
-						draw_rect(Rect2(fx, fy, 3, 3), petal_col)
-						draw_rect(Rect2(fx + 5, fy + 4, 3, 3), petal_col)
-					elif mod_v == 2:
-						# Small pixel pebbles
-						var px := rect.position.x + float(8 + (th % 26))
-						var py := rect.position.y + float(12 + ((th / 3) % 22))
-						draw_rect(Rect2(px, py + 1, 5, 3), Color(0.24, 0.28, 0.24, 0.55))
-						draw_rect(Rect2(px, py, 4, 2), Color(0.66, 0.68, 0.64, 0.75))
-				continue
+					continue
+			var entry: Dictionary = _terrain_chunk_cache[cpos]
+			var ctex: ImageTexture = entry["tex"]
+			if ctex != null:
+				var crect := Rect2(cx * chunk_world_size, cy * chunk_world_size, chunk_world_size, chunk_world_size)
+				draw_texture_rect(ctex, crect, false, ground_mod)
+			var anim_cells: Array = entry["anim_cells"]
+			for ac in anim_cells:
+				var v: Vector3i = ac
+				var ac_x := float(v.x * ts)
+				var ac_y := float(v.y * ts)
+				if v.z == 1:
+					var shimmer_x := ac_x + 8.0 + fmod(anim_time * 16.0 + float(absi(v.y * 13 + v.x * 7)), 24.0)
+					draw_rect(Rect2(shimmer_x, ac_y + 13.0, 11.0, 3.0), Color(0.84, 0.97, 1.0, 0.68))
+				elif v.z == 4:
+					var pulse := 0.28 + 0.18 * sin(anim_time * 2.8 + float(v.x + v.y))
+					draw_rect(Rect2(ac_x + 14, ac_y + 12, 8, 8), Color(0.28, 0.88, 1.0, pulse))
+				elif v.z == 5:
+					var glow := 0.32 + 0.18 * sin(anim_time * 3.4 + float(v.x * 2 - v.y))
+					draw_rect(Rect2(ac_x + 8, ac_y + 24, 16, 4), Color(1.0, 0.44, 0.14, glow))
 
-			if btype == 1:
-				# Vibrant stepped 16-bit river with shoreline outline, sandy bank, turquoise shallow foam, and ripples
-				var wave := sin(anim_time * 3.2 + float(c) * 0.7 + float(r) * 0.5) * 0.05
-				var water_col := Color(0.14 + wave, 0.52 + wave, 0.82 + wave, 1.0)
-				var shallow_col := Color(0.32 + wave, 0.74 + wave, 0.92, 0.85)
-				var bank_col := Color(0.76, 0.66, 0.44, 0.94)
-				var bank_edge := Color(0.36, 0.28, 0.18, 0.85)
-				if s_idx == 3:
-					water_col = Color(0.46 + wave * 0.5, 0.74 + wave * 0.5, 0.94, 1.0)
-					shallow_col = Color(0.78, 0.92, 1.0, 0.88)
-					bank_col = Color(0.84, 0.90, 0.96, 0.92)
-				elif controller.drought_timer > 0.0:
-					water_col = Color(0.24 + wave, 0.48 + wave, 0.62, 1.0)
-					shallow_col = Color(0.42, 0.62, 0.70, 0.75)
-
-				draw_rect(rect, water_col)
-				if controller.get_terrain_at(Vector2i(c - 1, r)) != 1:
-					draw_rect(Rect2(rect.position.x, rect.position.y, 7.0, ts), shallow_col)
-					draw_rect(Rect2(rect.position.x, rect.position.y, 4.0, ts), bank_col)
-					draw_rect(Rect2(rect.position.x, rect.position.y, 1.5, ts), bank_edge)
-				if controller.get_terrain_at(Vector2i(c + 1, r)) != 1:
-					draw_rect(Rect2(rect.position.x + ts - 7.0, rect.position.y, 7.0, ts), shallow_col)
-					draw_rect(Rect2(rect.position.x + ts - 4.0, rect.position.y, 4.0, ts), bank_col)
-					draw_rect(Rect2(rect.position.x + ts - 1.5, rect.position.y, 1.5, ts), bank_edge)
-				if controller.get_terrain_at(Vector2i(c, r - 1)) != 1:
-					draw_rect(Rect2(rect.position.x, rect.position.y, ts, 7.0), shallow_col)
-					draw_rect(Rect2(rect.position.x, rect.position.y, ts, 4.0), bank_col)
-					draw_rect(Rect2(rect.position.x, rect.position.y, ts, 1.5), bank_edge)
-				if controller.get_terrain_at(Vector2i(c, r + 1)) != 1:
-					draw_rect(Rect2(rect.position.x, rect.position.y + ts - 7.0, ts, 7.0), shallow_col)
-					draw_rect(Rect2(rect.position.x, rect.position.y + ts - 4.0, ts, 4.0), bank_col)
-					draw_rect(Rect2(rect.position.x, rect.position.y + ts - 1.5, ts, 1.5), bank_edge)
-
-				var shimmer_x := rect.position.x + 8.0 + fmod(anim_time * 16.0 + float(absi(r * 13 + c * 7)), 24.0)
-				draw_rect(Rect2(shimmer_x, rect.position.y + 13.0, 11.0, 3.0), Color(0.84, 0.97, 1.0, 0.72))
-				draw_rect(Rect2(rect.position.x + 12.0, rect.position.y + 32.0, 9.0, 2.0), Color(0.75, 0.94, 1.0, 0.52))
-			elif btype == 2:
-				# Rocky highlands with crisp stone facet highlights & moss tufts
-				var rock_col := Color(0.38, 0.37, 0.44, 0.78) * ground_mod
-				draw_rect(rect, rock_col)
-				draw_rect(Rect2(rect.position.x + 2, rect.position.y + 2, ts - 4, 2), Color(0.56, 0.55, 0.62, 0.35))
-				if th % 3 == 0:
-					draw_rect(Rect2(rect.position.x + 10, rect.position.y + 14, 12, 6), Color(0.54, 0.52, 0.60, 0.48))
-					draw_rect(Rect2(rect.position.x + 10, rect.position.y + 20, 12, 2), Color(0.20, 0.19, 0.25, 0.45))
-				if s_idx != 3 and th % 5 == 2:
-					draw_rect(Rect2(rect.position.x + 28, rect.position.y + 28, 8, 5), Color(0.28, 0.58, 0.28, 0.62))
-			elif btype == 3:
-				# Cozy central town cobblestone & packed earth plaza
-				draw_rect(rect, Color(0.64, 0.52, 0.35, 0.64) * ground_mod)
-				var stone_a := Color(0.74, 0.64, 0.48, 0.42) * ground_mod
-				var stone_b := Color(0.46, 0.36, 0.24, 0.36) * ground_mod
-				draw_rect(Rect2(rect.position.x + 4, rect.position.y + 5, 16, 12), stone_a)
-				draw_rect(Rect2(rect.position.x + 24, rect.position.y + 8, 18, 12), stone_a)
-				draw_rect(Rect2(rect.position.x + 8, rect.position.y + 26, 18, 14), stone_a)
-				draw_rect(Rect2(rect.position.x + 30, rect.position.y + 28, 12, 12), stone_b)
-				if s_idx == 2 and th % 3 == 0:
-					draw_rect(Rect2(rect.position.x + 18, rect.position.y + 18, 4, 3), Color(0.95, 0.55, 0.18, 0.78))
-				elif s_idx == 3 and th % 3 == 0:
-					draw_rect(Rect2(rect.position.x + 14, rect.position.y + 12, 12, 4), Color(0.92, 0.96, 1.0, 0.48))
-			elif btype == 4:
-				# Crystal cavern ruins with pulsing cyan shards
-				var crys_col := Color(0.22, 0.20, 0.38, 0.82) * ground_mod
-				draw_rect(rect, crys_col)
-				var pulse := 0.28 + 0.18 * sin(anim_time * 2.8 + float(c + r))
-				if th % 3 == 0:
-					draw_rect(Rect2(rect.position.x + 14, rect.position.y + 12, 8, 8), Color(0.28, 0.88, 1.0, pulse))
-					draw_rect(Rect2(rect.position.x + 16, rect.position.y + 14, 4, 4), Color(0.78, 0.98, 1.0, pulse * 1.2))
-			elif btype == 5:
-				# Arid / Volcanic frontier with glowing ember cracks
-				var volc_col := Color(0.42, 0.23, 0.17, 0.78) * ground_mod
-				draw_rect(rect, volc_col)
-				if th % 4 == 0:
-					var glow := 0.32 + 0.18 * sin(anim_time * 3.4 + float(c * 2 - r))
-					draw_rect(Rect2(rect.position.x + 8, rect.position.y + 24, 16, 4), Color(1.0, 0.44, 0.14, glow))
-					draw_rect(Rect2(rect.position.x + 12, rect.position.y + 25, 8, 2), Color(1.0, 0.82, 0.28, glow))
-
-	# 2B. Irrigated moist soil tint & seasonal crop furrow cues under farms/orchards/sprinklers
-	for bid in controller.buildings.keys():
-		var b: Dictionary = controller.buildings[bid]
-		var btype: String = str(b["type"])
-		var bcell: Vector2i = b["cell"]
-		if bcell.x < min_c - 2 or bcell.x > max_c + 2 or bcell.y < min_r - 2 or bcell.y > max_r + 2:
+	# 2B. Irrigated moist soil tint & seasonal crop furrow cues (type-bucketed)
+	for bid in controller.get_buildings_of_type("sprinkler"):
+		if not controller.buildings.has(bid):
 			continue
-		var brect := Rect2(bcell.x * ts, bcell.y * ts, ts, ts)
-		if btype == "sprinkler" and not bool(b.get("on_fire", false)):
-			var srad := 165.0 + float(int(b.get("level", 1)) - 1) * 45.0
-			draw_circle(b["world_pos"], srad, Color(0.18, 0.56, 0.78, 0.08))
-			draw_arc(b["world_pos"], srad, 0.0, TAU, 36, Color(0.40, 0.86, 1.0, 0.22), 1.5)
-		elif btype == "farm" or btype == "orchard":
-			var irrigated: bool = bool(b.get("is_irrigated", false))
-			if irrigated:
-				# Rich dark-moist fertile soil tint + crisp cyan moisture rim
+		var b: Dictionary = controller.buildings[bid]
+		if bool(b.get("on_fire", false)):
+			continue
+		var bcell: Vector2i = b["cell"]
+		if bcell.x < min_c - 5 or bcell.x > max_c + 5 or bcell.y < min_r - 5 or bcell.y > max_r + 5:
+			continue
+		var srad := 165.0 + float(int(b.get("level", 1)) - 1) * 45.0
+		draw_circle(b["world_pos"], srad, Color(0.18, 0.56, 0.78, 0.08))
+		draw_arc(b["world_pos"], srad, 0.0, TAU, 36, Color(0.40, 0.86, 1.0, 0.22), 1.5)
+
+	for ftype in ["farm", "orchard"]:
+		for bid in controller.get_buildings_of_type(ftype):
+			if not controller.buildings.has(bid):
+				continue
+			var b: Dictionary = controller.buildings[bid]
+			var bcell: Vector2i = b["cell"]
+			if bcell.x < min_c - 2 or bcell.x > max_c + 2 or bcell.y < min_r - 2 or bcell.y > max_r + 2:
+				continue
+			var brect := Rect2(bcell.x * ts, bcell.y * ts, ts, ts)
+			if bool(b.get("is_irrigated", false)):
 				draw_rect(Rect2(brect.position.x - 3, brect.position.y - 3, ts + 6, ts + 6), Color(0.10, 0.26, 0.32, 0.42))
 				draw_rect(Rect2(brect.position.x - 1, brect.position.y - 1, ts + 2, ts + 2), Color(0.28, 0.78, 0.96, 0.45), false, 1.5)
-			if btype == "farm":
+			if ftype == "farm":
 				var cid: String = str(b.get("crop_id", "golden_wheat"))
 				var suited: bool = GameData.is_crop_suited_for_season(cid, s_idx)
 				var cdef: Dictionary = GameData.SEASONAL_CROPS.get(cid, {})
@@ -221,22 +473,28 @@ func _draw() -> void:
 					var fy := brect.position.y + 8.0 + float(row_i) * 13.0
 					draw_rect(Rect2(brect.position.x + 6.0, fy, ts - 12.0, 5.0), crop_col)
 
-	# 3. Uncharted frontier fog overlay outside unlocked territory + glowing border
+	# 3. Chunk-baked uncharted frontier fog overlay + glowing border
 	var border_col := Color(0.44, 0.96, 0.82, 0.68)
-	for r in range(min_r, max_r + 1):
-		for c in range(min_c, max_c + 1):
-			var cell := Vector2i(c, r)
-			if not controller.is_cell_unlocked(cell):
-				var rect := Rect2(c * ts, r * ts, ts, ts)
-				draw_rect(rect, Color(0.05, 0.07, 0.12, 0.52))
-				if controller.is_cell_unlocked(Vector2i(c - 1, r)):
-					draw_line(rect.position, Vector2(rect.position.x, rect.end.y), border_col, 2.5)
-				if controller.is_cell_unlocked(Vector2i(c + 1, r)):
-					draw_line(Vector2(rect.end.x, rect.position.y), rect.end, border_col, 2.5)
-				if controller.is_cell_unlocked(Vector2i(c, r - 1)):
-					draw_line(rect.position, Vector2(rect.end.x, rect.position.y), border_col, 2.5)
-				if controller.is_cell_unlocked(Vector2i(c, r + 1)):
-					draw_line(Vector2(rect.position.x, rect.end.y), rect.end, border_col, 2.5)
+	var fog_fill := Color(0.05, 0.07, 0.12, 0.52)
+	for cy in range(min_cy, max_cy + 1):
+		for cx in range(min_cx, max_cx + 1):
+			var cpos := Vector2i(cx, cy)
+			if not _fog_chunk_cache.has(cpos):
+				_fog_chunk_cache[cpos] = _bake_fog_chunk(cpos, t_ver)
+			var fentry: Dictionary = _fog_chunk_cache[cpos]
+			var mode: int = int(fentry["mode"])
+			if mode == 0:
+				continue
+			var crect := Rect2(cx * chunk_world_size, cy * chunk_world_size, chunk_world_size, chunk_world_size)
+			if mode == 1:
+				draw_rect(crect, fog_fill)
+			else:
+				var ftex: ImageTexture = fentry["tex"]
+				if ftex != null:
+					draw_texture_rect(ftex, crect, false)
+			var borders: PackedVector2Array = fentry.get("borders", PackedVector2Array())
+			if borders.size() >= 2:
+				draw_multiline(borders, border_col, 2.5)
 
 	# 4. Highlight currently selected building
 	if controller.selected_building_id != -1 and controller.buildings.has(controller.selected_building_id):
@@ -293,7 +551,7 @@ func _draw() -> void:
 			else:
 				var spr_path: String = str(bdef.get("sprite", ""))
 				if not spr_path.is_empty():
-					var btex: Texture2D = load(spr_path)
+					var btex: Texture2D = _get_preview_tex(spr_path)
 					if btex != null:
 						var s_rect := Rect2(hrect.position.x - 4, hrect.position.y - 12, ts + 8, ts + 8)
 						var gcol := Color(0.75, 1.0, 0.8, 0.72) if can_place else Color(1.0, 0.55, 0.55, 0.72)
@@ -323,7 +581,6 @@ func _draw_wall_batch_preview(ts: int) -> void:
 			draw_line(rect.position + Vector2(10, 10), rect.end - Vector2(10, 10), Color(1.0, 0.45, 0.42, 0.85), 2.0)
 			draw_line(Vector2(rect.end.x - 10, rect.position.y + 10), Vector2(rect.position.x + 10, rect.end.y - 10), Color(1.0, 0.45, 0.42, 0.85), 2.0)
 
-	# Draw compact world-space summary badge near the drag end cell
 	var end_cell: Vector2i = controller.wall_preview_cells[controller.wall_preview_cells.size() - 1]
 	var anchor := Vector2((end_cell.x + 0.5) * ts, end_cell.y * ts - 12.0)
 	var valid_cnt: int = int(info["valid_count"])

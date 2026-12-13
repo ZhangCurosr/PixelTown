@@ -1206,25 +1206,37 @@ func get_resource_short(res_id: String) -> String:
 	return res_id.left(1)
 
 
+var _icon_cache: Dictionary = {}
+
+const _RESOURCE_ICON_PATHS: Dictionary = {
+	"wood": "res://assets/sprites/icon_wood.png",
+	"stone": "res://assets/sprites/icon_stone.png",
+	"ore": "res://assets/sprites/icon_ore.png",
+	"iron": "res://assets/sprites/icon_iron.png",
+	"tools": "res://assets/sprites/icon_tools.png",
+	"food": "res://assets/sprites/icon_food.png",
+	"flour": "res://assets/sprites/icon_flour.png",
+	"ration": "res://assets/sprites/icon_ration.png",
+	"water": "res://assets/sprites/icon_water.png",
+	"gold": "res://assets/sprites/icon_gold.png",
+	"blueprint": "res://assets/sprites/icon_blueprint.png",
+	"wool": "res://assets/sprites/icon_wool.png",
+	"cloth": "res://assets/sprites/icon_cloth.png",
+	"clothes": "res://assets/sprites/icon_clothes.png",
+	"fruit": "res://assets/sprites/icon_fruit.png",
+	"ale": "res://assets/sprites/icon_ale.png",
+}
+
+
 func get_resource_icon(res_id: String) -> Texture2D:
-	match res_id:
-		"wood": return load("res://assets/sprites/icon_wood.png")
-		"stone": return load("res://assets/sprites/icon_stone.png")
-		"ore": return load("res://assets/sprites/icon_ore.png")
-		"iron": return load("res://assets/sprites/icon_iron.png")
-		"tools": return load("res://assets/sprites/icon_tools.png")
-		"food": return load("res://assets/sprites/icon_food.png")
-		"flour": return load("res://assets/sprites/icon_flour.png")
-		"ration": return load("res://assets/sprites/icon_ration.png")
-		"water": return load("res://assets/sprites/icon_water.png")
-		"gold": return load("res://assets/sprites/icon_gold.png")
-		"blueprint": return load("res://assets/sprites/icon_blueprint.png")
-		"wool": return load("res://assets/sprites/icon_wool.png")
-		"cloth": return load("res://assets/sprites/icon_cloth.png")
-		"clothes": return load("res://assets/sprites/icon_clothes.png")
-		"fruit": return load("res://assets/sprites/icon_fruit.png")
-		"ale": return load("res://assets/sprites/icon_ale.png")
-	return null
+	if _icon_cache.has(res_id):
+		return _icon_cache[res_id]
+	var path: String = str(_RESOURCE_ICON_PATHS.get(res_id, ""))
+	if path.is_empty():
+		return null
+	var tex: Texture2D = load(path)
+	_icon_cache[res_id] = tex
+	return tex
 
 
 func get_upgrade_cost(btype: String, current_level: int) -> Dictionary:
@@ -1389,8 +1401,12 @@ func get_item_name(item_id: String) -> String:
 
 
 func get_item_icon(item_id: String) -> Texture2D:
+	if _icon_cache.has(item_id):
+		return _icon_cache[item_id]
 	if SEASONAL_CROPS.has(item_id):
-		return load(str(SEASONAL_CROPS[item_id]["icon"]))
+		var tex: Texture2D = load(str(SEASONAL_CROPS[item_id]["icon"]))
+		_icon_cache[item_id] = tex
+		return tex
 	return get_resource_icon(item_id)
 
 

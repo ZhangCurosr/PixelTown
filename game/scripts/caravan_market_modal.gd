@@ -250,17 +250,23 @@ func refresh() -> void:
 		_refresh_market_tab()
 
 
+var _last_caravan_sig: String = ""
+var _market_row_refs: Dictionary = {}
+
+
 func _refresh_caravan_tab() -> void:
 	var is_active: bool = bool(controller.caravan_active)
 	var c_timer: float = maxf(0.0, float(controller.caravan_timer))
-
-	for ch in caravan_orders_vb.get_children():
-		ch.queue_free()
 
 	if not is_active:
 		caravan_banner_lbl.text = "流浪商队目前正在荒野商路行进中，预计 %d 秒后抵达小镇集市广场！\n提前备好当季热门物资（面包、御寒衣物、麦酒、精铁），即可在商队驻留期间抢先交付高额订单赚取金币与领地声望。" % int(ceil(c_timer))
 		caravan_timer_bar.max_value = maxf(1.0, float(controller.CARAVAN_INTERVAL))
 		caravan_timer_bar.value = clampf(float(controller.CARAVAN_INTERVAL) - c_timer, 0.0, float(controller.CARAVAN_INTERVAL))
+		if _last_caravan_sig == "inactive":
+			return
+		_last_caravan_sig = "inactive"
+		for ch in caravan_orders_vb.get_children():
+			ch.queue_free()
 
 		var empty_card := PanelContainer.new()
 		UITheme.style_panel(empty_card, "pill")
@@ -281,6 +287,21 @@ func _refresh_caravan_tab() -> void:
 	caravan_timer_bar.value = clampf(c_timer, 0.0, float(controller.CARAVAN_STAY_DURATION))
 
 	var orders: Array = controller.caravan_orders
+	var sig_parts: PackedStringArray = PackedStringArray(["active", str(controller.caravan_visit_count)])
+	for ord_v in orders:
+		var o: Dictionary = ord_v
+		sig_parts.append("%s:%s" % [str(o["id"]), "1" if bool(o.get("completed", false)) else "0"])
+		var oreq: Dictionary = o.get("req", {})
+		for rk in oreq.keys():
+			sig_parts.append("%s=%d" % [str(rk), int(controller.resources.get(rk, 0))])
+	var new_sig := "|".join(sig_parts)
+	if new_sig == _last_caravan_sig:
+		return
+	_last_caravan_sig = new_sig
+
+	for ch in caravan_orders_vb.get_children():
+		ch.queue_free()
+
 	for ord_v in orders:
 		var ord: Dictionary = ord_v
 		var oid: int = int(ord["id"])
@@ -370,27 +391,11 @@ func _refresh_caravan_tab() -> void:
 		caravan_orders_vb.add_child(row_p)
 
 
-func _refresh_market_tab() -> void:
-	var s_idx: int = clampi(int(controller.season_index), 0, GameData.SEASON_MARKET_HINTS.size() - 1)
-	var s_name: String = str(GameData.SEASONS[s_idx]["name"])
-	var has_mkt: bool = controller.has_building_type("market")
-	var mkt_note := "（已建边境集市：行情每日波动，买卖即时成交）" if has_mkt else "（未建边境集市：仍可通过行商交易，建造集市可享额外商税收益）"
-	market_season_hint_lbl.text = "【%s动态行情】%s %s" % [s_name, GameData.SEASON_MARKET_HINTS[s_idx], mkt_note]
-
-	for ch in market_grid.get_children():
-		ch.queue_free()
-
-	var cur_gold: int = int(controller.resources.get("gold", 0))
-
+func _ensure_market_rows_built() -> void:
+	if not _market_row_refs.is_empty():
+		return
 	for item_def in GameData.DYNAMIC_MARKET_ITEMS:
 		var item_id: String = str(item_def["id"])
-		var quote: Dictionary = controller.get_market_quote(item_id)
-		var unit_qty: int = int(quote["unit_qty"])
-		var buy_p: int = int(quote["buy_price"])
-		var sell_p: int = int(quote["sell_price"])
-		var trend: int = int(quote["trend"])
-		var stock: int = int(controller.resources.get(item_id, 0))
-
 		var cell_p := PanelContainer.new()
 		cell_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		UITheme.style_panel(cell_p, "card")
@@ -418,27 +423,16 @@ func _refresh_market_tab() -> void:
 		var top_r := HBoxContainer.new()
 		top_r.add_theme_constant_override("separation", 6)
 		var name_lbl := Label.new()
-		name_lbl.text = "%s ×%d" % [GameData.get_resource_name(item_id), unit_qty]
 		name_lbl.add_theme_font_size_override("font_size", 14)
 		name_lbl.add_theme_color_override("font_color", Color(0.98, 0.94, 0.84))
 		top_r.add_child(name_lbl)
 
 		var trend_lbl := Label.new()
-		if trend > 0:
-			trend_lbl.text = "↑高价"
-			trend_lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.34))
-		elif trend < 0:
-			trend_lbl.text = "↓低价"
-			trend_lbl.add_theme_color_override("font_color", Color(0.45, 0.96, 0.58))
-		else:
-			trend_lbl.text = "—平稳"
-			trend_lbl.add_theme_color_override("font_color", Color(0.76, 0.78, 0.74))
 		trend_lbl.add_theme_font_size_override("font_size", 12)
 		top_r.add_child(trend_lbl)
 		info_vb.add_child(top_r)
 
 		var stock_lbl := Label.new()
-		stock_lbl.text = "库存：%d" % stock
 		stock_lbl.add_theme_font_size_override("font_size", 12)
 		stock_lbl.add_theme_color_override("font_color", Color(0.75, 0.88, 0.96))
 		info_vb.add_child(stock_lbl)
@@ -448,11 +442,8 @@ func _refresh_market_tab() -> void:
 		chb.add_child(btn_hb)
 
 		var buy_btn := Button.new()
-		buy_btn.text = "买 %d金" % buy_p
 		buy_btn.custom_minimum_size = Vector2(78, 34)
 		buy_btn.focus_mode = Control.FOCUS_NONE
-		buy_btn.disabled = cur_gold < buy_p
-		UITheme.style_button(buy_btn, "primary" if cur_gold >= buy_p else "compact")
 		var cap_buy_id := item_id
 		buy_btn.pressed.connect(func() -> void:
 			if controller.market_buy_item(cap_buy_id):
@@ -460,18 +451,86 @@ func _refresh_market_tab() -> void:
 		)
 		btn_hb.add_child(buy_btn)
 
-		if sell_p > 0:
-			var sell_btn := Button.new()
-			sell_btn.text = "卖 +%d金" % sell_p
-			sell_btn.custom_minimum_size = Vector2(82, 34)
-			sell_btn.focus_mode = Control.FOCUS_NONE
-			sell_btn.disabled = stock < unit_qty
-			UITheme.style_button(sell_btn, "gold" if stock >= unit_qty else "compact")
-			var cap_sell_id := item_id
-			sell_btn.pressed.connect(func() -> void:
-				if controller.market_sell_item(cap_sell_id):
-					refresh()
-			)
-			btn_hb.add_child(sell_btn)
+		var sell_btn := Button.new()
+		sell_btn.custom_minimum_size = Vector2(82, 34)
+		sell_btn.focus_mode = Control.FOCUS_NONE
+		var cap_sell_id := item_id
+		sell_btn.pressed.connect(func() -> void:
+			if controller.market_sell_item(cap_sell_id):
+				refresh()
+		)
+		btn_hb.add_child(sell_btn)
 
 		market_grid.add_child(cell_p)
+		_market_row_refs[item_id] = {
+			"name_lbl": name_lbl,
+			"trend_lbl": trend_lbl,
+			"stock_lbl": stock_lbl,
+			"buy_btn": buy_btn,
+			"sell_btn": sell_btn,
+			"last_trend": -999,
+		}
+
+
+func _refresh_market_tab() -> void:
+	var s_idx: int = clampi(int(controller.season_index), 0, GameData.SEASON_MARKET_HINTS.size() - 1)
+	var s_name: String = str(GameData.SEASONS[s_idx]["name"])
+	var has_mkt: bool = controller.has_building_type("market")
+	var mkt_note := "（已建边境集市：行情每日波动，买卖即时成交）" if has_mkt else "（未建边境集市：仍可通过行商交易，建造集市可享额外商税收益）"
+	var hint_txt := "【%s动态行情】%s %s" % [s_name, GameData.SEASON_MARKET_HINTS[s_idx], mkt_note]
+	if market_season_hint_lbl.text != hint_txt:
+		market_season_hint_lbl.text = hint_txt
+
+	_ensure_market_rows_built()
+	var cur_gold: int = int(controller.resources.get("gold", 0))
+
+	for item_def in GameData.DYNAMIC_MARKET_ITEMS:
+		var item_id: String = str(item_def["id"])
+		var row: Dictionary = _market_row_refs[item_id]
+		var quote: Dictionary = controller.get_market_quote(item_id)
+		var unit_qty: int = int(quote["unit_qty"])
+		var buy_p: int = int(quote["buy_price"])
+		var sell_p: int = int(quote["sell_price"])
+		var trend: int = int(quote["trend"])
+		var stock: int = int(controller.resources.get(item_id, 0))
+
+		var name_lbl: Label = row["name_lbl"]
+		var name_txt := "%s ×%d" % [GameData.get_resource_name(item_id), unit_qty]
+		if name_lbl.text != name_txt:
+			name_lbl.text = name_txt
+
+		if int(row["last_trend"]) != trend:
+			row["last_trend"] = trend
+			var trend_lbl: Label = row["trend_lbl"]
+			if trend > 0:
+				trend_lbl.text = "↑高价"
+				trend_lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.34))
+			elif trend < 0:
+				trend_lbl.text = "↓低价"
+				trend_lbl.add_theme_color_override("font_color", Color(0.45, 0.96, 0.58))
+			else:
+				trend_lbl.text = "—平稳"
+				trend_lbl.add_theme_color_override("font_color", Color(0.76, 0.78, 0.74))
+
+		var stock_lbl: Label = row["stock_lbl"]
+		var stock_txt := "库存：%d" % stock
+		if stock_lbl.text != stock_txt:
+			stock_lbl.text = stock_txt
+
+		var buy_btn: Button = row["buy_btn"]
+		var buy_txt := "买 %d金" % buy_p
+		if buy_btn.text != buy_txt:
+			buy_btn.text = buy_txt
+		var can_buy := cur_gold >= buy_p
+		buy_btn.disabled = not can_buy
+		UITheme.style_button(buy_btn, "primary" if can_buy else "compact")
+
+		var sell_btn: Button = row["sell_btn"]
+		sell_btn.visible = sell_p > 0
+		if sell_p > 0:
+			var sell_txt := "卖 +%d金" % sell_p
+			if sell_btn.text != sell_txt:
+				sell_btn.text = sell_txt
+			var can_sell := stock >= unit_qty
+			sell_btn.disabled = not can_sell
+			UITheme.style_button(sell_btn, "gold" if can_sell else "compact")

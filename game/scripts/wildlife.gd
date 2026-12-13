@@ -168,6 +168,11 @@ func _update_hp_bar() -> void:
 	hp_bar_fill.size.x = hp_bar_bg.size.x * ratio
 
 
+var _retarget_timer: float = 0.0
+var _cached_target_unit: Node2D = null
+var _cached_target_bld_id: int = -1
+
+
 func _process(delta: float) -> void:
 	if controller == null:
 		return
@@ -198,29 +203,38 @@ func _process(delta: float) -> void:
 
 	var eff_dt := dt * slow_factor
 
-	# Siege bombers prioritize walls/towers; guards intercept nearby enemies; frostwolves hunt villagers
-	var target_unit: Node2D = null
-	if not is_ranged_siege:
-		target_unit = controller.find_nearest_guard(position, 92.0)
-		if target_unit == null:
-			if prefers_villagers:
-				target_unit = controller.find_nearest_villager(position, 210.0)
-			else:
-				target_unit = controller.find_nearest_villager(position, 62.0)
-	else:
-		# Siege bomber only defends self if a guard is right in melee range
-		target_unit = controller.find_nearest_guard(position, 44.0)
+	# Validate cached target; retarget on staggered 0.25s cadence
+	if _cached_target_unit != null and (not is_instance_valid(_cached_target_unit) or _cached_target_unit.is_queued_for_deletion() or not _cached_target_unit.visible or _cached_target_unit.get("is_hiding") == true):
+		_cached_target_unit = null
+	if _cached_target_bld_id != -1 and not controller.buildings.has(_cached_target_bld_id):
+		_cached_target_bld_id = -1
 
+	_retarget_timer -= dt
+	if _retarget_timer <= 0.0 or (_cached_target_unit == null and _cached_target_bld_id == -1):
+		_retarget_timer = randf_range(0.22, 0.34)
+		_cached_target_unit = null
+		if not is_ranged_siege:
+			_cached_target_unit = controller.find_nearest_guard(position, 92.0)
+			if _cached_target_unit == null:
+				if prefers_villagers:
+					_cached_target_unit = controller.find_nearest_villager(position, 210.0)
+				else:
+					_cached_target_unit = controller.find_nearest_villager(position, 62.0)
+		else:
+			_cached_target_unit = controller.find_nearest_guard(position, 44.0)
+		if _cached_target_unit == null:
+			var target_bld: Dictionary = controller.find_nearest_building(position, is_ranged_siege)
+			_cached_target_bld_id = int(target_bld["id"]) if not target_bld.is_empty() else -1
+
+	var target_unit: Node2D = _cached_target_unit
 	var dest: Vector2 = controller.get_town_center_pos()
 	var bld_id: int = -1
 
 	if target_unit != null:
 		dest = target_unit.position
-	else:
-		var target_bld: Dictionary = controller.find_nearest_building(position, is_ranged_siege)
-		if not target_bld.is_empty():
-			dest = target_bld["world_pos"]
-			bld_id = int(target_bld["id"])
+	elif _cached_target_bld_id != -1 and controller.buildings.has(_cached_target_bld_id):
+		dest = controller.buildings[_cached_target_bld_id]["world_pos"]
+		bld_id = _cached_target_bld_id
 
 	var dir := dest - position
 	var dist := dir.length()

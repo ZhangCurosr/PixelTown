@@ -192,10 +192,11 @@ func _process(delta: float) -> void:
 			sprite.modulate = base_tint
 	if _whirlwind_fx_timer > 0.0:
 		_whirlwind_fx_timer = maxf(0.0, _whirlwind_fx_timer - dt)
+		queue_redraw()
+	elif fmod(_anim_time, 0.08) < dt:
+		queue_redraw()
 
-	queue_redraw()
-
-	# Keep home_pos anchored near Barracks if built, else Town Center
+	# Keep home_pos anchored near Barracks if built, else Town Center (O(barracks_count))
 	if controller.has_building_type("barracks"):
 		home_pos = controller.get_nearest_building_pos("barracks", controller.get_town_center_pos())
 	else:
@@ -206,7 +207,7 @@ func _process(delta: float) -> void:
 		target_enemy = null
 
 	# Hero engages threats across a wide defensive radius
-	if target_enemy == null:
+	if target_enemy == null and not controller.enemies.is_empty():
 		target_enemy = controller.find_priority_enemy(position, 440.0, 2)
 		if target_enemy == null:
 			target_enemy = controller.find_nearest_enemy(home_pos, 480.0)

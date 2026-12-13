@@ -207,7 +207,13 @@ func return_from_expedition(spawn_pos: Vector2) -> void:
 	_set_status("凯旋!", Color(0.5, 1.0, 0.7))
 
 
-func take_damage(amount: float, cause: String = "重伤") -> void:
+var _hit_flash_timer: float = 0.0
+var _status_col: Color = Color.TRANSPARENT
+var _warmth_check_timer: float = 0.0
+var _has_warmth_cached: bool = true
+
+
+func take_damage(amount: float, cause: String = "重伤", flash: bool = true) -> void:
 	if state == State.ON_EXPEDITION or is_dead:
 		return
 	# Villagers safely hidden inside an intact shelter cannot be hit by enemy attacks
@@ -215,10 +221,9 @@ func take_damage(amount: float, cause: String = "重伤") -> void:
 		return
 	hp -= amount
 	_update_hp_visual()
-	if sprite != null:
-		var tw := create_tween()
+	if flash and sprite != null:
+		_hit_flash_timer = 0.16
 		sprite.modulate = Color(1.5, 0.45, 0.45, 1.0)
-		tw.tween_property(sprite, "modulate", Color.WHITE, 0.18)
 	if hp <= 0.0:
 		is_dead = true
 		if controller != null:
@@ -236,7 +241,10 @@ func _update_hp_visual() -> void:
 
 
 func _set_status(txt: String, col: Color = Color(0.96, 0.94, 0.85)) -> void:
+	if _status_text == txt and _status_col == col:
+		return
 	_status_text = txt
+	_status_col = col
 	if status_label != null:
 		status_label.text = txt
 		status_label.add_theme_color_override("font_color", col)
@@ -262,6 +270,11 @@ func _process(delta: float) -> void:
 	var sim_dt: float = delta * controller.time_scale
 	if sim_dt <= 0.0:
 		return
+
+	if _hit_flash_timer > 0.0:
+		_hit_flash_timer -= sim_dt
+		if _hit_flash_timer <= 0.0 and sprite != null:
+			sprite.modulate = Color.WHITE
 
 	_tick_needs(sim_dt)
 	if is_dead:
@@ -322,34 +335,37 @@ func _tick_needs(dt: float) -> void:
 	if hunger <= 0.1:
 		_set_status("饥饿!", Color(1.0, 0.35, 0.3))
 		controller.adjust_morale(-1.2 * dt)
-		take_damage(3.4 * dt, "因食物短缺饿死")
+		take_damage(3.4 * dt, "因食物短缺饿死", false)
 		if is_dead:
 			return
 	elif thirst <= 0.1:
 		_set_status("脱水!", Color(1.0, 0.45, 0.25))
 		controller.adjust_morale(-1.4 * dt)
-		take_damage(4.2 * dt, "因水源枯竭脱水而亡")
+		take_damage(4.2 * dt, "因水源枯竭脱水而亡", false)
 		if is_dead:
 			return
 
-	# Winter freeze hazard if town lacks campfire/tavern warmth (greatly mitigated by warm clothes or sheltering indoors!)
-	if not is_hiding and controller.season_index == 3 and not controller.has_warmth_coverage(position):
-		var freeze_dmg := (0.45 if has_warm_clothes else 1.8) * dt
-		take_damage(freeze_dmg, "在严冬暴雪中冻僵")
-		if is_dead:
-			return
-		var sick_chance := (0.006 if has_warm_clothes else 0.03) * dt
-		if not is_sick and randf() < sick_chance:
-			is_sick = true
-			_set_status("冻伤生病!", Color(0.6, 0.85, 1.0))
+	# Winter freeze hazard if town lacks campfire/tavern warmth (throttled check)
+	if not is_hiding and controller.season_index == 3:
+		_warmth_check_timer -= dt
+		if _warmth_check_timer <= 0.0:
+			_warmth_check_timer = 0.4
+			_has_warmth_cached = controller.has_warmth_coverage(position)
+		if not _has_warmth_cached:
+			var freeze_dmg := (0.45 if has_warm_clothes else 1.8) * dt
+			take_damage(freeze_dmg, "在严冬暴雪中冻僵", false)
+			if is_dead:
+				return
+			var sick_chance := (0.006 if has_warm_clothes else 0.03) * dt
+			if not is_sick and randf() < sick_chance:
+				is_sick = true
+				_set_status("冻伤生病!", Color(0.6, 0.85, 1.0))
 
 	if is_sick:
 		energy = maxf(0.0, energy - 2.5 * dt)
-		take_damage(1.1 * dt, "因伤病未及时医治离世")
+		take_damage(1.1 * dt, "因伤病未及时医治离世", false)
 		if is_dead:
 			return
-
-	_update_hp_visual()
 
 
 func _start_fleeing(near_enemy: Node2D = null) -> void:

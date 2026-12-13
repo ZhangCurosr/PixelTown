@@ -356,7 +356,10 @@ func refresh() -> void:
 			promote_btn.text = "尚未满足晋升条件"
 			UITheme.style_button(promote_btn, "compact")
 
-	# Rebuild Rank Ladder
+	# Rebuild Rank Ladder only when rank changes
+	if get_meta("_last_ladder_rank", -99) == cur_idx:
+		return
+	set_meta("_last_ladder_rank", cur_idx)
 	for ch in ladder_vb.get_children():
 		ch.queue_free()
 
