@@ -107,25 +107,212 @@ func _fill_px(img: Image, x0: int, y0: int, w: int, h: int, col: Color) -> void:
 	img.fill_rect(Rect2i(rx0, ry0, rx1 - rx0, ry1 - ry0), col)
 
 
-func _carve_tile_corners(img: Image, px: int, py: int, btype: int, c: int, r: int) -> void:
+func _feather_biome_edges(img: Image, px: int, py: int, btype: int, c: int, r: int) -> void:
 	var clear := Color(0.0, 0.0, 0.0, 0.0)
 	var same_l: bool = int(controller.get_terrain_at(Vector2i(c - 1, r))) == btype
 	var same_r: bool = int(controller.get_terrain_at(Vector2i(c + 1, r))) == btype
 	var same_u: bool = int(controller.get_terrain_at(Vector2i(c, r - 1))) == btype
 	var same_d: bool = int(controller.get_terrain_at(Vector2i(c, r + 1))) == btype
-	var m := _BAKE_TILE_PX - 1
-	if not same_l and not same_u:
-		_fill_px(img, px, py, 3, 2, clear)
-		_fill_px(img, px, py + 2, 2, 1, clear)
-	if not same_r and not same_u:
-		_fill_px(img, px + m - 2, py, 3, 2, clear)
-		_fill_px(img, px + m - 1, py + 2, 2, 1, clear)
-	if not same_l and not same_d:
-		_fill_px(img, px, py + m - 1, 3, 2, clear)
-		_fill_px(img, px, py + m - 2, 2, 1, clear)
-	if not same_r and not same_d:
-		_fill_px(img, px + m - 2, py + m - 1, 3, 2, clear)
-		_fill_px(img, px + m - 1, py + m - 2, 2, 1, clear)
+	var s := _BAKE_TILE_PX
+	for ly in range(s):
+		var wy := r * s + ly
+		for lx in range(s):
+			var wx := c * s + lx
+			var dist := 99.0
+			if not same_l:
+				dist = minf(dist, float(lx))
+			if not same_r:
+				dist = minf(dist, float(s - 1 - lx))
+			if not same_u:
+				dist = minf(dist, float(ly))
+			if not same_d:
+				dist = minf(dist, float(s - 1 - ly))
+			if not same_l and not same_u:
+				dist = minf(dist, Vector2(float(lx) - 3.5, float(ly) - 3.5).length() - 1.5 if lx < 4 and ly < 4 else dist)
+			if not same_r and not same_u:
+				dist = minf(dist, Vector2(float(s - 1 - lx) - 3.5, float(ly) - 3.5).length() - 1.5 if lx >= s - 4 and ly < 4 else dist)
+			if not same_l and not same_d:
+				dist = minf(dist, Vector2(float(lx) - 3.5, float(s - 1 - ly) - 3.5).length() - 1.5 if lx < 4 and ly >= s - 4 else dist)
+			if not same_r and not same_d:
+				dist = minf(dist, Vector2(float(s - 1 - lx) - 3.5, float(s - 1 - ly) - 3.5).length() - 1.5 if lx >= s - 4 and ly >= s - 4 else dist)
+			if dist >= 3.5:
+				continue
+			var h := _tile_hash(wx, wy)
+			if dist < 0.8 or (dist < 1.8 and (h % 3) != 0) or (dist < 2.9 and (h % 4) == 0):
+				img.set_pixel(px + lx, py + ly, clear)
+			elif dist < 3.4:
+				var cur := img.get_pixel(px + lx, py + ly)
+				cur.a *= 0.62
+				img.set_pixel(px + lx, py + ly, cur)
+
+
+func _water_edge_dist(lx: int, ly: int, s: int, nb: Dictionary) -> float:
+	var d := 99.0
+	var fx := float(lx) + 0.5
+	var fy := float(ly) + 0.5
+	var fs := float(s)
+	if not bool(nb["l"]):
+		d = minf(d, fx)
+	if not bool(nb["r"]):
+		d = minf(d, fs - fx)
+	if not bool(nb["u"]):
+		d = minf(d, fy)
+	if not bool(nb["d"]):
+		d = minf(d, fs - fy)
+	# Rounded convex corners where two orthogonal sides are land
+	var cr := 6.5
+	if not bool(nb["l"]) and not bool(nb["u"]) and fx < cr and fy < cr:
+		d = minf(d, cr - Vector2(cr - fx, cr - fy).length())
+	if not bool(nb["r"]) and not bool(nb["u"]) and fx > fs - cr and fy < cr:
+		d = minf(d, cr - Vector2(fx - (fs - cr), cr - fy).length())
+	if not bool(nb["l"]) and not bool(nb["d"]) and fx < cr and fy > fs - cr:
+		d = minf(d, cr - Vector2(cr - fx, fy - (fs - cr)).length())
+	if not bool(nb["r"]) and not bool(nb["d"]) and fx > fs - cr and fy > fs - cr:
+		d = minf(d, cr - Vector2(fx - (fs - cr), fy - (fs - cr)).length())
+	# Concave inner corners where two orthogonal sides are water but diagonal is land
+	if bool(nb["l"]) and bool(nb["u"]) and not bool(nb["ul"]):
+		d = minf(d, Vector2(fx, fy).length())
+	if bool(nb["r"]) and bool(nb["u"]) and not bool(nb["ur"]):
+		d = minf(d, Vector2(fs - fx, fy).length())
+	if bool(nb["l"]) and bool(nb["d"]) and not bool(nb["dl"]):
+		d = minf(d, Vector2(fx, fs - fy).length())
+	if bool(nb["r"]) and bool(nb["d"]) and not bool(nb["dr"]):
+		d = minf(d, Vector2(fs - fx, fs - fy).length())
+	return d
+
+
+func _bake_water_tile(img: Image, px: int, py: int, c: int, r: int, s_idx: int, is_drought: bool) -> void:
+	var nb := {
+		"l": int(controller.get_terrain_at(Vector2i(c - 1, r))) == 1,
+		"r": int(controller.get_terrain_at(Vector2i(c + 1, r))) == 1,
+		"u": int(controller.get_terrain_at(Vector2i(c, r - 1))) == 1,
+		"d": int(controller.get_terrain_at(Vector2i(c, r + 1))) == 1,
+		"ul": int(controller.get_terrain_at(Vector2i(c - 1, r - 1))) == 1,
+		"ur": int(controller.get_terrain_at(Vector2i(c + 1, r - 1))) == 1,
+		"dl": int(controller.get_terrain_at(Vector2i(c - 1, r + 1))) == 1,
+		"dr": int(controller.get_terrain_at(Vector2i(c + 1, r + 1))) == 1,
+	}
+	var deep_col := Color(0.12, 0.43, 0.62, 1.0)
+	var mid_col := Color(0.18, 0.56, 0.74, 1.0)
+	var shallow_col := Color(0.36, 0.76, 0.86, 0.96)
+	var foam_col := Color(0.74, 0.94, 0.96, 0.90)
+	var ripple_col := Color(0.24, 0.64, 0.80, 1.0)
+	var bank_light := Color(0.76, 0.66, 0.46, 0.96)
+	var bank_dark := Color(0.56, 0.46, 0.30, 0.95)
+	var rim_col := Color(0.30, 0.24, 0.16, 0.88)
+	if s_idx == 3:
+		deep_col = Color(0.42, 0.70, 0.90, 1.0)
+		mid_col = Color(0.56, 0.80, 0.95, 1.0)
+		shallow_col = Color(0.76, 0.92, 0.99, 0.96)
+		foam_col = Color(0.95, 0.99, 1.0, 0.94)
+		ripple_col = Color(0.68, 0.88, 0.98, 1.0)
+		bank_light = Color(0.86, 0.92, 0.97, 0.96)
+		bank_dark = Color(0.66, 0.76, 0.86, 0.94)
+		rim_col = Color(0.42, 0.52, 0.64, 0.82)
+	elif is_drought:
+		deep_col = Color(0.20, 0.44, 0.54, 1.0)
+		mid_col = Color(0.28, 0.52, 0.60, 1.0)
+		shallow_col = Color(0.46, 0.64, 0.66, 0.92)
+		foam_col = Color(0.68, 0.78, 0.74, 0.84)
+		ripple_col = Color(0.34, 0.58, 0.64, 1.0)
+		bank_light = Color(0.72, 0.58, 0.36, 0.96)
+		bank_dark = Color(0.50, 0.38, 0.22, 0.95)
+
+	var s := _BAKE_TILE_PX
+	for ly in range(s):
+		var wy := r * s + ly
+		for lx in range(s):
+			var wx := c * s + lx
+			var d := _water_edge_dist(lx, ly, s, nb)
+			var ph := _tile_hash(wx, wy)
+			var wobble := float((_tile_hash(wx / 2, wy / 2) % 3) - 1) * 0.45
+			var dw := d + wobble
+			if dw < 0.7:
+				continue
+			if dw < 1.6:
+				img.set_pixel(px + lx, py + ly, rim_col)
+			elif dw < 3.3:
+				# Top-left lit shoreline: upper/left banks cast slight undercut shadow
+				var is_shadow := (not bool(nb["u"]) and ly < 5) or (not bool(nb["l"]) and lx < 5)
+				var bcol := bank_dark if (is_shadow or (ph % 5 == 0)) else bank_light
+				img.set_pixel(px + lx, py + ly, bcol)
+			elif dw < 4.2 and (ph % 3 != 0):
+				img.set_pixel(px + lx, py + ly, foam_col if (ph % 4 == 0) else shallow_col)
+			elif dw < 6.4:
+				img.set_pixel(px + lx, py + ly, shallow_col)
+			elif dw < 9.2:
+				var mh := _tile_hash(wx / 4, wy / 3)
+				var is_rip := (wy % 4 == 1) and (mh % 7 == 0)
+				img.set_pixel(px + lx, py + ly, shallow_col.lerp(mid_col, 0.50) if is_rip else mid_col)
+			else:
+				var wh := _tile_hash(wx / 5, wy / 4)
+				var is_wave := (wy % 5 == (wh % 3)) and (wh % 6 == 0) and ((wx % 5) < 3)
+				img.set_pixel(px + lx, py + ly, ripple_col if is_wave else deep_col)
+
+
+func _bake_plaza_tile(img: Image, px: int, py: int, c: int, r: int, th: int, s_idx: int) -> void:
+	var base_col := Color(0.65, 0.56, 0.40, 0.56)
+	_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, base_col)
+	var stone_hi := Color(0.79, 0.71, 0.56, 0.42)
+	var stone_mid := Color(0.71, 0.62, 0.47, 0.34)
+	var stone_sh := Color(0.48, 0.39, 0.27, 0.30)
+	var variant := th % 4
+	var ox := (th / 5) % 3
+	var oy := (th / 11) % 3
+	# Hand-placed varied flagstones (low contrast so buildings & villagers stay crisp)
+	var stones: Array = []
+	if variant == 0:
+		stones = [Rect2i(2 + ox, 2 + oy, 8, 5), Rect2i(13, 3, 7, 6), Rect2i(3, 12, 7, 7), Rect2i(12, 13 + (oy % 2), 9, 6)]
+	elif variant == 1:
+		stones = [Rect2i(2, 3 + oy, 6, 7), Rect2i(10 + ox, 2, 10, 5), Rect2i(11, 10, 8, 6), Rect2i(3 + ox, 14, 7, 5)]
+	elif variant == 2:
+		stones = [Rect2i(3, 2, 9, 6), Rect2i(14, 4 + oy, 6, 7), Rect2i(2 + ox, 11, 8, 6), Rect2i(12, 14, 7, 6)]
+	else:
+		stones = [Rect2i(4, 3, 7, 5), Rect2i(13, 2 + oy, 7, 5), Rect2i(2, 11 + (ox % 2), 6, 7), Rect2i(10, 11, 9, 7)]
+	for i in range(stones.size()):
+		var sr: Rect2i = stones[i]
+		var col := stone_hi if ((th + i) % 3 != 0) else stone_mid
+		_fill_px(img, px + sr.position.x, py + sr.position.y, sr.size.x, sr.size.y, col)
+		_fill_px(img, px + sr.position.x, py + sr.position.y + sr.size.y, sr.size.x, 1, stone_sh)
+	# Subtle seasonal accent
+	if s_idx == 2 and th % 4 == 0:
+		_fill_px(img, px + 8 + ox, py + 9 + oy, 2, 2, Color(0.92, 0.54, 0.16, 0.72))
+	elif s_idx == 3 and th % 3 == 0:
+		_fill_px(img, px + 6 + ox, py + 6 + oy, 6, 2, Color(0.92, 0.96, 1.0, 0.44))
+	_feather_biome_edges(img, px, py, 3, c, r)
+
+
+func _bake_riverbank_detail(img: Image, px: int, py: int, c: int, r: int, th: int, s_idx: int) -> bool:
+	var wl: bool = int(controller.get_terrain_at(Vector2i(c - 1, r))) == 1
+	var wr: bool = int(controller.get_terrain_at(Vector2i(c + 1, r))) == 1
+	var wu: bool = int(controller.get_terrain_at(Vector2i(c, r - 1))) == 1
+	var wd: bool = int(controller.get_terrain_at(Vector2i(c, r + 1))) == 1
+	if not (wl or wr or wu or wd):
+		return false
+	# Soft lush alluvial meadow glow near riverbanks (signals fertile farm/well zone)
+	var lush_col := Color(0.24, 0.56, 0.22, 0.20) if s_idx != 3 else Color(0.76, 0.88, 0.96, 0.22)
+	var s := _BAKE_TILE_PX
+	if wl:
+		_fill_px(img, px, py, 9, s, lush_col)
+	if wr:
+		_fill_px(img, px + s - 9, py, 9, s, lush_col)
+	if wu:
+		_fill_px(img, px, py, s, 9, lush_col)
+	if wd:
+		_fill_px(img, px, py + s - 9, s, 9, lush_col)
+	# Occasional tiny riverbank reeds/cattails or smooth river pebbles
+	if s_idx != 3 and th % 3 == 0:
+		var rx := px + (3 if wl else (s - 6 if wr else 5 + (th % 12)))
+		var ry := py + (3 if wu else (s - 6 if wd else 5 + ((th / 5) % 12)))
+		_fill_px(img, rx, ry, 1, 4, Color(0.18, 0.44, 0.16, 0.86))
+		_fill_px(img, rx + 2, ry + 1, 1, 3, Color(0.28, 0.56, 0.20, 0.86))
+		if th % 6 == 0:
+			_fill_px(img, rx, ry - 1, 1, 2, Color(0.54, 0.34, 0.16, 0.90))
+	elif th % 5 == 1:
+		var sx := px + (4 if wl else (s - 7 if wr else 6 + (th % 10)))
+		var sy := py + (4 if wu else (s - 6 if wd else 6 + ((th / 3) % 10)))
+		_fill_px(img, sx, sy, 3, 2, Color(0.68, 0.64, 0.54, 0.72))
+	return true
 
 
 func _bake_terrain_chunk(cpos: Vector2i, s_idx: int, is_drought: bool) -> Dictionary:
@@ -133,18 +320,6 @@ func _bake_terrain_chunk(cpos: Vector2i, s_idx: int, is_drought: bool) -> Dictio
 	var px_size := cs * _BAKE_TILE_PX
 	var img := Image.create(px_size, px_size, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0.0, 0.0, 0.0, 0.0))
-
-	var water_col := Color(0.14, 0.52, 0.82, 1.0)
-	var shallow_col := Color(0.32, 0.74, 0.92, 0.88)
-	var bank_col := Color(0.76, 0.66, 0.44, 0.95)
-	var bank_edge := Color(0.36, 0.28, 0.18, 0.90)
-	if s_idx == 3:
-		water_col = Color(0.46, 0.74, 0.94, 1.0)
-		shallow_col = Color(0.78, 0.92, 1.0, 0.90)
-		bank_col = Color(0.84, 0.90, 0.96, 0.94)
-	elif is_drought:
-		water_col = Color(0.24, 0.48, 0.62, 1.0)
-		shallow_col = Color(0.42, 0.62, 0.70, 0.80)
 
 	var anim_cells: Array = []
 	var has_content := false
@@ -161,6 +336,8 @@ func _bake_terrain_chunk(cpos: Vector2i, s_idx: int, is_drought: bool) -> Dictio
 			var th := _tile_hash(c, r)
 
 			if btype == 0:
+				if _bake_riverbank_detail(img, px, py, c, r, th, s_idx):
+					has_content = true
 				if s_idx == 3:
 					if th % 6 == 0:
 						has_content = true
@@ -205,63 +382,32 @@ func _bake_terrain_chunk(cpos: Vector2i, s_idx: int, is_drought: bool) -> Dictio
 
 			has_content = true
 			if btype == 1:
-				_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, water_col)
-				if controller.get_terrain_at(Vector2i(c - 1, r)) != 1:
-					_fill_px(img, px, py, 4, _BAKE_TILE_PX, shallow_col)
-					_fill_px(img, px, py, 2, _BAKE_TILE_PX, bank_col)
-					_fill_px(img, px, py, 1, _BAKE_TILE_PX, bank_edge)
-				if controller.get_terrain_at(Vector2i(c + 1, r)) != 1:
-					_fill_px(img, px + _BAKE_TILE_PX - 4, py, 4, _BAKE_TILE_PX, shallow_col)
-					_fill_px(img, px + _BAKE_TILE_PX - 2, py, 2, _BAKE_TILE_PX, bank_col)
-					_fill_px(img, px + _BAKE_TILE_PX - 1, py, 1, _BAKE_TILE_PX, bank_edge)
-				if controller.get_terrain_at(Vector2i(c, r - 1)) != 1:
-					_fill_px(img, px, py, _BAKE_TILE_PX, 4, shallow_col)
-					_fill_px(img, px, py, _BAKE_TILE_PX, 2, bank_col)
-					_fill_px(img, px, py, _BAKE_TILE_PX, 1, bank_edge)
-				if controller.get_terrain_at(Vector2i(c, r + 1)) != 1:
-					_fill_px(img, px, py + _BAKE_TILE_PX - 4, _BAKE_TILE_PX, 4, shallow_col)
-					_fill_px(img, px, py + _BAKE_TILE_PX - 2, _BAKE_TILE_PX, 2, bank_col)
-					_fill_px(img, px, py + _BAKE_TILE_PX - 1, _BAKE_TILE_PX, 1, bank_edge)
-				_carve_tile_corners(img, px, py, 1, c, r)
+				_bake_water_tile(img, px, py, c, r, s_idx, is_drought)
 				if (c + r) % 2 == 0:
 					anim_cells.append(Vector3i(c, r, 1))
 			elif btype == 2:
-				_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, Color(0.46, 0.45, 0.44, 0.56))
+				_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, Color(0.48, 0.46, 0.43, 0.52))
 				var rox := (th % 4)
 				var roy := ((th / 4) % 4)
 				if th % 2 == 0:
-					_fill_px(img, px + 3 + rox, py + 4 + roy, 6, 3, Color(0.60, 0.58, 0.56, 0.42))
-					_fill_px(img, px + 3 + rox, py + 7 + roy, 6, 1, Color(0.28, 0.27, 0.28, 0.36))
+					_fill_px(img, px + 3 + rox, py + 4 + roy, 6, 3, Color(0.62, 0.60, 0.56, 0.44))
+					_fill_px(img, px + 3 + rox, py + 7 + roy, 6, 1, Color(0.28, 0.26, 0.25, 0.36))
 				if s_idx != 3 and th % 5 == 2:
-					_fill_px(img, px + 14, py + 14, 4, 3, Color(0.36, 0.58, 0.30, 0.50))
-				_carve_tile_corners(img, px, py, 2, c, r)
+					_fill_px(img, px + 14, py + 14, 4, 3, Color(0.38, 0.58, 0.30, 0.48))
+				_feather_biome_edges(img, px, py, 2, c, r)
 			elif btype == 3:
-				# Natural warm packed earth & varied medieval cobblestone plaza
-				_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, Color(0.68, 0.58, 0.42, 0.56))
-				var stone_a := Color(0.78, 0.70, 0.56, 0.40)
-				var stone_b := Color(0.58, 0.48, 0.34, 0.28)
-				var ox := (th % 3)
-				var oy := ((th / 3) % 3)
-				_fill_px(img, px + 2 + ox, py + 2 + oy, 7, 5, stone_a)
-				_fill_px(img, px + 12, py + 3 + (oy % 2), 8, 5, stone_a)
-				_fill_px(img, px + 3, py + 12 + (ox % 2), 8, 6, stone_a)
-				_fill_px(img, px + 14 - (ox % 2), py + 14, 6, 5, stone_b)
-				if s_idx == 2 and th % 4 == 0:
-					_fill_px(img, px + 9, py + 9, 2, 2, Color(0.95, 0.55, 0.18, 0.74))
-				elif s_idx == 3 and th % 4 == 0:
-					_fill_px(img, px + 7, py + 6, 6, 2, Color(0.92, 0.96, 1.0, 0.42))
-				_carve_tile_corners(img, px, py, 3, c, r)
+				_bake_plaza_tile(img, px, py, c, r, th, s_idx)
 			elif btype == 4:
-				_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, Color(0.28, 0.30, 0.42, 0.64))
+				_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, Color(0.26, 0.30, 0.42, 0.58))
 				if th % 3 == 0:
-					_fill_px(img, px + 6, py + 8, 5, 3, Color(0.38, 0.44, 0.56, 0.45))
+					_fill_px(img, px + 6, py + 8, 5, 3, Color(0.38, 0.48, 0.60, 0.48))
 					anim_cells.append(Vector3i(c, r, 4))
-				_carve_tile_corners(img, px, py, 4, c, r)
+				_feather_biome_edges(img, px, py, 4, c, r)
 			elif btype == 5:
-				_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, Color(0.46, 0.31, 0.24, 0.64))
+				_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, Color(0.45, 0.30, 0.23, 0.58))
 				if th % 4 == 0:
 					anim_cells.append(Vector3i(c, r, 5))
-				_carve_tile_corners(img, px, py, 5, c, r)
+				_feather_biome_edges(img, px, py, 5, c, r)
 
 	var tex: ImageTexture = ImageTexture.create_from_image(img) if has_content else null
 	return {
@@ -425,8 +571,8 @@ func _draw() -> void:
 				var ac_x := float(v.x * ts)
 				var ac_y := float(v.y * ts)
 				if v.z == 1:
-					var shimmer_x := ac_x + 8.0 + fmod(anim_time * 16.0 + float(absi(v.y * 13 + v.x * 7)), 24.0)
-					draw_rect(Rect2(shimmer_x, ac_y + 13.0, 11.0, 3.0), Color(0.84, 0.97, 1.0, 0.68))
+					var shimmer_x := ac_x + 10.0 + fmod(anim_time * 12.0 + float(absi(v.y * 13 + v.x * 7)), 20.0)
+					draw_rect(Rect2(shimmer_x, ac_y + 18.0, 9.0, 2.0), Color(0.84, 0.97, 1.0, 0.48))
 				elif v.z == 4:
 					var pulse := 0.28 + 0.18 * sin(anim_time * 2.8 + float(v.x + v.y))
 					draw_rect(Rect2(ac_x + 14, ac_y + 12, 8, 8), Color(0.28, 0.88, 1.0, pulse))

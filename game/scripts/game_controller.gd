@@ -128,6 +128,14 @@ var noise_elev: FastNoiseLite
 var noise_moist: FastNoiseLite
 var noise_river: FastNoiseLite
 var noise_magic: FastNoiseLite
+var noise_forest: FastNoiseLite
+var noise_ore: FastNoiseLite
+var _river_dir: Vector2 = Vector2(0.86, 0.51)
+var _river_perp: Vector2 = Vector2(-0.51, 0.86)
+var _river_offset: float = 7.0
+var _river_phase1: float = 0.0
+var _river_phase2: float = 0.0
+var _river_m0: float = 0.0
 
 var chunks: Dictionary = {} # Vector2i(cx, cy) -> PackedInt32Array (CHUNK_SIZE * CHUNK_SIZE)
 var occupancy: Dictionary = {} # Vector2i(cell_x, cell_y) -> int (>0 building_id, <0 resource_node_id)
@@ -370,42 +378,300 @@ func _init_noise(seed_val: int) -> void:
 	noise_elev = FastNoiseLite.new()
 	noise_elev.seed = world_seed
 	noise_elev.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	noise_elev.frequency = 0.055
+	noise_elev.frequency = 0.026
+	noise_elev.fractal_octaves = 3
 
 	noise_moist = FastNoiseLite.new()
 	noise_moist.seed = world_seed + 1337
 	noise_moist.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	noise_moist.frequency = 0.045
+	noise_moist.frequency = 0.024
+	noise_moist.fractal_octaves = 3
 
 	noise_river = FastNoiseLite.new()
 	noise_river.seed = world_seed + 4242
 	noise_river.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	noise_river.frequency = 0.032
+	noise_river.frequency = 0.042
+	noise_river.fractal_octaves = 2
 
 	noise_magic = FastNoiseLite.new()
 	noise_magic.seed = world_seed + 9001
 	noise_magic.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	noise_magic.frequency = 0.068
+	noise_magic.frequency = 0.032
+	noise_magic.fractal_octaves = 2
+
+	noise_forest = FastNoiseLite.new()
+	noise_forest.seed = world_seed + 5511
+	noise_forest.noise_type = FastNoiseLite.TYPE_SIMPLEX
+	noise_forest.frequency = 0.105
+	noise_forest.fractal_octaves = 2
+
+	noise_ore = FastNoiseLite.new()
+	noise_ore.seed = world_seed + 7733
+	noise_ore.noise_type = FastNoiseLite.TYPE_SIMPLEX
+	noise_ore.frequency = 0.155
+	noise_ore.fractal_octaves = 2
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector2i(world_seed, 314159))
+	# Choose a scenic diagonal or flowing river angle so it sweeps visibly across the 16:9 viewport
+	var angle := rng.randf_range(0.45, 1.25) if rng.randf() < 0.65 else rng.randf_range(-1.25, -0.45)
+	_river_dir = Vector2(cos(angle), sin(angle))
+	_river_perp = Vector2(-sin(angle), cos(angle))
+	var abs_y := absf(_river_perp.y)
+	var base_dist := rng.randf_range(5.8, 6.6) if abs_y > 0.72 else rng.randf_range(6.4, 7.6)
+	_river_offset = base_dist * (1.0 if rng.randf() < 0.5 else -1.0)
+	_river_phase1 = rng.randf_range(0.0, TAU)
+	_river_phase2 = rng.randf_range(0.0, TAU)
+	_river_m0 = _river_meander_raw(0.0, 0)
+
+
+func _river_meander_raw(u: float, band_idx: int) -> float:
+	var p1 := _river_phase1 + float(band_idx) * 2.13
+	var p2 := _river_phase2 + float(band_idx) * 1.47
+	return (
+		4.0 * sin(u * 0.082 + p1)
+		+ 2.1 * sin(u * 0.175 + p2)
+		+ 2.4 * noise_river.get_noise_2d(u * 0.55, float(band_idx) * 37.0 + 11.3)
+	)
+
+
+func _is_river_cell(cell: Vector2i) -> bool:
+	var fx := float(cell.x)
+	var fy := float(cell.y)
+	var u := fx * _river_dir.x + fy * _river_dir.y
+	var v := fx * _river_perp.x + fy * _river_perp.y
+
+	# Primary & parallel repeating frontier rivers (spacing 42 tiles, always 2-3 tiles wide)
+	var spacing := 42.0
+	var band_idx := int(round((v - _river_offset) / spacing))
+	var base_v := _river_offset + float(band_idx) * spacing
+	var offset_m := _river_meander_raw(u, band_idx) - (_river_m0 if band_idx == 0 else 0.0)
+	var center_v := base_v + offset_m
+	# Keep main river gracefully outside the starting plaza without ever pinching it
+	if band_idx == 0 and absf(u) < 9.0:
+		var sgn := 1.0 if _river_offset >= 0.0 else -1.0
+		if center_v * sgn < 5.9:
+			center_v = 5.9 * sgn
+	var half_w := clampf(
+		1.28 + 0.28 * sin(u * 0.12 + _river_phase2 + float(band_idx))
+		+ 0.22 * noise_river.get_noise_2d(u * 0.85, -23.1 + float(band_idx) * 17.0),
+		1.12,
+		1.78
+	)
+	if absf(v - center_v) <= half_w:
+		return true
+
+	# Secondary outer tributaries flowing across outer frontier bands (outside starter valley)
+	var trib_spacing := 54.0
+	var t_idx := int(round(u / trib_spacing))
+	if t_idx != 0:
+		var t_center_u := float(t_idx) * trib_spacing + 3.6 * sin(v * 0.095 + float(t_idx) * 1.9 + _river_phase1)
+		var t_half_w := clampf(1.16 + 0.18 * sin(v * 0.15 + float(t_idx)), 1.08, 1.42)
+		if absf(u - t_center_u) <= t_half_w:
+			return true
+	return false
+
+
+func _is_pond_cell(cell: Vector2i) -> bool:
+	var fx := float(cell.x)
+	var fy := float(cell.y)
+	if fx * fx + fy * fy < 88.0:
+		return false
+	var macro := 24
+	var mx := int(floor(fx / float(macro)))
+	var my := int(floor(fy / float(macro)))
+	if mx == 0 and my == 0:
+		return false
+	var h := absi(hash(Vector3i(world_seed + 601, mx, my)))
+	if (h % 100) >= 48:
+		return false
+	var cx := float(mx * macro) + 6.0 + float((h / 100) % (macro - 12))
+	var cy := float(my * macro) + 6.0 + float((h / 2300) % (macro - 12))
+	if cx * cx + cy * cy < 110.0:
+		return false
+	# Ponds only sit in low/moderate terrain valleys, never on high rocky peaks
+	if noise_elev.get_noise_2d(cx, cy) > 0.16:
+		return false
+	var rx := 2.1 + float((h / 51000) % 12) * 0.11
+	var ry := 1.9 + float((h / 730000) % 11) * 0.11
+	var dx := (fx - cx) / rx
+	var dy := (fy - cy) / ry
+	var wobble := 0.18 * noise_river.get_noise_2d(fx * 2.4, fy * 2.4)
+	return (dx * dx + dy * dy) <= (1.0 + wobble)
 
 
 func _compute_terrain_type(cell: Vector2i) -> int:
-	var dist_center := Vector2(float(cell.x), float(cell.y)).length()
-	if dist_center < 3.6:
-		return 3 # Town dirt plaza
-	# Winding rivers (kept outside immediate starting plaza)
-	var rv := absf(noise_river.get_noise_2d(float(cell.x), float(cell.y)))
-	if rv < 0.062 and dist_center > 5.2:
-		return 1 # Fertile River
-	var elev := noise_elev.get_noise_2d(float(cell.x), float(cell.y))
-	var moist := noise_moist.get_noise_2d(float(cell.x), float(cell.y))
-	var magic := noise_magic.get_noise_2d(float(cell.x), float(cell.y))
-	if magic > 0.36 and dist_center > 7.5:
-		return 4 # Crystal Ruins
-	if elev > 0.28 and moist < -0.15 and dist_center > 9.0:
-		return 5 # Volcanic / Arid Frontier
-	if elev > 0.22 and dist_center > 4.5:
-		return 2 # Rocky Highlands
-	return 0 # Lush Meadow / Forest
+	var fx := float(cell.x)
+	var fy := float(cell.y)
+	var dist_center := Vector2(fx, fy).length()
+	var plaza_edge := 3.55 + 0.32 * noise_moist.get_noise_2d(fx * 4.0, fy * 4.0)
+	if dist_center < plaza_edge:
+		return 3 # Town dirt & cobblestone plaza
+	if _is_river_cell(cell) or _is_pond_cell(cell):
+		return 1 # Continuous river or natural valley pond
+	var elev := noise_elev.get_noise_2d(fx, fy)
+	var moist := noise_moist.get_noise_2d(fx, fy)
+	var magic := noise_magic.get_noise_2d(fx, fy)
+	if magic > 0.34 and dist_center > 10.5:
+		return 4 # Crystal Ruins (distinct mid/outer zone)
+	if elev > 0.24 and moist < -0.14 and dist_center > 12.5:
+		return 5 # Volcanic / Arid Frontier (outer rich ore zone)
+	if elev > 0.20 and dist_center > 7.2:
+		return 2 # Rocky Highlands (clustered stone/iron hills)
+	return 0 # Lush Meadow / Forest Valley
+
+
+func _is_adjacent_to_water_raw(cell: Vector2i) -> bool:
+	for dr in range(-1, 2):
+		for dc in range(-1, 2):
+			if dc == 0 and dr == 0:
+				continue
+			if _compute_terrain_type(Vector2i(cell.x + dc, cell.y + dr)) == 1:
+				return true
+	return false
+
+
+func _pick_clustered_resource(cell: Vector2i, btype: int, dist_center: float, rng: RandomNumberGenerator) -> Dictionary:
+	var fx := float(cell.x)
+	var fy := float(cell.y)
+	var forest_n := noise_forest.get_noise_2d(fx, fy)
+	var ore_n := noise_ore.get_noise_2d(fx, fy)
+	var roll := rng.randf()
+	var dist_mult := 1.0 + clampf((dist_center - 8.0) / 36.0, 0.0, 0.65)
+	var rtype := ""
+	var base_min := 20
+	var base_max := 32
+
+	match btype:
+		0: # Lush Meadow: clustered oak forests, forest-edge berry groves, clear farmland plains & riverbanks
+			if _is_adjacent_to_water_raw(cell):
+				if roll < 0.06:
+					rtype = "berry"
+					base_min = 18
+					base_max = 28
+				elif roll < 0.085 and forest_n > 0.30:
+					rtype = "wood"
+					base_min = 24
+					base_max = 34
+			elif forest_n > 0.22:
+				# Dense oak forest cluster (great Lumber Camp spot)
+				if roll < 0.48:
+					rtype = "wood"
+					base_min = 26
+					base_max = 38
+				elif roll < 0.54:
+					rtype = "berry"
+					base_min = 18
+					base_max = 28
+			elif forest_n > 0.04:
+				# Forest fringe: wild berry bushes & sparse boundary trees
+				if roll < 0.11:
+					rtype = "berry"
+					base_min = 18
+					base_max = 28
+				elif roll < 0.18:
+					rtype = "wood"
+					base_min = 24
+					base_max = 34
+			elif ore_n > 0.54 and dist_center > 6.5:
+				# Occasional compact limestone boulder outcrop on plains
+				if roll < 0.42:
+					rtype = "stone"
+					base_min = 22
+					base_max = 32
+			else:
+				# Open sunlit meadow kept spacious for farms & town building
+				if roll < 0.022:
+					rtype = "wood"
+					base_min = 22
+					base_max = 32
+				elif roll < 0.036:
+					rtype = "berry"
+					base_min = 16
+					base_max = 24
+		2: # Rocky Highlands: distinct iron veins, gold seams, stone clusters + open quarry ground
+			if ore_n > 0.34:
+				if roll < 0.46:
+					rtype = "ore"
+					base_min = 26
+					base_max = 38
+				elif roll < 0.62:
+					rtype = "stone"
+					base_min = 26
+					base_max = 38
+			elif ore_n < -0.42:
+				if roll < 0.40:
+					rtype = "gold_ore"
+					base_min = 24
+					base_max = 36
+				elif roll < 0.54:
+					rtype = "ore"
+					base_min = 24
+					base_max = 34
+			elif ore_n > 0.08:
+				if roll < 0.32:
+					rtype = "stone"
+					base_min = 24
+					base_max = 36
+				elif roll < 0.40:
+					rtype = "ore"
+					base_min = 22
+					base_max = 32
+			elif roll < 0.04:
+				rtype = "stone"
+				base_min = 20
+				base_max = 30
+		4: # Crystal Ruins: concentrated crystal spires & ancient gold seams
+			if ore_n > 0.24:
+				if roll < 0.50:
+					rtype = "crystal"
+					base_min = 26
+					base_max = 40
+				elif roll < 0.62:
+					rtype = "gold_ore"
+					base_min = 24
+					base_max = 36
+			elif ore_n < -0.34:
+				if roll < 0.38:
+					rtype = "gold_ore"
+					base_min = 26
+					base_max = 38
+				elif roll < 0.52:
+					rtype = "ore"
+					base_min = 24
+					base_max = 34
+			elif roll < 0.06:
+				rtype = "crystal"
+				base_min = 22
+				base_max = 32
+		5: # Volcanic Frontier: high-yield metal veins
+			if ore_n > 0.22:
+				if roll < 0.46:
+					rtype = "ore"
+					base_min = 30
+					base_max = 44
+				elif roll < 0.68:
+					rtype = "gold_ore"
+					base_min = 26
+					base_max = 40
+			elif ore_n < -0.30:
+				if roll < 0.34:
+					rtype = "stone"
+					base_min = 26
+					base_max = 38
+				elif roll < 0.50:
+					rtype = "gold_ore"
+					base_min = 24
+					base_max = 36
+			elif roll < 0.05:
+				rtype = "ore"
+				base_min = 26
+				base_max = 36
+
+	if rtype.is_empty():
+		return {}
+	var amt := int(round(float(rng.randi_range(base_min, base_max)) * dist_mult))
+	return {"type": rtype, "amount": amt}
 
 
 func get_terrain_at(cell: Vector2i) -> int:
@@ -442,39 +708,12 @@ func _generate_chunk(cpos: Vector2i, spawn_resources: bool = true) -> void:
 			if occupancy.has(cell):
 				continue
 			var dist_center := Vector2(float(cell.x), float(cell.y)).length()
-			if dist_center < 4.2:
+			if dist_center < 4.4:
 				continue
 
-			var roll := rng.randf()
-			match btype:
-				0: # Lush Meadow/Forest -> wood, berry bushes, occasional stone
-					if roll < 0.16:
-						_spawn_resource_node("wood", cell, rng.randi_range(22, 34))
-					elif roll < 0.21:
-						_spawn_resource_node("berry", cell, rng.randi_range(16, 26))
-					elif roll < 0.24:
-						_spawn_resource_node("stone", cell, rng.randi_range(18, 26))
-				2: # Rocky Highlands -> stone + iron ore + gold ore
-					if roll < 0.18:
-						_spawn_resource_node("stone", cell, rng.randi_range(24, 36))
-					elif roll < 0.30:
-						_spawn_resource_node("ore", cell, rng.randi_range(22, 34))
-					elif roll < 0.36:
-						_spawn_resource_node("gold_ore", cell, rng.randi_range(20, 32))
-				4: # Crystal Ruins -> crystal veins + gold ore + iron ore
-					if roll < 0.20:
-						_spawn_resource_node("crystal", cell, rng.randi_range(24, 36))
-					elif roll < 0.28:
-						_spawn_resource_node("gold_ore", cell, rng.randi_range(24, 36))
-					elif roll < 0.36:
-						_spawn_resource_node("ore", cell, rng.randi_range(24, 34))
-				5: # Volcanic Frontier -> rich iron ore + gold ore + stone
-					if roll < 0.22:
-						_spawn_resource_node("ore", cell, rng.randi_range(26, 40))
-					elif roll < 0.31:
-						_spawn_resource_node("gold_ore", cell, rng.randi_range(24, 38))
-					elif roll < 0.38:
-						_spawn_resource_node("stone", cell, rng.randi_range(24, 34))
+			var picked := _pick_clustered_resource(cell, btype, dist_center, rng)
+			if not picked.is_empty():
+				_spawn_resource_node(str(picked["type"]), cell, int(picked["amount"]))
 
 	chunks[cpos] = arr
 
@@ -528,6 +767,108 @@ func _index_building_remove(bid: int, btype: String) -> void:
 		_irrigation_dirty = true
 
 
+	var alive: Array[Node2D] = []
+	for v in villagers:
+		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead):
+			alive.append(v)
+	if alive.is_empty():
+		return
+
+	# Build ordered workplace slots: pass 1 covers 1 slot per unique building type for max visual diversity,
+	# pass 2 adds extra duplicate buildings of the same type if we have spare villagers.
+	var slots: Array[Dictionary] = []
+	var used_first_bids: Dictionary = {}
+		var bids: Array = get_buildings_of_type(btype)
+		for bid_v in bids:
+			var bid := int(bid_v)
+			if buildings.has(bid):
+				slots.append({"bid": bid, "type": btype})
+				used_first_bids[bid] = true
+				break
+		var bids2: Array = get_buildings_of_type(btype)
+		for bid_v in bids2:
+			var bid := int(bid_v)
+			if buildings.has(bid) and not used_first_bids.has(bid):
+				slots.append({"bid": bid, "type": btype})
+
+	# Keep existing villager assignments if their building is still in the top-N active slots
+	var active_count := mini(alive.size(), slots.size())
+	var active_bid_set: Dictionary = {}
+	for i in range(active_count):
+		active_bid_set[int(slots[i]["bid"])] = str(slots[i]["type"])
+
+	var claimed_bids: Dictionary = {}
+	var unassigned_v: Array[Node2D] = []
+	for v in alive:
+		if cur_bid != -1 and active_bid_set.has(cur_bid) and not claimed_bids.has(cur_bid):
+			claimed_bids[cur_bid] = true
+		else:
+			unassigned_v.append(v)
+
+	# Assign remaining active slots to unassigned villagers
+	var free_slots: Array[Dictionary] = []
+	for i in range(active_count):
+		var sbid := int(slots[i]["bid"])
+		if not claimed_bids.has(sbid):
+			free_slots.append(slots[i])
+
+	for i in range(unassigned_v.size()):
+		var v: Node2D = unassigned_v[i]
+		if i < free_slots.size():
+		else:
+
+
+	var alive: Array[Node2D] = []
+	for v in villagers:
+		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead):
+			alive.append(v)
+	if alive.is_empty():
+		return
+
+	# Build ordered workplace slots: pass 1 covers 1 slot per unique building type for max visual diversity,
+	# pass 2 adds extra duplicate buildings of the same type if we have spare villagers.
+	var slots: Array[Dictionary] = []
+	var used_first_bids: Dictionary = {}
+		var bids: Array = get_buildings_of_type(btype)
+		for bid_v in bids:
+			var bid := int(bid_v)
+			if buildings.has(bid):
+				slots.append({"bid": bid, "type": btype})
+				used_first_bids[bid] = true
+				break
+		var bids2: Array = get_buildings_of_type(btype)
+		for bid_v in bids2:
+			var bid := int(bid_v)
+			if buildings.has(bid) and not used_first_bids.has(bid):
+				slots.append({"bid": bid, "type": btype})
+
+	# Keep existing villager assignments if their building is still in the top-N active slots
+	var active_count := mini(alive.size(), slots.size())
+	var active_bid_set: Dictionary = {}
+	for i in range(active_count):
+		active_bid_set[int(slots[i]["bid"])] = str(slots[i]["type"])
+
+	var claimed_bids: Dictionary = {}
+	var unassigned_v: Array[Node2D] = []
+	for v in alive:
+		if cur_bid != -1 and active_bid_set.has(cur_bid) and not claimed_bids.has(cur_bid):
+			claimed_bids[cur_bid] = true
+		else:
+			unassigned_v.append(v)
+
+	# Assign remaining active slots to unassigned villagers
+	var free_slots: Array[Dictionary] = []
+	for i in range(active_count):
+		var sbid := int(slots[i]["bid"])
+		if not claimed_bids.has(sbid):
+			free_slots.append(slots[i])
+
+	for i in range(unassigned_v.size()):
+		var v: Node2D = unassigned_v[i]
+		if i < free_slots.size():
+		else:
+
+
 func _get_cached_tex(cache: Dictionary, path: String) -> Texture2D:
 	if cache.has(path):
 		return cache[path]
@@ -567,20 +908,8 @@ func _start_fresh_settlement() -> void:
 	# Pre-generate central 5x5 chunks immediately
 	_ensure_chunks_around(get_town_center_pos(), 2, 30)
 
-	# Guarantee starter iron ore, gold ore, berry, wood, and stone nodes near starter edge
-	var starter_nodes: Array = [
-		["ore", Vector2i(-5, -3), 30],
-		["ore", Vector2i(-6, 2), 28],
-		["gold_ore", Vector2i(5, -4), 26],
-		["berry", Vector2i(4, -3), 24],
-		["berry", Vector2i(5, 3), 24],
-		["wood", Vector2i(-4, 4), 28],
-		["stone", Vector2i(5, -1), 28],
-	]
-	for sn in starter_nodes:
-		var scell: Vector2i = sn[1]
-		if not occupancy.has(scell) and get_terrain_at(scell) != 1:
-			_spawn_resource_node(str(sn[0]), scell, int(sn[2]))
+	# Guarantee a balanced starter grove (oak + berries) and ore outcrop on dry sectors away from the river
+	_spawn_starter_clusters()
 
 	specialty_crops = {
 		"golden_wheat": 4,
@@ -2586,11 +2915,13 @@ func _tick_buildings(dt: float) -> void:
 					if has_irrigation:
 						amt *= 1.20
 				elif btype == "well":
+					var near_river := _is_near_natural_water(b["world_pos"], 3)
 					if drought_timer > 0.0 and lv == 1 and not has_irrigation:
-						amt *= 0.5
-						b["status_note"] = "干旱减产 (-50%，升级或研发节水灌溉可抗旱)"
-					elif _is_near_water_or_well(b["world_pos"]):
+						amt *= 0.75 if near_river else 0.5
+						b["status_note"] = "临河抗旱 (-25%)" if near_river else "干旱减产 (-50%，临河、升级或节水灌溉可抗旱)"
+					elif near_river:
 						amt *= 1.25
+						b["status_note"] = "临近河湖活水 (+25%产水)"
 					if has_irrigation:
 						amt *= 1.25
 				elif btype == "lumber_camp":
@@ -3909,7 +4240,7 @@ func _rebuild_unlocked_res_ids() -> void:
 			_unlocked_res_ids.append(int(rid))
 
 
-func find_best_resource_node_id(from_pos: Vector2) -> int:
+func find_best_resource_node_id(from_pos: Vector2, pref_type: String = "") -> int:
 	if _unlocked_res_dirty:
 		_rebuild_unlocked_res_ids()
 	var best_id := -1
@@ -3922,6 +4253,10 @@ func find_best_resource_node_id(from_pos: Vector2) -> int:
 		var rn: Dictionary = resource_nodes[rid]
 		var d_sq := from_pos.distance_squared_to(rn["world_pos"])
 		var score := d_sq - (1960000.0 if bool(rn["priority"]) else 0.0)
+		if not pref_type.is_empty():
+			var rtype := str(rn["type"])
+			if rtype == pref_type or (pref_type == "ore" and (rtype == "gold_ore" or rtype == "crystal")):
+				score -= 360000.0
 		if score < best_score:
 			best_score = score
 			best_id = rid
@@ -3979,16 +4314,57 @@ func _is_near_building_type(wpos: Vector2, btype: String, rad: float) -> bool:
 	return false
 
 
+func _spawn_starter_clusters() -> void:
+	# Place starter oak grove + berry fringe on the side opposite the main river,
+	# and a compact stone/iron/gold outcrop along an adjacent dry flank.
+	var away_dir := (-_river_perp if _river_offset >= 0.0 else _river_perp).normalized()
+	var flank_dir := _river_dir.normalized()
+
+	var grove_center := Vector2i(int(round(away_dir.x * 6.0)), int(round(away_dir.y * 6.0)))
+	var grove_plan: Array = [
+		["wood", Vector2i(0, 0), 32],
+		["wood", Vector2i(1, 0), 30],
+		["wood", Vector2i(-1, 1), 30],
+		["wood", Vector2i(0, -1), 28],
+		["wood", Vector2i(1, 1), 28],
+		["berry", Vector2i(-1, -1), 24],
+		["berry", Vector2i(2, 0), 24],
+	]
+	for item in grove_plan:
+		var cell: Vector2i = grove_center + (item[1] as Vector2i)
+		var bt := get_terrain_at(cell)
+		if bt != 1 and bt != 3 and not occupancy.has(cell):
+			_spawn_resource_node(str(item[0]), cell, int(item[2]))
+
+	var ore_center := Vector2i(int(round((flank_dir.x * 5.8 + away_dir.x * 2.2))), int(round((flank_dir.y * 5.8 + away_dir.y * 2.2))))
+	var ore_plan: Array = [
+		["stone", Vector2i(0, 0), 30],
+		["stone", Vector2i(1, 0), 28],
+		["ore", Vector2i(0, 1), 32],
+		["ore", Vector2i(-1, 1), 30],
+		["gold_ore", Vector2i(1, -1), 26],
+	]
+	for item in ore_plan:
+		var cell: Vector2i = ore_center + (item[1] as Vector2i)
+		var bt := get_terrain_at(cell)
+		if bt != 1 and bt != 3 and not occupancy.has(cell):
+			_spawn_resource_node(str(item[0]), cell, int(item[2]))
+
+
+func _is_near_natural_water(wpos: Vector2, tile_rad: int = 3) -> bool:
+	var cell := _world_to_cell(wpos)
+	for dr in range(-tile_rad, tile_rad + 1):
+		for dc in range(-tile_rad, tile_rad + 1):
+			if get_terrain_at(Vector2i(cell.x + dc, cell.y + dr)) == 1:
+				return true
+	return false
+
+
 func _is_near_water_or_well(wpos: Vector2) -> bool:
 	for bid in get_buildings_of_type("well"):
 		if buildings.has(bid) and wpos.distance_squared_to(buildings[bid]["world_pos"]) <= 48400.0:
 			return true
-	var cell := _world_to_cell(wpos)
-	for dr in range(-3, 4):
-		for dc in range(-3, 4):
-			if get_terrain_at(Vector2i(cell.x + dc, cell.y + dr)) == 1:
-				return true
-	return false
+	return _is_near_natural_water(wpos, 3)
 
 
 func _is_near_resource(wpos: Vector2, rtype: String, rad: float) -> bool:
@@ -4019,7 +4395,7 @@ func _respawn_wild_resources(max_add: int = 6) -> void:
 	var chunk_keys := chunks.keys()
 	var added := 0
 	var cs := GameData.CHUNK_SIZE
-	for _i in range(max_add * 6):
+	for _i in range(max_add * 10):
 		if added >= max_add:
 			break
 		var cpos: Vector2i = chunk_keys[randi() % chunk_keys.size()]
@@ -4029,15 +4405,39 @@ func _respawn_wild_resources(max_add: int = 6) -> void:
 		var btype := get_terrain_at(cell)
 		if btype == 1 or btype == 3:
 			continue
-		var rtype := "wood"
+		if Vector2(float(cell.x), float(cell.y)).length() < 5.0:
+			continue
+		var rtype := ""
 		match btype:
-			0: rtype = "wood" if randf() < 0.72 else "berry"
+			0:
+				var fn := noise_forest.get_noise_2d(float(cell.x), float(cell.y))
+				if _is_adjacent_to_water_raw(cell):
+					continue
+				if fn > 0.16:
+					rtype = "wood" if randf() < 0.80 else "berry"
+				elif fn > 0.02:
+					rtype = "berry"
 			2:
-				var r2 := randf()
-				rtype = "gold_ore" if r2 < 0.25 else ("ore" if r2 < 0.65 else "stone")
-			4: rtype = "gold_ore" if randf() < 0.35 else "crystal"
-			5: rtype = "gold_ore" if randf() < 0.35 else "ore"
-		_spawn_resource_node(rtype, cell, randi_range(20, 32))
+				var on := noise_ore.get_noise_2d(float(cell.x), float(cell.y))
+				if on > 0.28:
+					rtype = "ore"
+				elif on < -0.35:
+					rtype = "gold_ore"
+				elif on > 0.06:
+					rtype = "stone"
+			4:
+				var on4 := noise_ore.get_noise_2d(float(cell.x), float(cell.y))
+				if on4 > 0.18:
+					rtype = "crystal"
+				elif on4 < -0.28:
+					rtype = "gold_ore"
+			5:
+				var on5 := noise_ore.get_noise_2d(float(cell.x), float(cell.y))
+				if on5 > 0.18:
+					rtype = "ore" if randf() < 0.65 else "gold_ore"
+		if rtype.is_empty():
+			continue
+		_spawn_resource_node(rtype, cell, randi_range(22, 34))
 		added += 1
 
 
