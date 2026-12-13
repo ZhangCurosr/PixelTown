@@ -167,6 +167,7 @@ var _last_vis_chunk_rect: Rect2i = Rect2i(999999, 999999, 0, 0)
 var _unlocked_res_ids: Array[int] = []
 var _unlocked_res_dirty: bool = true
 var _irrigation_dirty: bool = true
+var _jobs_dirty: bool = true
 var _res_tex_cache: Dictionary = {}
 var _res_atlas_tex: ImageTexture = null
 var _res_atlas_regions: Dictionary = {} # rtype -> AtlasTexture
@@ -758,6 +759,7 @@ func _index_building_add(bid: int, btype: String) -> void:
 	(buildings_by_type[btype] as Array).append(bid)
 	if btype == "sprinkler" or btype == "farm" or btype == "orchard":
 		_irrigation_dirty = true
+	_jobs_dirty = true
 
 
 func _index_building_remove(bid: int, btype: String) -> void:
@@ -765,8 +767,11 @@ func _index_building_remove(bid: int, btype: String) -> void:
 		(buildings_by_type[btype] as Array).erase(bid)
 	if btype == "sprinkler" or btype == "farm" or btype == "orchard":
 		_irrigation_dirty = true
+	_jobs_dirty = true
 
 
+func _sync_villager_jobs() -> void:
+	_jobs_dirty = false
 	var alive: Array[Node2D] = []
 	for v in villagers:
 		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead):
@@ -778,6 +783,7 @@ func _index_building_remove(bid: int, btype: String) -> void:
 	# pass 2 adds extra duplicate buildings of the same type if we have spare villagers.
 	var slots: Array[Dictionary] = []
 	var used_first_bids: Dictionary = {}
+	for btype in VillagerAppearance.JOB_ASSIGN_PRIORITY:
 		var bids: Array = get_buildings_of_type(btype)
 		for bid_v in bids:
 			var bid := int(bid_v)
@@ -785,6 +791,7 @@ func _index_building_remove(bid: int, btype: String) -> void:
 				slots.append({"bid": bid, "type": btype})
 				used_first_bids[bid] = true
 				break
+	for btype in VillagerAppearance.JOB_ASSIGN_PRIORITY:
 		var bids2: Array = get_buildings_of_type(btype)
 		for bid_v in bids2:
 			var bid := int(bid_v)
@@ -800,8 +807,10 @@ func _index_building_remove(bid: int, btype: String) -> void:
 	var claimed_bids: Dictionary = {}
 	var unassigned_v: Array[Node2D] = []
 	for v in alive:
+		var cur_bid: int = int(v.job_building_id)
 		if cur_bid != -1 and active_bid_set.has(cur_bid) and not claimed_bids.has(cur_bid):
 			claimed_bids[cur_bid] = true
+			v.assign_job(cur_bid, str(active_bid_set[cur_bid]))
 		else:
 			unassigned_v.append(v)
 
@@ -815,7 +824,9 @@ func _index_building_remove(bid: int, btype: String) -> void:
 	for i in range(unassigned_v.size()):
 		var v: Node2D = unassigned_v[i]
 		if i < free_slots.size():
+			v.assign_job(int(free_slots[i]["bid"]), str(free_slots[i]["type"]))
 		else:
+			v.assign_job(-1, "")
 
 
 	var alive: Array[Node2D] = []
@@ -951,15 +962,18 @@ func _start_fresh_settlement() -> void:
 
 	# Spawn Frontier Captain Hero
 	_spawn_hero(get_town_center_pos())
+	_sync_villager_jobs()
 
 	show_alert("欢迎来到无尽边境！【%s】模式：种植四季作物、完成流浪商队订单积累声望晋升爵位 [R]，与队长「%s」共建繁荣小镇！" % [str(diff_cfg["name"]), GameData.HERO_NAME], Color(0.42, 0.92, 0.62), 8.0)
 
 
 func _spawn_villager(vname: String, pos: Vector2, trait_id: String = "", init_affinity: int = 0) -> Node2D:
 	var v: Node2D = VILLAGER_SCENE.instantiate()
+	v.appearance_variant = villagers.size()
 	entities_root.add_child(v)
 	v.setup(self, vname, pos, trait_id, init_affinity)
 	villagers.append(v)
+	_jobs_dirty = true
 	return v
 
 
@@ -2632,6 +2646,8 @@ func _tick_buildings(dt: float) -> void:
 
 	if _irrigation_dirty:
 		_recompute_irrigation()
+	if _jobs_dirty:
+		_sync_villager_jobs()
 
 	for bid in buildings.keys():
 		if not buildings.has(bid):
@@ -2991,6 +3007,8 @@ func is_building_irrigated(wpos: Vector2) -> bool:
 func get_farm_irrigation_summary() -> Dictionary:
 	if _irrigation_dirty:
 		_recompute_irrigation()
+	if _jobs_dirty:
+		_sync_villager_jobs()
 	var total := 0
 	var irrigated := 0
 	for fid in get_buildings_of_type("farm"):
@@ -3878,6 +3896,7 @@ func on_enemy_defeated(enemy: Node2D) -> void:
 func on_villager_died(v: Node2D, cause: String) -> void:
 	villagers.erase(v)
 	villagers_lost += 1
+	_jobs_dirty = true
 	adjust_morale(-18.0)
 	SfxManager.play_sfx("alarm")
 	show_alert("噩耗！村民【%s】%s！剩余人口 %d" % [v.villager_name, cause, villagers.size()], Color(1.0, 0.26, 0.26), 7.0)

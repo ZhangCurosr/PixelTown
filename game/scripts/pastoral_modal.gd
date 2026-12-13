@@ -399,7 +399,8 @@ func _refresh_roster_tab() -> void:
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		UITheme.style_button(btn, "card_selected" if is_sel else "card")
-		btn.text = "%s · %s\n%s  (好感 %d/500)" % [vname, str(tr["name"]), _make_hearts_str(blv), int(v.affinity)]
+		var jtitle: String = v.get_job_title()
+		btn.text = "[%s] %s · %s\n%s  (好感 %d/500)" % [jtitle, vname, str(tr["name"]), _make_hearts_str(blv), int(v.affinity)]
 		btn.add_theme_font_size_override("font_size", 13)
 		btn.pressed.connect(func() -> void:
 			SfxManager.play_sfx("click", 0.04, -3.0)
@@ -424,7 +425,8 @@ func _refresh_roster_tab() -> void:
 	var tr: Dictionary = GameData.get_trait_by_id(str(sel_v.trait_id))
 	var blv: int = sel_v.get_bond_level()
 	var btitle: String = GameData.BOND_TITLES[clampi(blv, 0, GameData.BOND_TITLES.size() - 1)]
-	detail_name_lbl.text = "%s · %s" % [str(sel_v.villager_name), str(tr["name"])]
+	var jtitle_sel: String = sel_v.get_job_title()
+	detail_name_lbl.text = "[%s] %s · %s" % [jtitle_sel, str(sel_v.villager_name), str(tr["name"])]
 	detail_trait_lbl.text = str(tr["desc"])
 	detail_bond_lbl.text = "好感度：%d / 500 · %s  %s" % [int(sel_v.affinity), btitle, _make_hearts_str(blv)]
 	detail_bond_bar.value = float(sel_v.affinity)

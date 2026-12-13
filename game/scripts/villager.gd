@@ -39,6 +39,14 @@ var trait_id: String = "industrious"
 var affinity: int = 0 # 0..500 (100 per heart, max 5 hearts)
 var gifts_today: int = 0
 
+# Assigned workplace building & profession appearance
+var job_building_id: int = -1
+var job_type: String = ""
+var appearance_variant: int = 0
+var _appearance_mat: ShaderMaterial = null
+var hat_overlay: Sprite2D = null
+var tool_overlay: Sprite2D = null
+
 var carry_type: String = ""
 var carry_amount: int = 0
 
@@ -86,6 +94,23 @@ func _setup_visuals() -> void:
 		var s := 38.0 / 251.0
 		sprite.scale = Vector2(s, s)
 		sprite.offset = Vector2(0, -110)
+		_appearance_mat = ShaderMaterial.new()
+		_appearance_mat.shader = VillagerAppearance.get_shared_shader()
+		sprite.material = _appearance_mat
+
+	hat_overlay = Sprite2D.new()
+	hat_overlay.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	hat_overlay.position = Vector2(0, -32)
+	hat_overlay.z_index = 2
+	add_child(hat_overlay)
+
+	tool_overlay = Sprite2D.new()
+	tool_overlay.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	tool_overlay.position = Vector2(12, -13)
+	tool_overlay.z_index = 2
+	add_child(tool_overlay)
+
+	_refresh_appearance()
 	if name_label != null:
 		_refresh_name_label()
 		name_label.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
@@ -127,7 +152,37 @@ func setup(p_controller: Node, p_name: String, start_pos: Vector2, p_trait_id: S
 	faith_need = randf_range(74.0, 90.0)
 	energy = randf_range(85.0, 100.0)
 	hp = max_hp
+	_refresh_appearance()
 	_refresh_name_label()
+
+
+func assign_job(bid: int, btype: String) -> void:
+	if job_building_id == bid and job_type == btype:
+		return
+	job_building_id = bid
+	job_type = btype
+	_refresh_appearance()
+	_refresh_name_label()
+
+
+func get_job_title() -> String:
+	return VillagerAppearance.get_job_title(job_type, villager_name)
+
+
+func _refresh_appearance() -> void:
+	var prof := VillagerAppearance.get_profile(job_type, villager_name, appearance_variant)
+	if _appearance_mat != null:
+		VillagerAppearance.apply_to_material(_appearance_mat, job_type, villager_name, appearance_variant)
+	if hat_overlay != null:
+		var hstyle := str(prof.get("hat_style", "straw_leaf"))
+		var bcol: Color = prof.get("band", Color(0.24, 0.50, 0.80))
+		hat_overlay.texture = VillagerAppearance.get_hat_texture(hstyle, bcol)
+		hat_overlay.visible = not is_hiding
+	if tool_overlay != null:
+		var tid := str(prof.get("tool", "satchel"))
+		tool_overlay.texture = VillagerAppearance.get_tool_texture(tid)
+		var showing_carry := carry_icon != null and carry_icon.visible
+		tool_overlay.visible = (not is_hiding) and (not showing_carry)
 
 
 func get_bond_level() -> int:
@@ -153,11 +208,18 @@ func _refresh_name_label() -> void:
 	if name_label == null:
 		return
 	var blv := get_bond_level()
-	if blv > 0:
-		name_label.text = "%s ♥%d" % [villager_name, blv]
+	var prefix := ""
+	if not job_type.is_empty():
+		prefix = get_job_title() + "·"
+	var heart := (" ♥%d" % blv) if blv > 0 else ""
+	name_label.text = "%s%s%s" % [prefix, villager_name, heart]
+	if not job_type.is_empty():
+		var prof := VillagerAppearance.get_profile(job_type, villager_name)
+		var accent: Color = prof.get("accent", Color(0.96, 0.94, 0.86))
+		name_label.add_theme_color_override("font_color", accent.lerp(Color(1.0, 0.98, 0.92), 0.35))
+	elif blv > 0:
 		name_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.72) if blv < 3 else Color(1.0, 0.78, 0.84))
 	else:
-		name_label.text = villager_name
 		name_label.add_theme_color_override("font_color", Color(0.96, 0.94, 0.86))
 
 
@@ -260,8 +322,12 @@ func _update_carry_visual() -> void:
 			var s := 16.0 / maxf(1.0, float(tex.get_height()))
 			carry_icon.scale = Vector2(s, s)
 		carry_icon.visible = true
+		if tool_overlay != null:
+			tool_overlay.visible = false
 	else:
 		carry_icon.visible = false
+		if tool_overlay != null:
+			tool_overlay.visible = not is_hiding
 
 
 func _process(delta: float) -> void:
@@ -392,6 +458,10 @@ func _enter_hiding() -> void:
 	state = State.HIDING
 	if sprite != null:
 		sprite.visible = false
+	if hat_overlay != null:
+		hat_overlay.visible = false
+	if tool_overlay != null:
+		tool_overlay.visible = false
 	if shadow != null:
 		shadow.visible = false
 	if carry_icon != null:
@@ -407,6 +477,8 @@ func _reveal_from_hiding() -> void:
 	is_hiding = false
 	if sprite != null:
 		sprite.visible = true
+	if hat_overlay != null:
+		hat_overlay.visible = true
 	if shadow != null:
 		shadow.visible = true
 	if name_label != null:
@@ -701,8 +773,29 @@ func _pick_next_task() -> void:
 		_set_status("回家休息", Color(0.85, 0.92, 1.0))
 		return
 
-	# 5. Priority-marked resource node or nearest available resource node
-	var node_id: int = controller.find_best_resource_node_id(position)
+	# 5. Assigned workplace tending (Townsmen-style civic/craft job presence)
+	var pref_res := ""
+	match job_type:
+		"lumber_camp": pref_res = "wood"
+		"quarry": pref_res = "stone"
+		"iron_mine": pref_res = "ore"
+		"orchard", "farm": pref_res = "berry"
+	if job_building_id != -1 and pref_res.is_empty() and randf() < 0.42:
+		var jb: Dictionary = controller.get_building_by_id(job_building_id)
+		if not jb.is_empty() and not bool(jb.get("on_fire", false)):
+			var jpos: Vector2 = jb["world_pos"]
+			target_pos = jpos + Vector2(randf_range(-34.0, 34.0), randf_range(-20.0, 26.0))
+			state = State.MOVING
+			_set_status(get_job_title() + "值守")
+			return
+
+	# 6. Priority-marked resource node or nearest available resource node (prefers job resource)
+	var search_origin := position
+	if job_building_id != -1 and not pref_res.is_empty():
+		var jb2: Dictionary = controller.get_building_by_id(job_building_id)
+		if not jb2.is_empty():
+			search_origin = jb2["world_pos"]
+	var node_id: int = controller.find_best_resource_node_id(search_origin, pref_res)
 	if node_id != -1:
 		target_node_id = node_id
 		work_timer = 0.0
@@ -719,9 +812,13 @@ func _pick_next_task() -> void:
 			_: _set_status("采集")
 		return
 
-	# 6. Gentle stroll near campfire/town center
-	var center: Vector2 = controller.get_town_center_pos()
-	target_pos = center + Vector2(randf_range(-150, 150), randf_range(-120, 120))
+	# 7. Gentle stroll near workplace or campfire/town center
+	var anchor: Vector2 = controller.get_town_center_pos()
+	if job_building_id != -1:
+		var jb3: Dictionary = controller.get_building_by_id(job_building_id)
+		if not jb3.is_empty():
+			anchor = jb3["world_pos"]
+	target_pos = anchor + Vector2(randf_range(-110, 110), randf_range(-90, 90))
 	state = State.MOVING
 	_set_status("巡逻")
 
@@ -740,11 +837,20 @@ func _move_towards(dest: Vector2, dt: float) -> void:
 func _animate(dt: float, is_moving: bool) -> void:
 	if sprite == null:
 		return
+	var bob := 0.0
 	if is_moving:
 		anim_timer += dt * WALK_FPS
 		if anim_timer >= 1.0:
 			anim_timer -= 1.0
 			anim_frame_idx = (anim_frame_idx + 1) % WALK_FRAMES.size()
 			sprite.frame = WALK_FRAMES[anim_frame_idx]
+		bob = -1.0 if (anim_frame_idx % 2 == 1) else 0.0
 	else:
 		sprite.frame = 0
+	var facing := -1.0 if sprite.flip_h else 1.0
+	if hat_overlay != null:
+		hat_overlay.flip_h = sprite.flip_h
+		hat_overlay.position = Vector2(0.0, -32.0 + bob + sprite.position.y)
+	if tool_overlay != null:
+		tool_overlay.flip_h = sprite.flip_h
+		tool_overlay.position = Vector2(12.0 * facing, -13.0 + bob + sprite.position.y)
