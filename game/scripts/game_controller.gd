@@ -829,56 +829,6 @@ func _sync_villager_jobs() -> void:
 			v.assign_job(-1, "")
 
 
-	var alive: Array[Node2D] = []
-	for v in villagers:
-		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead):
-			alive.append(v)
-	if alive.is_empty():
-		return
-
-	# Build ordered workplace slots: pass 1 covers 1 slot per unique building type for max visual diversity,
-	# pass 2 adds extra duplicate buildings of the same type if we have spare villagers.
-	var slots: Array[Dictionary] = []
-	var used_first_bids: Dictionary = {}
-		var bids: Array = get_buildings_of_type(btype)
-		for bid_v in bids:
-			var bid := int(bid_v)
-			if buildings.has(bid):
-				slots.append({"bid": bid, "type": btype})
-				used_first_bids[bid] = true
-				break
-		var bids2: Array = get_buildings_of_type(btype)
-		for bid_v in bids2:
-			var bid := int(bid_v)
-			if buildings.has(bid) and not used_first_bids.has(bid):
-				slots.append({"bid": bid, "type": btype})
-
-	# Keep existing villager assignments if their building is still in the top-N active slots
-	var active_count := mini(alive.size(), slots.size())
-	var active_bid_set: Dictionary = {}
-	for i in range(active_count):
-		active_bid_set[int(slots[i]["bid"])] = str(slots[i]["type"])
-
-	var claimed_bids: Dictionary = {}
-	var unassigned_v: Array[Node2D] = []
-	for v in alive:
-		if cur_bid != -1 and active_bid_set.has(cur_bid) and not claimed_bids.has(cur_bid):
-			claimed_bids[cur_bid] = true
-		else:
-			unassigned_v.append(v)
-
-	# Assign remaining active slots to unassigned villagers
-	var free_slots: Array[Dictionary] = []
-	for i in range(active_count):
-		var sbid := int(slots[i]["bid"])
-		if not claimed_bids.has(sbid):
-			free_slots.append(slots[i])
-
-	for i in range(unassigned_v.size()):
-		var v: Node2D = unassigned_v[i]
-		if i < free_slots.size():
-		else:
-
 
 func _get_cached_tex(cache: Dictionary, path: String) -> Texture2D:
 	if cache.has(path):
