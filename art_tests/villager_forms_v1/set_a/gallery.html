@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>镇民形象测试集 A · 36 人</title>
+<style>
+  :root {
+    --bg: #191410;
+    --panel: #241d16;
+    --line: #4a3827;
+    --text: #f1e3c8;
+    --muted: #b9a283;
+    --gold: #e0b45e;
+  }
+  * { box-sizing: border-box; }
+  a { color: var(--gold); }
+  body {
+    margin: 0;
+    padding: 32px 24px 56px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  }
+  header { max-width: 1480px; margin: 0 auto 28px; }
+  h1 { margin: 0 0 8px; font-size: 26px; letter-spacing: 1px; }
+  .sub { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.7; }
+  .note {
+    display: inline-block;
+    margin-top: 12px;
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    color: var(--gold);
+    font-size: 13px;
+  }
+  .grid {
+    max-width: 1480px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 16px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .stage {
+    height: 280px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: #2b241c;
+    background-image:
+      linear-gradient(45deg, #332a21 25%, transparent 25%),
+      linear-gradient(-45deg, #332a21 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #332a21 75%),
+      linear-gradient(-45deg, transparent 75%, #332a21 75%);
+    background-size: 20px 20px;
+    background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+  }
+  .stage img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    image-rendering: auto;
+  }
+  .meta { padding: 12px 14px 14px; border-top: 1px solid var(--line); }
+  .no { color: var(--gold); font-size: 12px; font-weight: 700; letter-spacing: 1px; }
+  .title { margin: 4px 0 2px; font-size: 16px; font-weight: 700; }
+  .id { color: var(--muted); font-size: 12px; font-family: Consolas, monospace; word-break: break-all; }
+  .section-title {
+    max-width: 1480px;
+    margin: 36px auto 16px;
+    font-size: 19px;
+    letter-spacing: 1px;
+  }
+  .section-title span { color: var(--muted); font-size: 13px; font-weight: 400; margin-left: 8px; }
+  footer { max-width: 1480px; margin: 28px auto 0; color: var(--muted); font-size: 13px; line-height: 1.8; }
+</style>
+</head>
+<body>
+<header>
+  <h1>镇民形象测试集 A</h1>
+  <p class="sub">34 种建筑职业 + 2 个拓荒民，共 36 张主图，另有 4 张备选。单帧立绘，透明底，未接入游戏。<br>目标半 Q 版 3.5–4 头身；实测 4–5.5 头身。点开图片可看原图。</p>
+  <p class="sub">实机尺寸对照：<a href="game_scale_60px.png">60px 高</a> · <a href="game_scale_38px.png">38px 高</a></p>
+  <span class="note">测试素材，不替换现有 villager_walk_6x5.png</span>
+</header>
+<main class="grid">
+  <article class="card"><div class="stage"><a href="01_lumber_camp.png"><img loading="lazy" src="thumbs/01_lumber_camp.png" alt="伐木工"></a></div><div class="meta"><div class="no">01</div><div class="title">伐木工</div><div class="id">lumber_camp</div></div></article>
+  <article class="card"><div class="stage"><a href="02_farm.png"><img loading="lazy" src="thumbs/02_farm.png" alt="农夫"></a></div><div class="meta"><div class="no">02</div><div class="title">农夫</div><div class="id">farm</div></div></article>
+  <article class="card"><div class="stage"><a href="03_sprinkler.png"><img loading="lazy" src="thumbs/03_sprinkler.png" alt="灌渠匠"></a></div><div class="meta"><div class="no">03</div><div class="title">灌渠匠</div><div class="id">sprinkler</div></div></article>
+  <article class="card"><div class="stage"><a href="04_well.png"><img loading="lazy" src="thumbs/04_well.png" alt="汲水工"></a></div><div class="meta"><div class="no">04</div><div class="title">汲水工</div><div class="id">well</div></div></article>
+  <article class="card"><div class="stage"><a href="05_quarry.png"><img loading="lazy" src="thumbs/05_quarry.png" alt="采石匠"></a></div><div class="meta"><div class="no">05</div><div class="title">采石匠</div><div class="id">quarry</div></div></article>
+  <article class="card"><div class="stage"><a href="06_iron_mine.png"><img loading="lazy" src="thumbs/06_iron_mine.png" alt="矿工"></a></div><div class="meta"><div class="no">06</div><div class="title">矿工</div><div class="id">iron_mine</div></div></article>
+  <article class="card"><div class="stage"><a href="07_sheep_farm.png"><img loading="lazy" src="thumbs/07_sheep_farm.png" alt="牧羊人"></a></div><div class="meta"><div class="no">07</div><div class="title">牧羊人</div><div class="id">sheep_farm</div></div></article>
+  <article class="card"><div class="stage"><a href="08_orchard.png"><img loading="lazy" src="thumbs/08_orchard.png" alt="果农"></a></div><div class="meta"><div class="no">08</div><div class="title">果农</div><div class="id">orchard</div></div></article>
+  <article class="card"><div class="stage"><a href="09_windmill.png"><img loading="lazy" src="thumbs/09_windmill.png" alt="磨坊主"></a></div><div class="meta"><div class="no">09</div><div class="title">磨坊主</div><div class="id">windmill</div></div></article>
+  <article class="card"><div class="stage"><a href="10_bakery.png"><img loading="lazy" src="thumbs/10_bakery.png" alt="面包师"></a></div><div class="meta"><div class="no">10</div><div class="title">面包师</div><div class="id">bakery</div></div></article>
+  <article class="card"><div class="stage"><a href="11_weaving_mill.png"><img loading="lazy" src="thumbs/11_weaving_mill.png" alt="织布匠"></a></div><div class="meta"><div class="no">11</div><div class="title">织布匠</div><div class="id">weaving_mill</div></div></article>
+  <article class="card"><div class="stage"><a href="12_tailor.png"><img loading="lazy" src="thumbs/12_tailor.png" alt="裁缝师"></a></div><div class="meta"><div class="no">12</div><div class="title">裁缝师</div><div class="id">tailor</div></div></article>
+  <article class="card"><div class="stage"><a href="13_brewery.png"><img loading="lazy" src="thumbs/13_brewery.png" alt="酿酒师"></a></div><div class="meta"><div class="no">13</div><div class="title">酿酒师</div><div class="id">brewery</div></div></article>
+  <article class="card"><div class="stage"><a href="14_smelter.png"><img loading="lazy" src="thumbs/14_smelter.png" alt="熔炼工"></a></div><div class="meta"><div class="no">14</div><div class="title">熔炼工</div><div class="id">smelter</div></div></article>
+  <article class="card"><div class="stage"><a href="15_blacksmith.png"><img loading="lazy" src="thumbs/15_blacksmith.png" alt="铁匠"></a></div><div class="meta"><div class="no">15</div><div class="title">铁匠</div><div class="id">blacksmith</div></div></article>
+  <article class="card"><div class="stage"><a href="16_workshop.png"><img loading="lazy" src="thumbs/16_workshop.png" alt="齿轮技师"></a></div><div class="meta"><div class="no">16</div><div class="title">齿轮技师</div><div class="id">workshop</div></div></article>
+  <article class="card"><div class="stage"><a href="17_house.png"><img loading="lazy" src="thumbs/17_house.png" alt="家政民"></a></div><div class="meta"><div class="no">17</div><div class="title">家政民</div><div class="id">house</div></div></article>
+  <article class="card"><div class="stage"><a href="18_warehouse.png"><img loading="lazy" src="thumbs/18_warehouse.png" alt="仓管员"></a></div><div class="meta"><div class="no">18</div><div class="title">仓管员</div><div class="id">warehouse</div></div></article>
+  <article class="card"><div class="stage"><a href="19_campfire.png"><img loading="lazy" src="thumbs/19_campfire.png" alt="守火人"></a></div><div class="meta"><div class="no">19</div><div class="title">守火人</div><div class="id">campfire</div></div></article>
+  <article class="card"><div class="stage"><a href="20_clinic.png"><img loading="lazy" src="thumbs/20_clinic.png" alt="药师"></a></div><div class="meta"><div class="no">20</div><div class="title">药师</div><div class="id">clinic</div></div></article>
+  <article class="card"><div class="stage"><a href="21_tavern.png"><img loading="lazy" src="thumbs/21_tavern.png" alt="酒馆掌柜"></a></div><div class="meta"><div class="no">21</div><div class="title">酒馆掌柜</div><div class="id">tavern</div></div></article>
+  <article class="card"><div class="stage"><a href="22_church.png"><img loading="lazy" src="thumbs/22_church.png" alt="圣堂牧师"></a></div><div class="meta"><div class="no">22</div><div class="title">圣堂牧师</div><div class="id">church</div></div></article>
+  <article class="card"><div class="stage"><a href="23_market.png"><img loading="lazy" src="thumbs/23_market.png" alt="集市商贩"></a></div><div class="meta"><div class="no">23</div><div class="title">集市商贩</div><div class="id">market</div></div></article>
+  <article class="card"><div class="stage"><a href="24_academy.png"><img loading="lazy" src="thumbs/24_academy.png" alt="研究院学者"></a></div><div class="meta"><div class="no">24</div><div class="title">研究院学者</div><div class="id">academy</div></div></article>
+  <article class="card"><div class="stage"><a href="25_expedition_guild.png"><img loading="lazy" src="thumbs/25_expedition_guild.png" alt="探险家"></a></div><div class="meta"><div class="no">25</div><div class="title">探险家</div><div class="id">expedition_guild</div></div></article>
+  <article class="card"><div class="stage"><a href="26_notice_board.png"><img loading="lazy" src="thumbs/26_notice_board.png" alt="镇务书记"></a></div><div class="meta"><div class="no">26</div><div class="title">镇务书记</div><div class="id">notice_board</div></div></article>
+  <article class="card"><div class="stage"><a href="27_barracks.png"><img loading="lazy" src="thumbs/27_barracks.png" alt="军需匠"></a></div><div class="meta"><div class="no">27</div><div class="title">军需匠</div><div class="id">barracks</div></div></article>
+  <article class="card"><div class="stage"><a href="28_watchtower.png"><img loading="lazy" src="thumbs/28_watchtower.png" alt="瞭望哨兵"></a></div><div class="meta"><div class="no">28</div><div class="title">瞭望哨兵</div><div class="id">watchtower</div></div></article>
+  <article class="card"><div class="stage"><a href="29_ballista.png"><img loading="lazy" src="thumbs/29_ballista.png" alt="炮械工"></a></div><div class="meta"><div class="no">29</div><div class="title">炮械工</div><div class="id">ballista</div></div></article>
+  <article class="card"><div class="stage"><a href="30_frost_tower.png"><img loading="lazy" src="thumbs/30_frost_tower.png" alt="冰霜术士"></a></div><div class="meta"><div class="no">30</div><div class="title">冰霜术士</div><div class="id">frost_tower</div></div></article>
+  <article class="card"><div class="stage"><a href="31_radiant_tower.png"><img loading="lazy" src="thumbs/31_radiant_tower.png" alt="圣光祭司"></a></div><div class="meta"><div class="no">31</div><div class="title">圣光祭司</div><div class="id">radiant_tower</div></div></article>
+  <article class="card"><div class="stage"><a href="32_repair_pylon.png"><img loading="lazy" src="thumbs/32_repair_pylon.png" alt="符文修缮师"></a></div><div class="meta"><div class="no">32</div><div class="title">符文修缮师</div><div class="id">repair_pylon</div></div></article>
+  <article class="card"><div class="stage"><a href="33_beacon.png"><img loading="lazy" src="thumbs/33_beacon.png" alt="拓荒守碑人"></a></div><div class="meta"><div class="no">33</div><div class="title">拓荒守碑人</div><div class="id">beacon</div></div></article>
+  <article class="card"><div class="stage"><a href="34_wall.png"><img loading="lazy" src="thumbs/34_wall.png" alt="筑城瓦匠"></a></div><div class="meta"><div class="no">34</div><div class="title">筑城瓦匠</div><div class="id">wall</div></div></article>
+  <article class="card"><div class="stage"><a href="35_pioneer_courier.png"><img loading="lazy" src="thumbs/35_pioneer_courier.png" alt="拓荒民·信使"></a></div><div class="meta"><div class="no">35</div><div class="title">拓荒民·信使</div><div class="id">unassigned</div></div></article>
+  <article class="card"><div class="stage"><a href="36_pioneer_handyman.png"><img loading="lazy" src="thumbs/36_pioneer_handyman.png" alt="拓荒民·杂工"></a></div><div class="meta"><div class="no">36</div><div class="title">拓荒民·杂工</div><div class="id">unassigned</div></div></article>
+</main>
+
+<h2 class="section-title">备选 <span>更明确的成年女性版本，对应主图 10 / 25 / 34 / 35</span></h2>
+<main class="grid">
+  <article class="card"><div class="stage"><a href="variants/10_bakery_alt.png"><img loading="lazy" src="variants/thumbs/10_bakery_alt.png" alt="面包师备选"></a></div><div class="meta"><div class="no">10 ALT</div><div class="title">面包师</div><div class="id">bakery</div></div></article>
+  <article class="card"><div class="stage"><a href="variants/25_expedition_guild_alt.png"><img loading="lazy" src="variants/thumbs/25_expedition_guild_alt.png" alt="探险家备选"></a></div><div class="meta"><div class="no">25 ALT</div><div class="title">探险家</div><div class="id">expedition_guild</div></div></article>
+  <article class="card"><div class="stage"><a href="variants/34_wall_alt.png"><img loading="lazy" src="variants/thumbs/34_wall_alt.png" alt="筑城瓦匠备选"></a></div><div class="meta"><div class="no">34 ALT</div><div class="title">筑城瓦匠</div><div class="id">wall</div></div></article>
+  <article class="card"><div class="stage"><a href="variants/35_pioneer_courier_alt.png"><img loading="lazy" src="variants/thumbs/35_pioneer_courier_alt.png" alt="拓荒民·信使备选"></a></div><div class="meta"><div class="no">35 ALT</div><div class="title">拓荒民·信使</div><div class="id">unassigned</div></div></article>
+</main>
+
+<footer>
+  <p>生成：Magpie `generate_image` / `codex/gpt-image-2` / 透明底 / high。原始文件在本目录，缩略图在 `thumbs/`。<br>
+  这是单帧立绘，不是 6×5 行走表；接入游戏前还要裁切、对准脚底、做行走帧。</p>
+</footer>
+</body>
+</html>
