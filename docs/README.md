@@ -1,6 +1,6 @@
 # 文档首页
 
-> 基于提交：`7103c01`（2026-12-13）。读者：所有人（包括零上下文的 AI）。读完能回答：这是什么、能做什么不能做什么、按什么顺序读、去哪里核对代码。
+> 基于提交：`745cce3`（2026-12-13）。读者：所有人（包括零上下文的 AI）。读完能回答：这是什么、能做什么不能做什么、按什么顺序读、去哪里核对代码。
 
 这是《像素边境小镇》的代码文档。它是一款 Godot 4 单机像素经营加塔防游戏：带四个村民在无尽边境开荒，种四季作物、接商队订单、升爵位、建塔防兽潮。这份首页给全貌和能力边界；要动手改代码，按下面的文档地图往后读。
 
@@ -28,6 +28,7 @@ godot --headless --path game --quit-after 5
 | 三档难度 | 能用 | `DIFFICULTIES`，标题画面可选，开局读 `start_bonus` |
 | 存档与继续 | 能用（桌面端） | `storage.gd` 写 `user://pillowfort_storage.json`，每 15 秒自动存 |
 | 商队、探险、爵位、镇民羁绊 | 能用 | `_tick_caravan`、`_launch_expedition`、`promote_noble_rank`、`give_gift_to_villager` |
+| 村民职业外观：按工作建筑换装、换帽子和工具 | 能用 | `villager_appearance.gd`、`_sync_villager_jobs`、`assign_job` |
 | 音效与 BGM | 能用 | `SfxManager.play_sfx`，10 个音效加 1 首 BGM |
 | 触屏虚拟手柄 | 代码在但默认不用 | `gamepad.gd` 的 `set_controls` 全仓库没有调用，Web 端覆盖层不会出现 |
 | 最高分记录 | 不能 | `game_data.gd:7` 的 `BEST_KEY` 只有声明，没有读写 |
@@ -45,6 +46,8 @@ godot --headless --path game --quit-after 5
 | `chunks` | 一张地图分成 12×12 格的块，键是块坐标，值是 144 个地形编号。只存种子，走哪生成哪 | `game_controller.gd:132`、`_generate_chunk` |
 | `occupancy` | 一张「这个格子有没有东西」的表：正数是建筑 id，负数是资源 id | `game_controller.gd:133` |
 | 领地圆 | 能建造的范围，初始半径 385 像素，建界碑或升爵位会变大；圆外是雾，不能建 | `territory_zones`、`is_cell_unlocked` |
+| 职业外观 | 村民在哪座建筑上班，就穿哪套配色、戴哪顶帽子。只改外观和名字前缀，不改数值 | `BUILDING_PROFESSIONS`、`_sync_villager_jobs` |
+| 河流与池塘 | 地形 1 既包括按 42 格排布的主河，也包括 24 格宏块里随机放的池塘，都不能建造 | `_is_river_cell`、`_is_pond_cell` |
 | 波次计划 | 一份兵种清单，含种类、出场延迟、血量倍率、伤害倍率。前 4 波手写，第 5 波起按公式生成 | `_build_wave_plan`、`upcoming_wave_plan` |
 | `morale` | 就是界面上的「幸福度」，0~100。它同时决定工作速度、税收和能否晋升爵位 | `game_controller.gd:44`、`get_happiness_work_mult` |
 | 季节作物 | 6 种作物各自适配的季节，非应季减产，冬季某些作物直接停产 | `SEASONAL_CROPS`、`is_crop_suited_for_season` |
@@ -58,7 +61,7 @@ godot --headless --path game --quit-after 5
 flowchart LR
     T["title_screen.gd<br/>难度 + 查存档"] --> M["main.tscn<br/>game_controller.gd"]
     M --> D["GameData<br/>数值表"]
-    M --> E["Entities<br/>村民 / 英雄 / 卫兵 / 敌人"]
+    M --> E["Entities<br/>村民（含职业外观）/ 英雄 / 卫兵 / 敌人"]
     M --> R["WorldRenderer + Effects<br/>地形 / 雾 / 天气"]
     M --> U["HUD + 五个弹窗"]
     E -->|读写资源与查询| M
@@ -112,16 +115,17 @@ flowchart LR
 | --- | --- |
 | 仓库编号 | `ZhangCurosr--PixelTown` |
 | 远端地址 | `git@github.com:ZhangCurosr/PixelTown.git` |
-| 文档基于的提交 | `dfe5286`（2026-12-13） |
-| 文件数 | 321 |
-| 语言 | Markdown 3434 行 |
+| 文档基于的提交 | `745cce3`（2026-12-13） |
+| 文件数 | 328 |
+| 语言 | Markdown 3739 行 |
 <!-- /repo-docs:auto -->
 
 代码改了以后，运行 repo-docs 的 `docdoc.py update-plan` 拿到要改的清单，改完依次跑 `refresh`、`stamp`、`check`。
 
 ## 待核实
 
-- 写文档时 `game/scripts/world_renderer.gd` 有未提交改动，文档按工作区现状写。
+- 写文档期间仓库被另一个进程连续提交并重写历史（`7103c01` → `51695d1` → `745cce3`），文档按 `745cce3` 的工作区写；少数行号可能已随之后的改动漂移，名字和数值都按代码核对过。
+- 提交 `51695d1` 里 `_sync_villager_jobs` 有一整段重复粘贴，导致 `game_controller.gd` 编译失败（`Parse Error: There is already a variable named "alive"`）。重复块已在 `745cce3` 删掉，无界面启动通过。
 - 界面和实机玩法没有在图形环境跑过，只验证了无界面启动。
 
 ## 相关文档

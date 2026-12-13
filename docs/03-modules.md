@@ -1,6 +1,6 @@
 # 模块和接口手册
 
-> 基于提交：`7103c01`（2026-12-13）。读者：准备写代码、要查方法签名的人（和 AI）。读完能回答：每个核心模块的构造方式、方法、参数默认值、返回值和行为要点。
+> 基于提交：`745cce3`（2026-12-13）。读者：准备写代码、要查方法签名的人（和 AI）。读完能回答：每个核心模块的构造方式、方法、参数默认值、返回值和行为要点。
 
 这份文档是查表用的：每个脚本一节，先一句职责，再给构造方式和对外方法表，最后写这个模块和直觉不符的地方。要理解它们怎么串起来，先读 [02-pipeline.md](02-pipeline.md)。
 
@@ -128,19 +128,66 @@ extends Node2D
 | `_toggle_tech_tree_modal(focus_tech_id="")` / `_toggle_noble_rank_modal()` | — | `void` | 打开前先关其他弹窗 |
 | `_refresh_build_bar()` / `_update_milestone_ui()` | 无 | `void` | 建造栏和里程碑文字按状态重建 |
 | `_trigger_campfire_celebration(msg)` / `_trigger_game_over()` | 文案 | `void` | 前者给 12 秒生产加成，后者把 `time_scale` 置 0 |
+| `_is_river_cell(cell)` / `_is_pond_cell(cell)` | 格子 | `bool` | 主河按 42 格一条排布，池塘按 24 格宏块哈希选点 |
+| `_pick_clustered_resource(cell, btype, dist_center, rng)` | 格子、地形、距离、随机源 | `Dictionary` | 按森林与矿脉噪声成片选资源，返回 `{type, amount}` 或 `{}` |
+| `_spawn_starter_clusters()` | 无 | `void` | 在河对岸放橡树与浆果，侧翼放石铁金，保证开局有资源 |
+| `_sync_villager_jobs()` | 无 | `void` | 按 `JOB_ASSIGN_PRIORITY` 把村民分到工作建筑，`_jobs_dirty` 置真时跑 |
+| `find_best_resource_node_id(from_pos, pref_type="")` | 起点、偏好资源 | `int` | 优先节点有平方距离折扣；`pref_type` 只找指定资源 |
+
+性能索引与缓存字段（改寻路、渲染或存档前先看这些）：
+
+| 字段 | 初值 | 说明 |
+| --- | --- | --- |
+| `next_entity_id` | 1 | 建筑和资源共用的自增 id |
+| `buildings_by_type` | `{}` | 类型到 id 数组，`get_buildings_of_type` 只读它 |
+| `chunk_resource_ids` | `{}` | 区块到资源 id 数组，卸货和卸载显示时用 |
+| `_active_res_chunks` | `{}` | 当前挂了显示对象的区块 |
+| `_unlocked_res_ids` / `_unlocked_res_dirty` | `[]` / true | 领地里可采的节点缓存，扩地后置脏 |
+| `_last_vis_chunk_rect` | `Rect2i(999999, ...)` | 上次可见区块范围，没变就不重挂 |
+| `_res_tex_cache` / `_bld_tex_cache` | `{}` | 资源与建筑贴图的路径缓存 |
+| `_res_atlas_regions` / `_res_atlas_tex` | `{}` / null | 六种资源拼成一张图集，减少 draw call |
+| `_pending_chunks` | `[]` | 等生成的地形块队列 |
+| `_irrigation_dirty` / `_jobs_dirty` | true / true | 灌溉和职业分配的脏标记 |
+| `_DEFENSE_BUILDING_SET` / `_PRIORITY_SHELTER_SET` | 7 键 / 9 键 | 躲藏时不选的防御建筑，和优先选的民生建筑 |
+
+存档字典的 40 个顶层键（`_build_save_dict` 写出，`_hydrate_from_save` 读回）：
+
+| 键 | 类型 | 说明 |
+| --- | --- | --- |
+| `schemaVersion` / `world_seed` | int / int | 存档版本（只写不读）与地图种子 |
+| `difficulty` / `morale` | int / float | 难度档位与幸福度 |
+| `resources` / `specialty_crops` | Dictionary | 16 种资源与 6 种季节作物库存 |
+| `tax_rate_index` / `wave_number` | int | 税率档位与已触发波数 |
+| `year` / `season_index` | int | 年份与季节 |
+| `day_in_season` / `total_days_survived` | int | 当季第几天与总天数 |
+| `villager_count` / `villagers_data` | int / Array | 人口数与村民明细（名字、性格、好感、今日送礼） |
+| `active_commissions` / `next_commission_id` | Array / int | 当前委托与下一个编号 |
+| `noble_rank_index` / `earned_prestige` | int | 爵位与订单声望 |
+| `caravan_active` / `caravan_timer` | bool / float | 商队是否在场与倒计时 |
+| `caravan_visit_count` / `next_caravan_order_id` | int | 来访次数与订单编号 |
+| `caravan_orders` | Array | 本轮订单 |
+| `market_price_mults` / `market_price_trends` | Dictionary | 行情倍率与涨跌方向 |
+| `market_supply_shift` | Dictionary | 买卖造成的供给偏移 |
+| `raids_repelled` / `villagers_lost` | int | 击退波数与阵亡人数 |
+| `expeditions_completed` / `completed_milestones` | int / Dictionary | 完成探险数与里程碑 |
+| `researched_techs` / `active_research` | Dictionary | 已完成科技与当前研发 |
+| `hero_level` / `hero_xp` | int | 英雄等级与经验 |
+| `hero_weapon_tier` / `hero_armor_tier` | int | 武器与护甲档位 |
+| `garrison_level` / `garrison_xp` | int | 驻军等级与经验 |
+| `guard_gear_tier` / `buildings` | int / Array | 卫兵军备档位与全部建筑 |
 | `has_warmth_coverage(wpos)` / `has_house_nearby(wpos)` | 世界坐标 | `bool` | 冬季保暖与休息加成，村民每 0.4 秒查一次 |
 | `get_nearest_dropoff_pos(from_pos)` / `get_home_rest_pos(from_pos)` | 世界坐标 | `Vector2` | 卸货点和休息点，依次找仓库、篝火、民居 |
 | `pick_random_production_building()` | 无 | `Dictionary` | 推车挑目标，只认有 `produce_type` 的建筑 |
 | `is_building_irrigated(wpos)` / `get_farm_irrigation_summary()` | 世界坐标 / 无 | `bool` / `Dictionary` | 洒水器覆盖判定与农田统计 |
 | `_count_buildings(btype)` | 建筑类型 | `int` | 查 `buildings_by_type`，弹窗也直接用 |
 
-输入处理集中在 `_unhandled_input`：Esc 逐层关窗、B 建造抽屉、R 爵位、M 集市、T 科技、G 英雄、V 镇民名录、Q/E 技能、Space 暂停、1/2/3 倍速、H 回城。滚轮缩放夹在 0.50~1.65。
+输入判断集中在 `_unhandled_input`：Esc 逐层关窗、B 建造抽屉、R 爵位、M 集市、T 科技、G 英雄、V 镇民名录、Q/E 技能、Space 暂停、1/2/3 倍速、H 回城。滚轮缩放夹在 0.50~1.65。
 
 和直觉不符的地方有四处。第一，`morale` 就是界面上的「幸福度」，没有单独的 happiness 变量。第二，`_ready` 里先 `_build_hud()` 再决定读档还是开新局，所以 HUD 早于 `buildings` 存在，任何 HUD 逻辑都不能假设建筑已生成（`game_controller.gd:321-327`）。第三，`_exit_tree` 只退订自动存档，不强制存一次（`game_controller.gd:343-345`）；真正的退出兜底在 `storage.gd` 的 `_notification`。第四，很多「私有」方法被别的类调用：`_format_cost_short`、`_format_cost_full`、`_spawn_floating_text`、`_count_buildings` 都被弹窗或渲染层直接用，改名要全仓库搜。
 
 ## villager.gd（村民）
 
-职责：一个村民的全部行为，包括需求衰减、自动进食、逃跑躲藏、采集搬运、修缮灭火、疗伤休息和庆典。13 个状态写在 `enum State`。
+职责：一个村民的全部行为，包括需求衰减、自动进食、逃跑躲藏、采集搬运、修缮灭火、疗伤休息和庆典；还负责把工作建筑换成一整套职业外观。13 个状态写在 `enum State`。
 
 ```gdscript
 # scenes/entities/villager.tscn 根节点挂这个脚本
@@ -160,14 +207,33 @@ func setup(p_controller: Node, p_name: String, start_pos: Vector2, p_trait_id: S
 | `return_from_expedition(spawn_pos)` | — | `void` | 体力回满，饥饿和口渴置 80 |
 | `take_damage(amount, cause="重伤", flash=true)` | `cause` 参与免伤判断 | `void` | 躲藏时只免「被荒野敌袭重伤」这一种 |
 | `contains_world_point(wpos)` | — | `bool` | 命中半径 26，躲藏和探险中返回 false |
+| `assign_job(bid, btype)` | 建筑 id、建筑类型 | `void` | 换工作建筑时刷外观和名字前缀，同建筑同类型直接返回 |
+| `get_job_title()` | 无 | `String` | 转调 `VillagerAppearance.get_job_title` |
+| `_refresh_appearance()` | 无 | `void` | 给 shader 换 4 个颜色，再换帽子和工具贴图 |
 
 `_pick_next_task` 的优先级固定：威胁 → 士气低于 30 罢工 → 生病或重伤去医馆 → 灭火 → 修建筑 → 体力低于 24 休息 → 采集 → 巡逻。采集每 4 单位耗 `1.55 / (gather * bond)` 秒，然后自动送最近卸货点。
 
 内部方法和常量（读状态机时用）：
 
+| 状态 | 什么时候进 | 什么时候出 |
+| --- | --- | --- |
+| `IDLE` / `MOVING` | `_pick_next_task` 选到巡逻，或任务结束 | `idle_timer` 到 0 再选任务 |
+| `GATHERING` | 附近有资源节点 | 采到货转 `HAULING`，节点空转 `IDLE` |
+| `HAULING` | 采集成功，或躲藏结束时有货 | 到达卸货点 `add_resource` 后转 `IDLE` |
+| `EXTINGUISHING` | 有建筑起火且水够 | 火灭或建筑消失 |
+| `REPAIRING` | 无敌人、有受损建筑、木材够 | 修到 98% 或材料不够 |
+| `FLEEING` / `HIDING` | 360 像素内有敌人或警报 | 威胁消失，转 `_exit_hiding_to_work` |
+| `RESTING` | 体力低于 24 | 体力 92%、血量 80% 以上 |
+| `HEALING` | 生病或血量低于 55%，且有医馆 | 血量 95% 以上 |
+| `CELEBRATING` | 篝火庆典、击退、晋升、灭火 | `celebration_timer` 归零 |
+| `STRIKING` | 士气低于 30 且 45% 概率 | 5~9 秒后或士气回到 38 |
+| `ON_EXPEDITION` | 被 `send_on_expedition` 派走 | `return_from_expedition` 召回 |
+
+内部方法和常量（读状态机时用）：
+
 | 名字 | 参数和默认值 | 返回 | 要点 |
 | --- | --- | --- | --- |
-| `_tick_needs(dt)` | 模拟时间 | `void` | 扣饥饿、口渴、衣物、娱乐、信仰，处理自动进食与冻伤 |
+| `_tick_needs(dt)` | 模拟时间 | `void` | 扣饥饿、口渴、衣物、娱乐、信仰，结算自动进食与冻伤 |
 | `_tick_ai(dt)` | 模拟时间 | `void` | 先查威胁，再按 `state` 走 `match` |
 | `_start_fleeing(near_enemy=null)` | 敌人节点 | `void` | 调 `find_nearest_shelter`，转 `FLEEING` |
 | `_enter_hiding()` / `_reveal_from_hiding()` | 无 | `void` | 隐藏或恢复 `sprite`、`shadow`、`name_label`、`hp_bar_bg` |
@@ -179,7 +245,35 @@ func setup(p_controller: Node, p_name: String, start_pos: Vector2, p_trait_id: S
 | `WALK_FRAMES` / `WALK_FPS` | `[2..13]` / 11.0 | `const` | 行走图取第 2~13 帧 |
 | `SHEET_COLS` / `SHEET_ROWS` | 6 / 5 | `const` | `game/assets/sprites/villager_walk_6x5.png` 的切图参数 |
 
-和直觉不符的地方：吃饭喝水不是状态，写在 `_tick_needs` 里直接改 `controller.resources`，不经过 `consume_item`。村民从不攻击敌人，威胁判断只看 360 像素内的敌人和 `controller.is_threat_active()`。`is_dead` 不写存档，读档时死掉的村民自然消失。
+和直觉不符的地方：吃饭喝水不是状态，写在 `_tick_needs` 里直接改 `controller.resources`，不经过 `consume_item`。村民从不攻击敌人，威胁判断只看 360 像素内的敌人和 `controller.is_threat_active()`。`is_dead` 不写存档，读档时死掉的村民自然消失。职业不写存档，读档后由 `_sync_villager_jobs` 按当前建筑重新分配，所以读档可能换人上班。帽子在躲藏时隐藏，工具在背包图标出现时隐藏（`villager.gd:172-185`）。
+
+## villager_appearance.gd（职业外观）
+
+职责：把「这个村民在哪座建筑上班」变成一个像素外观。用一张共享 shader 把走路图的衣服、背心、帽带换色，再叠一张程序化画的帽子图和一张工具图。没有状态，所有结果都在静态缓存里。
+
+```gdscript
+class_name VillagerAppearance
+extends RefCounted
+```
+
+| 方法 | 参数和默认值 | 返回 | 行为要点 |
+| --- | --- | --- | --- |
+| `get_profile(job_type, villager_name, variant_idx=-1)` | 职业键、名字、变体序号 | `Dictionary` | 有职业就取 `BUILDING_PROFESSIONS`，否则按变体或名字哈希取 `PIONEER_PRESETS` |
+| `get_job_title(job_type, villager_name)` | — | `String` | 职业名，例如伐木工、农夫、灌渠匠；没有职业返回「拓荒民」 |
+| `get_shared_shader()` | 无 | `Shader` | 第一次调用时建 `_shader`，之后所有人共用 |
+| `apply_to_material(mat, job_type, villager_name, variant_idx=-1)` | — | `void` | 写 4 个颜色参数和 `remap_strength = 1.0` |
+| `get_hat_texture(hat_style, band_col)` | 帽式、帽带颜色 | `Texture2D` | 按 `"帽式_颜色"` 缓存，第一次现画 |
+| `get_tool_texture(tool_id)` | 工具键 | `Texture2D` | 按工具键缓存，第一次现画 |
+| `_build_hat_texture(style, band_col)` / `_build_tool_texture(tool_id)` | — | `ImageTexture` | 逐像素画，帽子约 16×12，工具约 12×12 |
+| `_px` / `_rect` / `_outline_image` | 图、坐标、颜色 | `void` / `Image` | 画点、画矩形、按轮廓加 1 像素描边 |
+
+静态缓存：`_shader` 共享 shader 对象，`_hat_tex_cache` 按帽式加颜色缓存帽子图，`_tool_tex_cache` 按工具 id 缓存工具图；`_SHADER_CODE` 是整段片元代码，`_OUTLINE` 和 `_TRANSPARENT` 是描边色与透明色。
+
+常量：`PIONEER_PRESETS` 6 套拓荒民配色，`BUILDING_PROFESSIONS` 34 条（每种可建建筑一条，含 `house`、`campfire` 这类民生建筑），`JOB_ASSIGN_PRIORITY` 31 个键（只排真正派活的生产、加工、民生和防御建筑，不含 `house` 和 `campfire`）。
+
+帽式有 `kerchief`、`wheat_stalk`、`feather_plume`、`straw_leaf`、`headband`、`lumber_cap`、`goggles`、`crystal_crown`；工具 id 有 `satchel`、`basket`、`flask`、`compass`、`axe`、`sickle`、`wrench`、`rune_wand`、`sledge`。两者在 `_build_hat_texture` 和 `_build_tool_texture` 里各有一段 `match`。
+
+和直觉不符的地方：职业只改外观和名字前缀，不影响速度、产量或任何数值。帽子和工具纹理是运行时逐像素画的，没有对应的 png 文件，想改样式要改 `_build_hat_texture` 里的画法。`get_profile` 传了不认识的职业键不会报错，会悄悄退回拓荒民配色。
 
 ## hero.gd 与 guard.gd（英雄和卫兵）
 
@@ -207,7 +301,7 @@ func setup(p_controller: Node, barracks_id: int, barracks_pos: Vector2, barracks
 | `home_pos` / `patrol_pos` | hero | `Vector2.ZERO` | 兵营位置与当前巡逻点 |
 | `target_enemy` | hero | `null` | 当前追击的敌人，失效就清空 |
 | `attack_timer` | 两者 | 0.0 | 攻击冷却计时 |
-| `is_downed` | hero | `false` | 倒地标记，落地后 20 秒复活 |
+| `is_downed` | hero | `false` | 倒地标记，倒地后 20 秒复活 |
 | `home_building_id` | guard | `-1` | 所属兵营 id，兵营没了就失去归属 |
 | `barracks_level_cached` | guard | `1` | 兵营等级缓存，变化时重算属性 |
 | `damage_reduction` | 两者 | 0.12 / 0.10 | 英雄来自护甲，卫兵来自军备 |
@@ -220,7 +314,7 @@ func setup(p_controller: Node, barracks_id: int, barracks_pos: Vector2, barracks
 
 ## wildlife.gd（敌人）
 
-职责：按数据表生成一种野兽，索敌、移动、攻击单位或建筑，处理减速、眩晕、护甲和精英加成。
+职责：按数据表生成一种野兽，索敌、移动、攻击单位或建筑，结算减速、眩晕、护甲和精英加成。
 
 ```gdscript
 func setup(p_controller: Node, p_species: String, start_pos: Vector2, hp_scale: float = 1.0, dmg_scale: float = -1.0, p_elite: bool = false) -> void
@@ -265,6 +359,10 @@ var controller: Node = null
 | 方法 | 参数和默认值 | 返回 | 行为要点 |
 | --- | --- | --- | --- |
 | `_bake_terrain_chunk(cpos, s_idx, is_drought)` | 块坐标、季节、旱灾 | `Dictionary` | 返回 `{tex, anim_cells}`；纯草地返回 `tex=null`，直接透出底图 |
+| `_bake_water_tile(img, px, py, c, r, s_idx, is_drought)` | — | `void` | 按到岸边的距离分 7 条色带，冬季和旱灾各有一套水色 |
+| `_water_edge_dist(lx, ly, s, nb)` | 局部坐标、格宽、邻域 | `float` | 算到岸边的像素距离，圆角半径 6.5 |
+| `_bake_riverbank_detail(img, px, py, c, r, th, s_idx)` | — | `bool` | 在岸上撒湿泥、卵石和芦苇，返回是否画了东西 |
+| `_bake_plaza_tile(img, px, py, c, r, th, s_idx)` | — | `void` | 广场四套铺石，秋加橙点、冬加雪痕 |
 | `_bake_fog_chunk(cpos, t_ver)` | 块坐标、领地版本 | `Dictionary` | 三种模式：全解锁 0、全未解锁 1、部分解锁 2 |
 | `_draw()` | 无 | `void` | 五层：草地底图 → 地形块与动画 → 洒水器与农田 → 雾 → 选中高亮与预览 |
 | `_draw_wall_batch_preview(ts)` | 格宽 | `void` | 拖拽建墙时画绿/橙/红三态和造价气泡 |
@@ -272,6 +370,8 @@ var controller: Node = null
 | `_tile_hash(c, r)` | 格坐标 | `int` | 确定性哈希，保证同一格每帧纹理相同 |
 
 三个缓存：`_terrain_chunk_cache`、`_fog_chunk_cache`、`_preview_tex_cache`。地形缓存在季节或旱灾变化时整块清空；雾缓存在 `territory_version` 变化时清空；预览贴图缓存永不清理。每帧最多新烘焙 4 块，缓存少于 25 块时不限速。
+
+world_renderer 的常量与状态字段：`_BAKE_TILE_PX`、`_SHIMMER_REDRAW_INTERVAL`、`_MAX_BAKES_PER_FRAME`、`_terrain_cache_season`、`_terrain_cache_drought`、`_fog_cache_version`、`_last_cam_pos`、`_last_cam_zoom`、`_last_hover_cell`、`_last_ground_mod`、`_shimmer_accum`。
 
 和直觉不符的地方：烘焙图里一格只画 24 像素，世界矩形是 576 像素，等于放大 2 倍，所以像素纹理会有轻微模糊，靠 `project.godot` 的最近邻过滤补救。缓存没有按距离淘汰，逛得越远字典越大。控制器不通知渲染层，只改 `territory_version`，渲染层下一帧比对才发现变化。
 
@@ -388,7 +488,7 @@ const _LOCAL_STORAGE_PATH := "user://pillowfort_storage.json"
 | `on_auto_save(callback, options={})` | `intervalMs` 默认 10000、最小 1000、0 关闭；`key` 可指定单键 | `Callable`（退订） | 回调返回 `{key: value}` 字典，或 `null` 跳过 |
 | `_write_local_store()` | 无 | `bool` | `JSON.stringify` 整个 `_local_store` 覆盖写 |
 
-桌面端路径固定在 `user://pillowfort_storage.json`，Windows 上落在 `%APPDATA%\Godot\app_userdata\像素边境小镇\`。Web 端有宿主限制：单键 64 KB、最多 64 个键、每人 256 KB。
+桌面端路径固定在 `user://pillowfort_storage.json`，Windows 上落在 `%APPDATA%\Godot\app_userdata\像素边境小镇\`。Web 端有宿主限制：单键 64 KB、最多 64 个键、每人 256 KB。两个常量决定路径和默认间隔：`_LOCAL_STORAGE_PATH`、`_DEFAULT_AUTOSAVE_INTERVAL_MS`（10000），最短间隔由 `_MIN_AUTOSAVE_INTERVAL_MS`（1000）兜底。
 
 内部成员（排查存档问题时用）：
 
@@ -428,6 +528,8 @@ func clear_controls() -> void
 | 手柄按键 | `dpad`、`a`、`b`、`x`、`y`、`zoom` | 值可以是 `true`、短标签或 `{label,key}` 字典 |
 
 和直觉不符的地方：`gamepad.set_controls` 全仓库没有调用，只有 `clear_controls` 在标题画面和主场景 `_ready` 里调，所以 Web 端的虚拟手柄从未显示过；`_get_bridge` 只在 `OS.has_feature("web")` 时返回对象，桌面端所有调用都是空操作。`mine` 音效只由 `game_controller.gd:1948` 在点矿石类资源时播放，点树和浆果播 `chop`。
+
+`SfxManager` 的内部成员：`SFX_PATHS`（10 条路径）、`_bgm_player`、`_sfx_players`（8 个播放器）、`_sfx_cache`、`_sfx_index`、`_bgm_started`，另外 `_input` 和 `_deferred_start_bgm` 负责绕过浏览器的自动播放限制。`PillowfortGamepad` 的内部成员只有 `_look_callback` 和 `_BRIDGE_GLOBAL`。
 
 ## 待核实
 

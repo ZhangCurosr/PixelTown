@@ -1,6 +1,6 @@
 # 能力清单和移植说明
 
-> 基于提交：`7103c01`（2026-12-13）。读者：想把这里的某个能力搬到别的仓库的人（和 AI）。读完能回答：这个仓库有哪些值得借的能力，每个要一起搬哪些东西、哪里要改。
+> 基于提交：`745cce3`（2026-12-13）。读者：想把这里的某个能力搬到别的仓库的人（和 AI）。读完能回答：这个仓库有哪些值得借的能力，每个要一起搬哪些东西、哪里要改。
 
 这个仓库有五个能独立拿走的做法：无限区块世界、双端存档桥、数据驱动内容表、塔防波次编排、纯代码界面主题。每个能力一节，写清入口、思路、要一起搬的文件、和本仓库绑死的地方、已知毛病。搬之前先读 [01-architecture.md](01-architecture.md)，那里有全局的数据结构。
 
@@ -51,18 +51,21 @@ var terrain: int = get_terrain_at(cell)   # 0 草甸 / 1 河 / 2 岩地 / 3 广�
 
 - `game/scripts/game_controller.gd:422` `_generate_chunk(cpos, spawn_resources=true)`
 - `game/scripts/game_controller.gd:482` `_ensure_chunks_around(world_pos, chunk_radius=2, max_per_call=3)`
+- `game/scripts/game_controller.gd:439` `_is_river_cell(cell)`
+- `game/scripts/game_controller.gd:476` `_is_pond_cell(cell)`
+- `game/scripts/game_controller.gd:535` `_pick_clustered_resource(cell, btype, dist_center, rng)`
 - `game/scripts/game_controller.gd:1364` `is_cell_unlocked(cell)`
-- `game/scripts/world_renderer.gd:283` `_bake_terrain_chunk(cpos, s_idx, is_drought)`
-- `game/scripts/world_renderer.gd:382` `_bake_fog_chunk(cpos, t_ver)`
+- `game/scripts/world_renderer.gd:318` `_bake_terrain_chunk(cpos, s_idx, is_drought)`
+- `game/scripts/world_renderer.gd:419` `_bake_fog_chunk(cpos, t_ver)`
 
 ### 怎么做的
 
-三层：噪声算地形编号，区块缓存存地形数组，渲染层把区块烘成一张 288×288 的贴图再放大 2 倍铺到 576×576 的世界矩形。雾单独烘成 12×12 像素的小图，一个像素一格，再叠边界线。细节在 [02-pipeline.md](02-pipeline.md) 的「程序化世界生成」一节。
+三层：六个噪声算地形编号，区块缓存存地形数组，渲染层把区块烘成一张 288×288 的贴图再放大 2 倍铺到 576×576 的世界矩形。河按 42 格一条排布，再叠三段正弦偏移，池塘按 24 格宏块哈希选点，资源用森林和矿脉噪声成片生成。雾单独烘成 12×12 像素的小图，一个像素一格，再叠边界线。细节在 [02-pipeline.md](02-pipeline.md) 的「程序化世界生成」一节。
 
 ### 要一起搬的东西
 
 <!-- repo-docs:auto closure game/scripts/game_controller.gd -->
-从 `game/scripts/game_controller.gd` 出发，要一起搬 1 个文件，共约 7294 行：
+从 `game/scripts/game_controller.gd` 出发，要一起搬 1 个文件，共约 7369 行：
 
 - `game/scripts/game_controller.gd`（入口）
 
@@ -227,7 +230,7 @@ print(plan["title"], plan["summary"], plan["total_count"])
 ### 要一起搬的东西
 
 <!-- repo-docs:auto closure game/scripts/game_controller.gd -->
-从 `game/scripts/game_controller.gd` 出发，要一起搬 1 个文件，共约 7294 行：
+从 `game/scripts/game_controller.gd` 出发，要一起搬 1 个文件，共约 7369 行：
 
 - `game/scripts/game_controller.gd`（入口）
 
@@ -308,6 +311,62 @@ UITheme.style_button(btn, "gold")
 ### 测试
 
 没有测试。验证方式是打开标题画面和五个弹窗，看边框、字体、按钮三态是否正常。
+
+## 程序化职业外观
+
+### 能力
+
+按村民的工作建筑换一整套像素外观：衣服和背心用 shader 换色，帽子和工具用代码现画。加一种建筑只改一条配色，不用画贴图。
+
+```gdscript
+var prof := VillagerAppearance.get_profile("lumber_camp", "阿木", 0)
+VillagerAppearance.apply_to_material(mat, "lumber_camp", "阿木", 0)
+sprite.texture = VillagerAppearance.get_hat_texture("lumber_cap", prof["band"])
+```
+
+### 入口
+
+- `game/scripts/villager_appearance.gd:490` `get_profile(job_type, villager_name, variant_idx=-1)`
+- `game/scripts/villager_appearance.gd:497` `get_job_title(job_type, villager_name)`
+- `game/scripts/villager_appearance.gd:509` `apply_to_material(mat, job_type, villager_name, variant_idx=-1)`
+- `game/scripts/villager_appearance.gd:518` `get_hat_texture(hat_style, band_col)`
+- `game/scripts/villager_appearance.gd:527` `get_tool_texture(tool_id)`
+- `game/scripts/villager.gd:159` `assign_job(bid, btype)`
+- `game/scripts/game_controller.gd:773` `_sync_villager_jobs()`
+
+### 怎么做的
+
+`BUILDING_PROFESSIONS` 给 34 种建筑各配一套 `shirt`、`vest`、`hat`、`band` 颜色，加帽子式和工具 id。`apply_to_material` 只写 4 个 shader uniform；shader 在片元阶段按亮度和位置判断哪块是衣服、哪块是背心，再把原图颜色重映射到新配色，保留明暗。帽子和工具是 `get_hat_texture` / `get_tool_texture` 第一次调用时逐像素画出来的 `ImageTexture`，按帽式加颜色、或按工具 id 缓存。
+
+### 要一起搬的东西
+
+<!-- repo-docs:auto closure game/scripts/villager_appearance.gd -->
+从 `game/scripts/villager_appearance.gd` 出发，要一起搬 1 个文件，共约 795 行：
+
+- `game/scripts/villager_appearance.gd`（入口）
+
+外部包：无
+环境变量：无
+配置文件名：无
+直接测它的测试：没找到
+<!-- /repo-docs:auto -->
+
+还要带 `villager.gd` 的 `_setup_visuals`、`_refresh_appearance`、`assign_job`（挂材质和两个叠加层），以及 `game_controller.gd` 的 `_sync_villager_jobs`（决定谁穿哪套）。只搬这个文件，没人调它。
+
+### 和仓库绑在一起的地方
+
+- shader 认的是 `res://assets/sprites/villager_walk_6x5.png` 的配色和版式，换走路图要重写 shader 里的颜色判断。
+- `BUILDING_PROFESSIONS` 的键必须和 `BUILDINGS` 的键一致；写错会静默退回拓荒民。
+- 帽子位置写死 `Vector2(0, -32)`，工具写死 `Vector2(12, -13)`（`villager.gd:103-110`），换精灵尺寸要调。
+- 职业由建筑决定，不写存档；读档后重新分配，可能换人。
+
+### 好在哪、毛病
+
+好处：34 种职业零贴图，靠一张走路图加 shader 和两个小程序化图标；缓存按颜色和工具 id 复用，几十个村民也只画十几张图。毛病：shader 按颜色区间认衣服，换一套美术资源就可能把脸染成衣服色；帽子和工具是代码画的，想精修得改像素循环；职业只是外观，不和 AI 的生产行为挂钩，砍树的伐木工和采浆果的拓荒民动作一样。
+
+### 测试
+
+没有测试。验证方式：无界面启动确认 shader 能编译，再进游戏建一座伐木场，看村民名字前是否出现「伐木工·」、帽子和工具是否变化。
 
 ## 待核实
 

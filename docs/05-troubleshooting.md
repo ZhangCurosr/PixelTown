@@ -1,6 +1,6 @@
 # 排错和坑
 
-> 基于提交：`7103c01`（2026-12-13）。读者：遇到问题的人。读完能回答：常见的报错是哪一层的问题、怎么修；哪些源码行为和直觉不符。
+> 基于提交：`745cce3`（2026-12-13）。读者：遇到问题的人。读完能回答：常见的报错是哪一层的问题、怎么修；哪些源码行为和直觉不符。
 
 这份文档按「现象 → 原因 → 怎么修」组织，报错原文照抄。先看快速定位表；表里没有的，去 [03-modules.md](03-modules.md) 查对应模块，去 [02-pipeline.md](02-pipeline.md) 看这个阶段本该做什么。
 
@@ -102,11 +102,11 @@ SCRIPT ERROR: Compile Error: Identifier not found: PillowfortGamepad
 
 ## 读档后状态回退
 
-现象：读档回到第 3 天早上，但敌袭倒计时从 64 秒重新开始、天气粒子重新生成、正在进行的探险消失、英雄站在城镇中心。
+现象：读档回到第 3 天早上，但敌袭倒计时从 64 秒重新开始、天气粒子重新生成、正在跑的探险消失、英雄站在城镇中心。
 
 原因：`_build_save_dict` 只写 40 个顶层键（`game_controller.gd:4900-4941`），下面这些没写：`day_progress`、`next_wave_timer`、`weather_particles`、`active_expedition`、英雄与村民坐标、`resource_nodes`、`chunks` 的采集状态、建筑的 `prod_timer` 和 `status_note`。
 
-怎么修：这是按设计取舍的结果，不是 bug。要保留探险进度，就在 `_build_save_dict` 里加 `active_expedition`，再在 `_hydrate_from_save` 里恢复；要保留波次倒计时，同理加 `next_wave_timer`。加字段时记得升 `schemaVersion`，并给缺字段的旧档写默认值，否则读旧档会拿到 `null`。`_hydrate_from_save` 会重建噪声、建筑和村民，但不会恢复 `active_spawn_queue`，所以读档那一刻场上是空的。
+怎么修：这是按设计取舍的结果，不是 bug。要保留探险进度，就在 `_build_save_dict` 里加 `active_expedition`，再在 `_hydrate_from_save` 里恢复；要保留波次倒计时，同理加 `next_wave_timer`。加字段时记得升 `schemaVersion`，并给缺字段的旧档写默认值，否则读旧档会拿到 `null`。`_hydrate_from_save` 会重建噪声、建筑和村民，但不会恢复 `active_spawn_queue`，所以读档那一刻场上是空的。职业也不进存档，读档后由 `_sync_villager_jobs` 按建筑重新分配。
 
 ## 快捷键互相遮挡
 
@@ -115,6 +115,19 @@ SCRIPT ERROR: Compile Error: Identifier not found: PillowfortGamepad
 原因：`_unhandled_input` 里 `KEY_B` 出现两次。前一条在 `game_controller.gd:1754-1756` 切换建造抽屉，后一条在 1767 行想打开田园面板的委托 tab。`match` 命中第一条就执行，后面同值的分支走不到。
 
 怎么修：委托页改用按钮点（底部「委托」按钮走 `_open_pastoral_modal(1)`），或者把后一条改成别的键（例如 `KEY_N`，代码里还没有这个分支）。<!-- repo-docs:allow KEY_N --> 改完要把前一条注释里的提示文字一起更新，`_update_build_active_chip` 里的「[B]换建筑」也提到 B。
+
+## 村民没有职业前缀，衣服也没变
+
+现象：建了伐木场、农田，村民名字还是「阿木」，帽子和工具也没变化。
+
+原因：职业是控制器按建筑统一分的，不是村民自己找的。`_sync_villager_jobs` 只在 `_jobs_dirty` 为真时跑，而 `_jobs_dirty` 由 `_index_building_add`、`_index_building_remove`、`_spawn_villager` 置真。工作位按 `VillagerAppearance.JOB_ASSIGN_PRIORITY` 取，`house` 和 `campfire` 不在名单里；建筑数少于村民数时，多出来的人保持拓荒民。外观还要 `BUILDING_PROFESSIONS` 里有同名键，没有就静默退回 `PIONEER_PRESETS`。
+
+怎么修：
+
+1. 确认建筑类型键和 `BUILDING_PROFESSIONS` 的键完全一致，例如 `lumber_camp` 不能写成 `lumber`。
+2. 确认这种建筑在 `JOB_ASSIGN_PRIORITY` 里；不在就永远分不到人。
+3. 看 `villager.gd` 的 `job_type` 是否为空；为空说明没分到工作位。
+4. 衣服颜色来自 shader，如果整件衣服颜色不对但帽子对了，检查 `apply_to_material` 的 4 个参数是否都传了，`remap_strength` 是否被改成 0。
 
 ## 和直觉不符的地方
 

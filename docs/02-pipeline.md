@@ -1,6 +1,6 @@
 # 主要流程和数据流
 
-> 基于提交：`7103c01`（2026-12-13）。读者：要改功能、找某个产物是谁生成的人。读完能回答：一次运行经过哪几个阶段，每个阶段读什么、调用什么、写什么。
+> 基于提交：`745cce3`（2026-12-13）。读者：要改功能、找某个产物是谁生成的人。读完能回答：一次运行经过哪几个阶段，每个阶段读什么、调用什么、写什么。
 
 这份文档按时间顺序讲一局游戏从哪里开始、每帧做什么、什么时候存档。改生产数值、改敌袭节奏、改村民行为、查存档字段时读它；只想查方法签名去看 [03-modules.md](03-modules.md)。
 
@@ -57,28 +57,33 @@ flowchart TD
 
 输入是 `world_seed`、`CHUNK_SIZE`（12）和 `TILE_SIZE`（48）。
 
-1. `_init_noise` 用种子派生出高程、湿度、河道、魔法四个噪声，频率分别 0.055、0.045、0.032、0.068（`game_controller.gd:368-388`）。
-2. `_compute_terrain_type` 先判中心 3.6 格内是城镇泥地（编号 3），再判河道（宽度阈值 0.062）、晶石遗迹（0.36）、焦岩荒原（`elev>0.28` 且 `moist<-0.15`）、岩石高地（`elev>0.22`），其余是草甸（`game_controller.gd:391-408`）。
-3. `_generate_chunk` 用 `hash(Vector3i(world_seed, cpos.x, cpos.y))` 当随机种子，逐格算地形，再按地形 roll 资源：草甸出木材、浆果、少量石料，岩地出石料、铁矿、金矿（`game_controller.gd:422-479`）。
-4. 每帧最多生成 2 个 chunk，超出的进 `_pending_chunks`；相机每 0.18 秒检查周围半径 2 的 chunk（`game_controller.gd:482-504`，`1662-1667`）。
-5. 资源节点的显示对象按相机可见区块挂载和卸载，`_sync_visible_resource_chunks` 保留外扩 1 格的滞后边距，避免来回抖动（`game_controller.gd:1055-1099`）。
+1. `_init_noise` 用种子派生六个噪声：高程、湿度、河道、魔法、森林密度、矿脉，频率分别 0.026、0.024、0.042、0.032、0.105、0.155，种子依次 +0、+1337、+4242、+9001、+5511、+7733（`game_controller.gd:377-413`）。
+2. 同一处用 `hash(Vector2i(world_seed, 314159))` 随机出主河方向：角度在 0.45~1.25 或 -1.25~-0.45 之间；垂直偏移 5.8~6.6（河更竖时）或 6.4~7.6，正负随机；再存两段相位和 `_river_m0` 基准（`game_controller.gd:415-426`）。
+3. `_is_river_cell` 把格子投到河道方向 `u` 和垂直方向 `v`，主河每隔 42 格一条，河心叠三段蜿蜒（4·sin + 2.1·sin + 2.4·噪声），半宽 1.12~1.78 格；起点广场附近把河心推离中心 5.9 格，保证开局不被河切断。外圈另有间隔 54 格的支流（`game_controller.gd:439-473`）。
+4. `_is_pond_cell` 把地图切成 24 格见方的宏块，按哈希 48% 的宏块放一个椭圆池塘，半径 2.1~3.3 格，高程高于 0.16 的山顶不放（`game_controller.gd:476-501`）。
+5. `_compute_terrain_type` 先算广场边缘 `3.55 + 0.32*湿度噪声`，再判河与池塘返回 1；魔法噪声 >0.34 且离中心 >10.5 返回 4；高程 >0.24、湿度 <-0.14 且离中心 >12.5 返回 5；高程 >0.20 且离中心 >7.2 返回 2；其余是 0（`game_controller.gd:504-522`）。
+6. `_generate_chunk` 逐格定地形，再调 `_pick_clustered_resource` 按森林和矿脉噪声成片放资源：密林 48% 出木材、林缘出浆果、矿脉噪声高的地方成片出石/铁/金，越远数量越多（最多 ×1.65）（`game_controller.gd:689-719`、`535-675`）。
+7. 开局额外调 `_spawn_starter_clusters`：在河的对面放 5 棵橡树加 2 丛浆果，在侧翼放 2 石 2 铁 1 金，保证第一分钟有活干（`game_controller.gd:4286-4320`）。
+8. 每帧最多生成 2 个 chunk，超出的进 `_pending_chunks`；相机每 0.18 秒检查周围半径 2 的 chunk（`game_controller.gd:722-744`、`1956-1961`）。
+9. 资源节点的显示对象按相机可见区块挂载和卸载，`_sync_visible_resource_chunks` 保留外扩 1 格的滞后边距，避免来回抖动（`game_controller.gd:1398-1444`）。
 
-输出是 `chunks`（每块 `PackedInt32Array`）、`resource_nodes`（字典）、`chunk_resource_ids`（块到节点 id 的索引）。资源被采完后从两个字典里删掉，`occupancy` 同时清空（`game_controller.gd:3744-3752`）。
+输出是 `chunks`（每块 `PackedInt32Array`）、`resource_nodes`（字典）、`chunk_resource_ids`（块到节点 id 的索引）。资源被采完后从两个字典里删掉，`occupancy` 同时清空（`game_controller.gd:4044-4053`）。
 
 ## 村民的需求和任务选择
 
 村民是主要的生产力，也是唯一会死的人口。设计上把「维持生命」和「选活」分开：`_tick_needs` 只改数值，`_tick_ai` 只改状态。
 
-输入是 `GameData.SEASONS`、难度 `drain_mult`、当前资源库存。
+输入是 `GameData.SEASONS`、难度 `drain_mult`、当前资源库存，以及 `job_building_id` 指向的工作建筑。
 
-1. 每帧按季节和难度扣饥饿 `1.25*food_drain*drain_mult`、口渴 `1.45*thirst_drain*drain_mult`；干旱再乘 1.45（`villager.gd:285-297`）。
-2. 饥饿低于 38 自动吃 1 个面包（+72）或 2 个小麦（+46），口渴低于 38 自动喝 2 水源，衣物低于 42 自动穿 1 件衣物（`villager.gd:310-332`）。
-3. 饥饿或口渴归零后每秒掉 3.4 / 4.2 点生命，同时持续扣士气（`villager.gd:334-346`）。
-4. 冬季没有篝火、酒馆或民居保暖时，每 0.4 秒重查一次覆盖，无暖可取的村民每秒掉 0.45 或 1.8 点生命（有衣物更少），并按概率生病（`villager.gd:348-362`）。
-5. 有敌人或警报时，不管当前在干什么都切断去 `_start_fleeing`；`find_nearest_shelter` 会避开围墙、箭塔和兵营，优先民居、篝火、仓库，并挑离威胁更远的一座（`villager.gd:441-445`，`game_controller.gd:3837-3874`）。
-6. 安全后按固定优先级选下一件事：罢工（士气<30 且 45% 概率）→ 去医馆 → 灭火 → 修建筑 → 休息（体力<24）→ 采集 → 巡逻（`villager.gd:657-727`）。
+1. 每帧按季节和难度扣饥饿 `1.25*food_drain*drain_mult`、口渴 `1.45*thirst_drain*drain_mult`；干旱再乘 1.45（`villager.gd:351-363`）。
+2. 饥饿低于 38 自动吃 1 个面包（+72）或 2 个小麦（+46），口渴低于 38 自动喝 2 水源，衣物低于 42 自动穿 1 件衣物（`villager.gd:376-398`）。
+3. 饥饿或口渴归零后每秒掉 3.4 / 4.2 点生命，同时持续扣士气（`villager.gd:400-412`）。
+4. 冬季没有篝火、酒馆或民居保暖时，每 0.4 秒重查一次覆盖，无暖可取的村民每秒掉 0.45 或 1.8 点生命（有衣物更少），并按概率生病（`villager.gd:414-428`）。
+5. 有敌人或警报时，不管当前在干什么都切断去 `_start_fleeing`；`find_nearest_shelter` 会避开围墙、箭塔和兵营，优先民居、篝火、仓库，并挑离威胁更远的一座（`villager.gd:507-511`，`game_controller.gd:4187-4226`）。
+6. 安全后按固定优先级选下一件事：罢工（士气<30 且 45% 概率）→ 去医馆 → 灭火 → 修建筑 → 休息（体力<24）→ 采集 → 巡逻（`villager.gd:729-799`）。
+7. 工作分配不在村民里做：控制器每次建筑增减把 `_jobs_dirty` 置真，`_sync_villager_jobs` 按 `VillagerAppearance.JOB_ASSIGN_PRIORITY` 排工作位，一个工作位只给一名村民，剩下的人当拓荒民（`game_controller.gd:773-829`）。
 
-输出是 `state`（13 个枚举值之一）和 `carry_type`/`carry_amount`。采集一次拿 4 单位，走到最近卸货点后 `add_resource`；羁绊等级每级给 6% 移速和 5% 采集暴击，暴击多带 2 单位（`villager.gd:590-638`，`106-149`）。
+输出是 `state`（13 个枚举值之一）、`carry_type`/`carry_amount`，以及 `job_type` 和外观。采集一次拿 4 单位，走到最近卸货点后 `add_resource`；羁绊等级每级给 6% 移速和 5% 采集暴击，暴击多带 2 单位（`villager.gd:662-710`，`188-204`）。职业只改外观和名字前缀，不改任何工作数值（`villager.gd:159-185`）。
 
 ## 建筑生产与资源结算
 
@@ -173,13 +178,13 @@ flowchart TD
 | `active_spawn_queue` | `_launch_pending_wave` | `_tick_events` | 每次敌袭预警结束时 |
 | 内存里的贴图缓存 | `_get_cached_tex`、`_build_resource_atlas` | 建筑和资源的 `Sprite2D` | 第一次用到这张图时 |
 
-`user://` 在 Windows 上落在 `%APPDATA%\Godot\app_userdata\像素边境小镇\`，文件名固定为 `pillowfort_storage.json`（`storage.gd:15`）。Web 导出时改为走 `pillowfortGodotBridge` 的 `storageCall`，本地文件不再写入（`storage.gd:269-295`）。
+`user://` 在 Windows 上落在 `%APPDATA%\Godot\app_userdata\像素边境小镇\`，文件名固定为那个 JSON 文件（`storage.gd:15`）。Web 导出时改为走 `pillowfortGodotBridge` 的 `storageCall`，本地文件不再写入（`storage.gd:269-295`）。
 
 ## 断点续跑和重跑
 
-游戏没有「重跑某个阶段」的入口，只有重新开始和继续存档两种。继续存档靠 `GameData.cached_save_data` 判断，读完就清空 `pending_load_save`（`game_controller.gd:323-325`）。想从头来，在标题画面点「开始新游戏」，旧存档会在 15 秒后被覆盖；想彻底清掉，删 `user://pillowfort_storage.json` 或调 `PillowfortStorage.clear()`（`storage.gd:120-131`）。
+游戏没有「重跑某个阶段」的入口，只有重新开始和继续存档两种。继续存档靠 `GameData.cached_save_data` 判断，读完就清空 `pending_load_save`（`game_controller.gd:323-325`）。想从头来，在标题画面点「开始新游戏」，旧存档会在 15 秒后被覆盖；想彻底清掉，删掉存档文件或调 `PillowfortStorage.clear()`（`storage.gd:120-131`）。
 
-没存的东西：`day_progress`、`next_wave_timer`、天气粒子、进行中的探险、英雄坐标、村民坐标、地图上采过的资源。读档后这些都回到初始值，所以读档会额外拿到一次「当天开头」的状态（`game_controller.gd:4958-5101`）。
+没存的东西：`day_progress`、`next_wave_timer`、天气粒子、正在跑的探险、英雄坐标、村民坐标、地图上采过的资源。读档后这些都回到初始值，所以读档会额外拿到一次「当天开头」的状态（`game_controller.gd:5327-5470`）。
 
 ## 不同入口的差异
 

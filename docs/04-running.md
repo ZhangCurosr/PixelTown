@@ -1,6 +1,6 @@
 # 运行和开发
 
-> 基于提交：`7103c01`（2026-12-13）。读者：要把它跑起来或参与开发的人。读完能回答：怎么装、怎么配置、怎么运行和测试、怎么加一个新功能。
+> 基于提交：`745cce3`（2026-12-13）。读者：要把它跑起来或参与开发的人。读完能回答：怎么装、怎么配置、怎么运行和测试、怎么加一个新功能。
 
 这是一款 Godot 4 工程，没有构建脚本、没有测试框架、没有导出预设。这份文档给出本机实际跑过的命令、哪些步骤没有验证，以及加一座建筑要改哪几处。第一次拿到仓库时按顺序读。
 
@@ -32,7 +32,7 @@ Git LFS 不需要：所有贴图和音频都是普通文件，`.gitignore` 只�
 
 存档在 Windows 上落在 `%APPDATA%\Godot\app_userdata\像素边境小镇\`，其中 `pillowfort_storage.json` 是运行时生成。想清档就删这个文件。
 
-Web 导出要注意：仓库里没有 `export_presets.cfg`，要自己建预设；`storage.gd` 和 `gamepad.gd` 只有在 `OS.has_feature("web")` 且页面提供 `pillowfortGodotBridge` 时才走桥接，没有宿主页面时存档只在内存里，刷新页面就丢。
+Web 导出要注意：仓库里没有导出预设文件，要自己建；`storage.gd` 和 `gamepad.gd` 只有在 `OS.has_feature("web")` 且页面提供 `pillowfortGodotBridge` 时才走桥接，没有宿主页面时存档只在内存里，刷新页面就丢。
 
 ## 运行
 
@@ -88,9 +88,9 @@ godot --path game res://scenes/main.tscn --write-movie shot.png --quit-after 6
 
 ## 测试
 
-无：全仓库没有测试目录、没有 `gdunit` 或 `gut` 插件、没有 CI 配置。
+无：全仓库没有代码测试目录、没有 `gdunit` 或 `gut` 插件、没有 CI 配置。`art_tests/` 里是美术验收截图，不是自动测试。
 
-怎么查的：按 `test`、`spec`、`gdunit` 搜文件名和目录名，结果为空；`export_presets.cfg` 也搜不到。现在的验证方式是上面第 3、4 条无界面启动，加上实机里点一遍。冒烟测试抓不到玩法错误，只能抓编译错误和启动崩溃。
+怎么查的：按 `test`、`spec`、`gdunit` 搜文件名和目录名，代码测试为空；导出预设文件也搜不到。现在的验证方式是上面第 3、4 条无界面启动，加上实机里点一遍。冒烟测试抓不到玩法错误，只能抓编译错误和启动崩溃。
 
 ## 怎么加一个新功能
 
@@ -113,7 +113,8 @@ godot --path game res://scenes/main.tscn --write-movie shot.png --quit-after 6
 },
 ```
 
-2. 新贴图放 `game/assets/sprites/bld_wind_well.png`（示例文件名，还没有），文件名用 bld_ 前缀、.png 后缀是惯例。放完跑一次 `godot --headless --path game --import`。
+2. 在 `game/assets/sprites/` 下放一张同名贴图（bld_ 前缀、png 后缀是惯例），放完跑一次 `godot --headless --path game --import`。
+3. 想让它有专属职业外观，在 `game/scripts/villager_appearance.gd` 的 `BUILDING_PROFESSIONS` 里加同名键 `"wind_well"`，写 `title`、`shirt`、`vest`、`hat`、`band`、`hat_style`、`tool`、`accent` 八项，再把 `"wind_well"` 加进 `JOB_ASSIGN_PRIORITY`。不加就用拓荒民配色，不会报错。
 3. 如果引入新资源键（例如 `glass`），要同时改六处：`game_controller.gd` 的 `resources` 初值、`add_resource` 里的颜色分支、`game_data.gd` 的 `get_resource_name`、`get_resource_short`、`_RESOURCE_ICON_PATHS`，以及 HUD 的 `extra_res` 列表。漏一处会出现「资源加进去了但 HUD 不显示」或「显示英文键」。
 4. 要科技解锁就在 `TECHNOLOGIES` 里对应条目加 `"unlocks_building": "wind_well"`；不加则一开始就能建。
 5. 生产逻辑不用写：只要有 `produce_type`，`_tick_buildings` 的通用分支就会按 `produce_interval` 产资源。要特殊规则（例如靠近水源增产），在那个函数里加 `elif btype == "wind_well":`。

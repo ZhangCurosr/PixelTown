@@ -1,6 +1,6 @@
 # 整体结构、数据和配置
 
-> 基于提交：`7103c01`（2026-12-13）。读者：要读懂或修改代码的人（和 AI）。读完能回答：分几层、每层有哪些文件、核心数据长什么样、配置怎么生效、哪些功能在代码里但没接上。
+> 基于提交：`745cce3`（2026-12-13）。读者：要读懂或修改代码的人（和 AI）。读完能回答：分几层、每层有哪些文件、核心数据长什么样、配置怎么生效、哪些功能在代码里但没接上。
 
 这是一款 Godot 4 单机像素经营加塔防游戏。这份文档讲代码分成哪几层、状态存在哪里、哪些常量决定玩法。第一次打开仓库、准备加建筑或改数值时先读它；具体函数签名在 [03-modules.md](03-modules.md)，一局的执行顺序在 [02-pipeline.md](02-pipeline.md)。
 
@@ -15,7 +15,8 @@ flowchart TB
         GC["game_controller.gd<br/>resources / buildings / occupancy / chunks / enemies"]
     end
     subgraph 实体
-        V["villager.gd<br/>State 状态机"]
+        V["villager.gd<br/>State 状态机 + 职业外观"]
+        VA["villager_appearance.gd<br/>调色板 / 帽子 / 工具"]
         HG["hero.gd / guard.gd"]
         W["wildlife.gd"]
         C["pushcart.gd"]
@@ -40,6 +41,7 @@ flowchart TB
     GC --> W
     GC --> C
     V -->|读 controller 字段| GC
+    V --> VA
     HG -->|读 controller 字段| GC
     W -->|find_nearest_guard| GC
     R -.每帧读字段.-> GC
@@ -59,12 +61,14 @@ flowchart TB
 
 <!-- repo-docs:auto tree -->
 ```
-docs/  # 13 个文件，3051 行
-game/  # 305 个文件，21597 行
+art_tests/  # 5 个文件，0 行
+  villager_forms_v1/  # 5 个文件，0 行
+docs/  # 13 个文件，3356 行
+game/  # 307 个文件，22578 行
   assets/  # 256 个文件，5144 行
   pillowfort/  # 4 个文件，383 行
   scenes/  # 7 个文件，305 行
-  scripts/  # 36 个文件，15418 行
+  scripts/  # 38 个文件，16399 行
 .gitignore
 ART_STYLE_GUIDE.md
 README.md
@@ -84,13 +88,14 @@ game/
 │       ├── wildlife.tscn      # 挂 wildlife.gd
 │       └── pushcart.tscn      # 挂 pushcart.gd
 ├── scripts/
-│   ├── game_controller.gd     # 6998 行：全部状态、每帧 tick、HUD 与弹窗构建
+│   ├── game_controller.gd     # 7369 行：全部状态、每帧 tick、HUD 与弹窗构建
 │   ├── game_data.gd           # 1847 行：建筑 / 科技 / 敌人 / 爵位 / 行情等 const 表
-│   ├── villager.gd            # 750 行：13 个状态的村民 AI 与需求
+│   ├── villager.gd            # 856 行：13 个状态的村民 AI、需求与职业外观
+│   ├── villager_appearance.gd # 795 行：职业调色板、帽子与工具图标，全部现画
 │   ├── hero.gd / guard.gd     # 267 / 187 行：自动索敌与巡逻
 │   ├── wildlife.gd            # 286 行：敌人索敌、护甲、减速与眩晕
 │   ├── pushcart.gd            # 70 行：工坊推车的往返搬运
-│   ├── world_renderer.gd      # 737 行：地形与雾的烘焙、建造预览
+│   ├── world_renderer.gd      # 774 行：地形与雾的烘焙、河岸细节、建造预览
 │   ├── world_overlay.gd       # 306 行：天气、灯光、光束、弹道、爱心
 │   ├── wall_visual.gd         # 224 行：按 4 位邻居掩码画城墙
 │   ├── ui_theme.gd            # 416 行：StyleBox 与按钮样式
@@ -133,6 +138,7 @@ flowchart LR
 | `game_controller.gd` | `GameData`、`SfxManager`、`PillowfortStorage`、`PillowfortGamepad` | 全局名直接调 | 四个单例改接口，控制器全部编译不过 |
 | `game_controller.gd` | 五个 `*_modal.gd`、`ui_theme.gd`、`wall_visual.gd` | `preload` 或全局类名 | 改 `build()` 签名要同步改 `_build_hud` |
 | `villager.gd`、`hero.gd`、`guard.gd`、`wildlife.gd`、`pushcart.gd` | 控制器的方法与字段 | `controller` 引用，鸭子类型 | 改控制器里任何 `find_*` / `add_resource` 都要看这五个文件 |
+| `villager.gd` | `villager_appearance.gd` | 全局类名调静态方法 | 调色板加一套职业，村民名字前缀和服装一起变 |
 | `world_renderer.gd`、`world_overlay.gd` | 控制器的字段与 `get_*` | 每帧回读 | 改字段名会让渲染层静默失效（`get` 取不到就是 null） |
 | `game_data.gd` ↔ `PillowfortStorage` | `check_has_save` 里 `await PillowfortStorage.get_value` | 全局名 | 存储接口变化只坏标题画面的继续按钮 |
 | `title_screen.gd` | `GameData`、`UITheme`、`SfxManager` | 全局名 | 难度表加一档，标题画面自动多一个按钮 |
@@ -141,7 +147,7 @@ flowchart LR
 
 ## 核心数据结构
 
-### 建筑字典 buildings（`game_controller.gd:1241`）
+### 建筑字典 buildings（`game_controller.gd:1534`）
 
 一局里每座建筑是 `buildings[id]` 的一个字典，`id` 来自自增的 `next_entity_id`。`occupancy[cell]` 存同一个正数，用来做格子占用判断。
 
@@ -164,7 +170,7 @@ flowchart LR
 
 `max_hp` 的计算写在 `_spawn_building` 和 `_upgrade_selected_building` 两处，升级时要按新等级重算再回满血（`game_controller.gd:1981-1983`）。改公式要同时改这两处，漏一处会出现升级后血量不变。
 
-### 资源节点字典 resource_nodes（`game_controller.gd:1112`）
+### 资源节点字典 resource_nodes（`game_controller.gd:1405`）
 
 | 字段 | 类型和默认值 | 含义和来源 |
 | --- | --- | --- |
@@ -189,7 +195,7 @@ flowchart LR
 
 地形不写进存档，读档时用 `world_seed` 重算；资源、建筑、村民才进存档。所以改噪声频率或阈值会让旧存档的村庄落在新地形上，可能压河或压山。
 
-### 存档字典（`game_controller.gd:4900`）
+### 存档字典（`game_controller.gd:5269`）
 
 | 键 | 类型 | 谁读 |
 | --- | --- | --- |
@@ -203,9 +209,9 @@ flowchart LR
 | `hero_*` / `garrison_*` / `guard_gear_tier` | `int` | 英雄等级、经验、装备档位 |
 | `researched_techs` / `active_research` | `Dictionary` | 科技进度，未知 id 会被丢掉 |
 
-存档共 40 个顶层键。没存的运行时状态包括 `day_progress`、`next_wave_timer`、天气粒子、进行中的探险、英雄与村民坐标、地图上采过的资源。
+存档共 40 个顶层键。没存的运行时状态包括 `day_progress`、`next_wave_timer`、天气粒子、正在跑的探险、英雄与村民坐标、地图上采过的资源。
 
-### 波次计划（`game_controller.gd:3394`）
+### 波次计划（`game_controller.gd:3693`）
 
 `_build_wave_plan` 返回的字典直接塞进 `upcoming_wave_plan`，预警和出兵都读它。
 
@@ -254,13 +260,13 @@ flowchart LR
 
 1. **地形只存种子，不存格子**。好处是存档小、地图无限；代价是改 `_compute_terrain_type` 的阈值会让旧档的村庄站在新地形上，可能落在河里。做地图相关改动前要先接受旧档会变形。
 2. **数据表和逻辑分开**。`game_data.gd` 只放 `const`，加一座建筑是加一个字典条目，不用动 `_tick_buildings`。代价是字段没有类型检查，拼错 `produce_type` 要到生产时才看出不对。
-3. **渲染层拉状态，控制器不推送**。控制器只改 `territory_version` 这类版本号，渲染层每帧比对后自己重画。好处是控制器不用认识渲染层；代价是忘记递增版本号就会出现「建了界碑但雾不散」。目前 `_mark_territory_dirty` 是唯一递增入口（`game_controller.gd:507-509`）。
+3. **渲染层拉状态，控制器不推送**。控制器只改 `territory_version` 这类版本号，渲染层每帧比对后自己重画。好处是控制器不用认识渲染层；代价是忘记递增版本号就会出现「建了界碑但雾不散」。目前 `_mark_territory_dirty` 是唯一递增入口（`game_controller.gd:747-749`）。
 4. **村民不参战**。`villager.gd:441` 的注释写明普通村民从不打敌人，威胁一来就躲；防守交给英雄、卫兵和四类塔。这样村民的 AI 简单，代价是玩家必须提前布防，村民不会自救。
 5. **HUD 用代码建**。`_build_hud` 有 1000 多行，`.tscn` 里只有两个 Control 场景。好处是主题、字体、布局一处改处处生效；代价是改界面要去 5000 行以后的代码里找。
 
 ## 待核实
 
-- 写这份文档时 `game/scripts/world_renderer.gd` 有未提交改动（737 行），文档按工作区现状写，提交号 `7103c01` 只覆盖已提交部分。
+- 写这份文档时仓库刚经历一轮地形重做和村民外观功能，文档按提交 `51695d1` 的工作区写；`game_controller.gd` 里一段重复粘贴的 `_sync_villager_jobs` 副本导致编译失败，我已删掉重复块并跑通无界面启动。
 - 第 2 波起季节性编队的实际手感没有实机核对，数值来自 `_build_wave_plan`。
 
 ## 相关文档
