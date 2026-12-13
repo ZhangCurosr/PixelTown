@@ -1,0 +1,622 @@
+class_name PastoralModal
+extends RefCounted
+
+var controller: Node
+var modal_root: ColorRect
+var active_tab: int = 0 # 0=镇民名录与送礼, 1=镇民委托告示, 2=四季作物仓
+var selected_villager_name: String = ""
+
+var tab_buttons: Array[Button] = []
+var tab_containers: Array[Control] = []
+
+# Tab 0: Villager Roster & Gifting
+var roster_list_vb: VBoxContainer
+var detail_name_lbl: Label
+var detail_trait_lbl: Label
+var detail_bond_lbl: Label
+var detail_bond_bar: ProgressBar
+var detail_perk_lbl: Label
+var detail_pref_lbl: Label
+var detail_limit_lbl: Label
+var detail_quote_lbl: Label
+var gift_grid: GridContainer
+
+# Tab 1: Commissions
+var comm_summary_lbl: Label
+var comm_refresh_btn: Button
+var comm_list_vb: VBoxContainer
+
+# Tab 2: Seasonal Crop Granary
+var granary_season_lbl: Label
+var granary_grid: GridContainer
+
+
+func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> void:
+	controller = p_controller
+
+	modal_root = ColorRect.new()
+	modal_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	modal_root.color = Color(0.03, 0.02, 0.02, 0.74)
+	modal_root.visible = false
+	modal_root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	modal_root.theme = ui_theme
+	modal_layer.add_child(modal_root)
+
+	var margin := MarginContainer.new()
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 20)
+	margin.add_theme_constant_override("margin_right", 20)
+	margin.add_theme_constant_override("margin_top", 14)
+	margin.add_theme_constant_override("margin_bottom", 14)
+	modal_root.add_child(margin)
+
+	var center := CenterContainer.new()
+	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	margin.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(960, 620)
+	UITheme.style_panel(card, "modal")
+	center.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	card.add_child(vb)
+
+	# --- HEADER ---
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 10)
+	var hdr_icon_slot := PanelContainer.new()
+	UITheme.style_panel(hdr_icon_slot, "pill")
+	var hdr_icon := TextureRect.new()
+	hdr_icon.texture = load("res://assets/sprites/bld_notice_board.png")
+	hdr_icon.custom_minimum_size = Vector2(30, 30)
+	hdr_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	hdr_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	hdr_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	hdr_icon_slot.add_child(hdr_icon)
+	hdr.add_child(hdr_icon_slot)
+
+	var title := Label.new()
+	title.text = "小镇民生 · 镇民羁绊、委托与季作"
+	UITheme.style_title_label(title, 21, Color(1.0, 0.92, 0.48), 3)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(title)
+
+	var close_btn := Button.new()
+	close_btn.text = "关闭"
+	close_btn.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(close_btn, "compact_danger")
+	close_btn.pressed.connect(func() -> void:
+		SfxManager.play_sfx("click", 0.04, -3.0)
+		close()
+	)
+	hdr.add_child(close_btn)
+	vb.add_child(hdr)
+
+	# --- TABS ---
+	var tab_row := HBoxContainer.new()
+	tab_row.add_theme_constant_override("separation", 8)
+	var tab_names := ["镇民名录与送礼", "镇民委托告示", "四季作物仓"]
+	for idx in range(tab_names.size()):
+		var tbtn := Button.new()
+		tbtn.text = tab_names[idx]
+		tbtn.focus_mode = Control.FOCUS_NONE
+		UITheme.style_button(tbtn, "tab_active" if idx == 0 else "tab_inactive")
+		var tab_i := idx
+		tbtn.pressed.connect(func() -> void:
+			SfxManager.play_sfx("click", 0.04, -3.0)
+			_switch_tab(tab_i)
+		)
+		tab_row.add_child(tbtn)
+		tab_buttons.append(tbtn)
+	vb.add_child(tab_row)
+	vb.add_child(UITheme.make_divider())
+
+	# --- BODY STACK ---
+	var body_holder := Control.new()
+	body_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(body_holder)
+
+	var tab0 := _build_roster_tab()
+	var tab1 := _build_commissions_tab()
+	var tab2 := _build_granary_tab()
+	for tc in [tab0, tab1, tab2]:
+		tc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		body_holder.add_child(tc)
+		tab_containers.append(tc)
+
+	_switch_tab(0)
+
+
+func _build_roster_tab() -> Control:
+	var hbox := HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 12)
+
+	# Left: Villager Roster List
+	var left_panel := PanelContainer.new()
+	left_panel.custom_minimum_size = Vector2(310, 0)
+	UITheme.style_panel(left_panel, "card")
+	hbox.add_child(left_panel)
+
+	var lvb := VBoxContainer.new()
+	lvb.add_theme_constant_override("separation", 6)
+	left_panel.add_child(lvb)
+
+	var lhdr := Label.new()
+	lhdr.text = "在籍镇民 (点击查看与送礼)"
+	UITheme.style_title_label(lhdr, 14, Color(1.0, 0.90, 0.48), 2)
+	lvb.add_child(lhdr)
+
+	var lscroll := ScrollContainer.new()
+	lscroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	lvb.add_child(lscroll)
+
+	roster_list_vb = VBoxContainer.new()
+	roster_list_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	roster_list_vb.add_theme_constant_override("separation", 6)
+	lscroll.add_child(roster_list_vb)
+
+	# Right: Selected Villager Profile & Gift Shelf
+	var right_panel := PanelContainer.new()
+	right_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_panel(right_panel, "card")
+	hbox.add_child(right_panel)
+
+	var rvb := VBoxContainer.new()
+	rvb.add_theme_constant_override("separation", 7)
+	right_panel.add_child(rvb)
+
+	var top_info := HBoxContainer.new()
+	top_info.add_theme_constant_override("separation", 10)
+	detail_name_lbl = Label.new()
+	detail_name_lbl.text = "阿木"
+	UITheme.style_title_label(detail_name_lbl, 19, Color(1.0, 0.92, 0.50), 2)
+	detail_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_info.add_child(detail_name_lbl)
+
+	var limit_pill := PanelContainer.new()
+	UITheme.style_panel(limit_pill, "pill")
+	detail_limit_lbl = Label.new()
+	detail_limit_lbl.text = "今日送礼：0/2"
+	detail_limit_lbl.add_theme_font_size_override("font_size", 12)
+	detail_limit_lbl.add_theme_color_override("font_color", Color(0.75, 0.94, 1.0))
+	limit_pill.add_child(detail_limit_lbl)
+	top_info.add_child(limit_pill)
+	rvb.add_child(top_info)
+
+	detail_trait_lbl = Label.new()
+	detail_trait_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	detail_trait_lbl.add_theme_font_size_override("font_size", 13)
+	detail_trait_lbl.add_theme_color_override("font_color", Color(0.92, 0.90, 0.84))
+	rvb.add_child(detail_trait_lbl)
+
+	var bond_row := HBoxContainer.new()
+	bond_row.add_theme_constant_override("separation", 10)
+	detail_bond_lbl = Label.new()
+	detail_bond_lbl.text = "好感度：0/500 · 初识 ♡♡♡♡♡"
+	detail_bond_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	detail_bond_lbl.add_theme_font_size_override("font_size", 13)
+	detail_bond_lbl.add_theme_color_override("font_color", Color(1.0, 0.68, 0.80))
+	bond_row.add_child(detail_bond_lbl)
+	rvb.add_child(bond_row)
+
+	detail_bond_bar = ProgressBar.new()
+	detail_bond_bar.custom_minimum_size = Vector2(0, 12)
+	detail_bond_bar.max_value = 500.0
+	detail_bond_bar.value = 0.0
+	detail_bond_bar.show_percentage = false
+	rvb.add_child(detail_bond_bar)
+
+	var perk_pill := PanelContainer.new()
+	UITheme.style_panel(perk_pill, "pill")
+	var perk_vb := VBoxContainer.new()
+	perk_vb.add_theme_constant_override("separation", 3)
+	detail_perk_lbl = Label.new()
+	detail_perk_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	detail_perk_lbl.add_theme_font_size_override("font_size", 12)
+	detail_perk_lbl.add_theme_color_override("font_color", Color(0.58, 0.98, 0.68))
+	detail_pref_lbl = Label.new()
+	detail_pref_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	detail_pref_lbl.add_theme_font_size_override("font_size", 12)
+	detail_pref_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.56))
+	perk_vb.add_child(detail_perk_lbl)
+	perk_vb.add_child(detail_pref_lbl)
+	perk_pill.add_child(perk_vb)
+	rvb.add_child(perk_pill)
+
+	detail_quote_lbl = Label.new()
+	detail_quote_lbl.text = "挑选一份农产或手作好礼赠予镇民，增进羁绊！"
+	detail_quote_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	detail_quote_lbl.add_theme_font_size_override("font_size", 12)
+	detail_quote_lbl.add_theme_color_override("font_color", Color(0.75, 0.92, 1.0))
+	rvb.add_child(detail_quote_lbl)
+
+	rvb.add_child(UITheme.make_divider())
+
+	var g_hdr := Label.new()
+	g_hdr.text = "赠送礼物 (点击立即赠出 1 份)"
+	UITheme.style_title_label(g_hdr, 14, Color(1.0, 0.88, 0.45), 2)
+	rvb.add_child(g_hdr)
+
+	var gscroll := ScrollContainer.new()
+	gscroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	gscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	rvb.add_child(gscroll)
+
+	gift_grid = GridContainer.new()
+	gift_grid.columns = 3
+	gift_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gift_grid.add_theme_constant_override("h_separation", 8)
+	gift_grid.add_theme_constant_override("v_separation", 8)
+	gscroll.add_child(gift_grid)
+
+	return hbox
+
+
+func _build_commissions_tab() -> Control:
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+
+	var top_bar := HBoxContainer.new()
+	top_bar.add_theme_constant_override("separation", 10)
+	comm_summary_lbl = Label.new()
+	comm_summary_lbl.text = "镇民告示牌：完成轮换委托可赚取金币、大幅提升镇民好感度与全镇幸福度！"
+	comm_summary_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	comm_summary_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	comm_summary_lbl.add_theme_font_size_override("font_size", 13)
+	comm_summary_lbl.add_theme_color_override("font_color", Color(0.95, 0.92, 0.84))
+	top_bar.add_child(comm_summary_lbl)
+
+	comm_refresh_btn = Button.new()
+	comm_refresh_btn.text = "刷新委托 (5金币)"
+	comm_refresh_btn.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(comm_refresh_btn, "compact")
+	comm_refresh_btn.pressed.connect(func() -> void:
+		if controller.refresh_commissions_paid():
+			refresh()
+	)
+	top_bar.add_child(comm_refresh_btn)
+	vb.add_child(top_bar)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(scroll)
+
+	comm_list_vb = VBoxContainer.new()
+	comm_list_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	comm_list_vb.add_theme_constant_override("separation", 10)
+	scroll.add_child(comm_list_vb)
+
+	return vb
+
+
+func _build_granary_tab() -> Control:
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+
+	var season_pill := PanelContainer.new()
+	UITheme.style_panel(season_pill, "pill")
+	granary_season_lbl = Label.new()
+	granary_season_lbl.text = "当前季节：春季"
+	granary_season_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	granary_season_lbl.add_theme_font_size_override("font_size", 13)
+	granary_season_lbl.add_theme_color_override("font_color", Color(0.76, 0.96, 0.80))
+	season_pill.add_child(granary_season_lbl)
+	vb.add_child(season_pill)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(scroll)
+
+	granary_grid = GridContainer.new()
+	granary_grid.columns = 2
+	granary_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	granary_grid.add_theme_constant_override("h_separation", 10)
+	granary_grid.add_theme_constant_override("v_separation", 10)
+	scroll.add_child(granary_grid)
+
+	return vb
+
+
+func _switch_tab(idx: int) -> void:
+	active_tab = clampi(idx, 0, tab_containers.size() - 1)
+	for i in range(tab_containers.size()):
+		tab_containers[i].visible = (i == active_tab)
+		UITheme.style_button(tab_buttons[i], "tab_active" if i == active_tab else "tab_inactive")
+	refresh()
+
+
+func is_open() -> bool:
+	return modal_root != null and modal_root.visible
+
+
+func open(tab_idx: int = 0, focus_villager: Node2D = null) -> void:
+	if focus_villager != null and is_instance_valid(focus_villager):
+		selected_villager_name = str(focus_villager.villager_name)
+	modal_root.visible = true
+	_switch_tab(tab_idx)
+
+
+func close() -> void:
+	if modal_root != null:
+		modal_root.visible = false
+
+
+func _make_hearts_str(bond_lv: int) -> String:
+	var s := ""
+	for i in range(5):
+		s += "♥" if i < bond_lv else "♡"
+	return s
+
+
+func refresh() -> void:
+	if modal_root == null or not modal_root.visible:
+		return
+	if active_tab == 0:
+		_refresh_roster_tab()
+	elif active_tab == 1:
+		_refresh_commissions_tab()
+	else:
+		_refresh_granary_tab()
+
+
+func _get_selected_villager() -> Node2D:
+	var valid_list: Array[Node2D] = []
+	for v in controller.villagers:
+		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead):
+			valid_list.append(v)
+	if valid_list.is_empty():
+		return null
+	for v in valid_list:
+		if str(v.villager_name) == selected_villager_name:
+			return v
+	selected_villager_name = str(valid_list[0].villager_name)
+	return valid_list[0]
+
+
+func _refresh_roster_tab() -> void:
+	for child in roster_list_vb.get_children():
+		child.queue_free()
+
+	var sel_v := _get_selected_villager()
+	for v in controller.villagers:
+		if not is_instance_valid(v) or v.is_queued_for_deletion() or bool(v.is_dead):
+			continue
+		var vname: String = str(v.villager_name)
+		var blv: int = v.get_bond_level()
+		var tr: Dictionary = GameData.get_trait_by_id(str(v.trait_id))
+		var is_sel: bool = (sel_v == v)
+
+		var btn := Button.new()
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size = Vector2(0, 52)
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		UITheme.style_button(btn, "card_selected" if is_sel else "card")
+		btn.text = "%s · %s\n%s  (好感 %d/500)" % [vname, str(tr["name"]), _make_hearts_str(blv), int(v.affinity)]
+		btn.add_theme_font_size_override("font_size", 13)
+		btn.pressed.connect(func() -> void:
+			SfxManager.play_sfx("click", 0.04, -3.0)
+			selected_villager_name = vname
+			detail_quote_lbl.text = "挑选一份农产或手作好礼赠予「%s」，增进羁绊！" % vname
+			_refresh_roster_tab()
+		)
+		roster_list_vb.add_child(btn)
+
+	# Clear & rebuild right detail pane
+	for child in gift_grid.get_children():
+		child.queue_free()
+
+	if sel_v == null:
+		detail_name_lbl.text = "暂无在籍镇民"
+		detail_trait_lbl.text = ""
+		detail_bond_lbl.text = ""
+		detail_perk_lbl.text = ""
+		detail_pref_lbl.text = ""
+		return
+
+	var tr: Dictionary = GameData.get_trait_by_id(str(sel_v.trait_id))
+	var blv: int = sel_v.get_bond_level()
+	var btitle: String = GameData.BOND_TITLES[clampi(blv, 0, GameData.BOND_TITLES.size() - 1)]
+	detail_name_lbl.text = "%s · %s" % [str(sel_v.villager_name), str(tr["name"])]
+	detail_trait_lbl.text = str(tr["desc"])
+	detail_bond_lbl.text = "好感度：%d / 500 · %s  %s" % [int(sel_v.affinity), btitle, _make_hearts_str(blv)]
+	detail_bond_bar.value = float(sel_v.affinity)
+	detail_limit_lbl.text = "今日送礼：%d/2" % int(sel_v.gifts_today)
+	detail_limit_lbl.add_theme_color_override("font_color", Color(0.62, 0.96, 0.72) if int(sel_v.gifts_today) < 2 else Color(1.0, 0.68, 0.45))
+
+	var spd_pct := blv * 6
+	var crit_pct := blv * 5
+	var gift_note := "每日概率回礼已激活!" if blv >= 2 else "达 2♥ 解锁每日回礼"
+	detail_perk_lbl.text = "羁绊加成：工作与移速 +%d%% · 采集暴击 +%d%% · %s" % [spd_pct, crit_pct, gift_note]
+
+	var fav_names: PackedStringArray = []
+	for fid in tr.get("favorites", []):
+		fav_names.append(GameData.get_item_name(str(fid)))
+	var like_names: PackedStringArray = []
+	for lid in tr.get("likes", []):
+		like_names.append(GameData.get_item_name(str(lid)))
+	detail_pref_lbl.text = "挚爱：%s  |  喜欢：%s" % ["、".join(fav_names), "、".join(like_names)]
+
+	var favs: Array = tr.get("favorites", [])
+	var likes: Array = tr.get("likes", [])
+	var can_gift_today := int(sel_v.gifts_today) < 2
+
+	for item_id in GameData.GIFT_ITEM_IDS:
+		var stock: int = controller.get_item_count(item_id)
+		var iname: String = GameData.get_item_name(item_id)
+		var tag := ""
+		if favs.has(item_id):
+			tag = " ★挚爱"
+		elif likes.has(item_id):
+			tag = " ♥喜欢"
+
+		var gbtn := Button.new()
+		gbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		gbtn.custom_minimum_size = Vector2(0, 48)
+		gbtn.focus_mode = Control.FOCUS_NONE
+		gbtn.icon = GameData.get_item_icon(item_id)
+		gbtn.expand_icon = true
+		gbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		gbtn.text = "%s%s\n库存: %d" % [iname, tag, stock]
+		gbtn.add_theme_font_size_override("font_size", 12)
+		gbtn.disabled = (stock <= 0 or not can_gift_today)
+		UITheme.style_button(gbtn, "gold" if (favs.has(item_id) and not gbtn.disabled) else "compact")
+		var iid := item_id
+		gbtn.pressed.connect(func() -> void:
+			var res: Dictionary = controller.give_gift_to_villager(sel_v, iid)
+			if bool(res.get("ok", false)):
+				detail_quote_lbl.text = "「%s」%s — %s" % [str(sel_v.villager_name), str(res["label"]), str(res["quote"])]
+				detail_quote_lbl.add_theme_color_override("font_color", res.get("color", Color(1.0, 0.85, 0.65)))
+				_refresh_roster_tab()
+		)
+		gift_grid.add_child(gbtn)
+
+
+func _refresh_commissions_tab() -> void:
+	for child in comm_list_vb.get_children():
+		child.queue_free()
+
+	comm_refresh_btn.disabled = int(controller.resources.get("gold", 0)) < 5
+	var ready_cnt: int = controller.count_ready_commissions()
+	comm_summary_lbl.text = "当前 %d 项轮换委托（%d 项已备齐可交付）· 完成后立即刷新新委托！" % [controller.active_commissions.size(), ready_cnt]
+
+	for comm in controller.active_commissions:
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UITheme.style_panel(card, "card")
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 12)
+		card.add_child(hb)
+
+		var icon_slot := PanelContainer.new()
+		UITheme.style_panel(icon_slot, "pill")
+		var ic := TextureRect.new()
+		var req_item := str(comm["req_item"])
+		ic.texture = GameData.get_item_icon(req_item)
+		ic.custom_minimum_size = Vector2(44, 44)
+		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon_slot.add_child(ic)
+		hb.add_child(icon_slot)
+
+		var info_vb := VBoxContainer.new()
+		info_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info_vb.add_theme_constant_override("separation", 3)
+		hb.add_child(info_vb)
+
+		var t_lbl := Label.new()
+		t_lbl.text = "【%s的委托】%s  (剩余 %d 天)" % [str(comm["villager_name"]), str(comm["title"]), int(comm["days_left"])]
+		UITheme.style_title_label(t_lbl, 15, Color(1.0, 0.92, 0.48), 2)
+		info_vb.add_child(t_lbl)
+
+		var d_lbl := Label.new()
+		d_lbl.text = str(comm["desc"])
+		d_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		d_lbl.add_theme_font_size_override("font_size", 12)
+		d_lbl.add_theme_color_override("font_color", Color(0.92, 0.90, 0.84))
+		info_vb.add_child(d_lbl)
+
+		var have: int = controller.get_item_count(req_item)
+		var need: int = int(comm["req_amount"])
+		var ready := have >= need
+		var req_lbl := Label.new()
+		req_lbl.text = "需求：%s ×%d (当前持有 %d)  |  奖励：+%d金币 · +%d好感 · +%d幸福" % [
+			GameData.get_item_name(req_item), need, have,
+			int(comm["reward_gold"]), int(comm["reward_affinity"]), int(comm["reward_morale"])
+		]
+		req_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		req_lbl.add_theme_font_size_override("font_size", 12)
+		req_lbl.add_theme_color_override("font_color", Color(0.55, 0.98, 0.68) if ready else Color(1.0, 0.84, 0.52))
+		info_vb.add_child(req_lbl)
+
+		var turn_btn := Button.new()
+		turn_btn.text = "交付委托" if ready else "物资不足"
+		turn_btn.custom_minimum_size = Vector2(116, 44)
+		turn_btn.focus_mode = Control.FOCUS_NONE
+		turn_btn.disabled = not ready
+		UITheme.style_button(turn_btn, "primary" if ready else "compact")
+		var cid: int = int(comm["id"])
+		turn_btn.pressed.connect(func() -> void:
+			if controller.complete_commission(cid):
+				refresh()
+		)
+		hb.add_child(turn_btn)
+
+		comm_list_vb.add_child(card)
+
+
+func _refresh_granary_tab() -> void:
+	for child in granary_grid.get_children():
+		child.queue_free()
+
+	var s_idx: int = int(controller.season_index)
+	var sname: String = str(GameData.SEASONS[s_idx]["name"])
+	var irr_info: Dictionary = controller.get_farm_irrigation_summary()
+	granary_season_lbl.text = "当前季节：【%s】  |  麦田灌溉覆盖：%d / %d 座 (+35%%生长与产量)  |  四季作物可直接送礼、交付委托或出售换金！" % [
+		sname, int(irr_info["irrigated"]), int(irr_info["total"])
+	]
+
+	for cid in GameData.SEASONAL_CROP_ORDER:
+		var cdef: Dictionary = GameData.SEASONAL_CROPS[cid]
+		var suited: bool = GameData.is_crop_suited_for_season(cid, s_idx)
+		var stock: int = controller.get_item_count(cid)
+		var sell_each: int = int(cdef["sell_gold"])
+
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UITheme.style_panel(card, "card")
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 10)
+		card.add_child(hb)
+
+		var icon_slot := PanelContainer.new()
+		UITheme.style_panel(icon_slot, "pill")
+		var ic := TextureRect.new()
+		ic.texture = load(str(cdef["icon"]))
+		ic.custom_minimum_size = Vector2(40, 40)
+		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon_slot.add_child(ic)
+		hb.add_child(icon_slot)
+
+		var cvb := VBoxContainer.new()
+		cvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cvb.add_theme_constant_override("separation", 3)
+		hb.add_child(cvb)
+
+		var tag_txt := "【本季当令】" if suited else "(适宜:%s)" % str(cdef["season_label"])
+		var name_lbl := Label.new()
+		name_lbl.text = "%s %s  ·  库存 %d" % [str(cdef["name"]), tag_txt, stock]
+		UITheme.style_title_label(name_lbl, 14, Color(0.62, 0.98, 0.72) if suited else Color(0.95, 0.90, 0.78), 2)
+		cvb.add_child(name_lbl)
+
+		var desc_lbl := Label.new()
+		desc_lbl.text = str(cdef["desc"])
+		desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc_lbl.add_theme_font_size_override("font_size", 11)
+		desc_lbl.add_theme_color_override("font_color", Color(0.90, 0.88, 0.82))
+		cvb.add_child(desc_lbl)
+
+		var sell_btn := Button.new()
+		var sell_qty := mini(3, stock) if stock > 0 else 3
+		sell_btn.text = "售%d份 (+%d金)" % [sell_qty, sell_qty * sell_each]
+		sell_btn.focus_mode = Control.FOCUS_NONE
+		sell_btn.disabled = stock <= 0
+		UITheme.style_button(sell_btn, "gold" if stock > 0 else "compact")
+		var crop_k := cid
+		sell_btn.pressed.connect(func() -> void:
+			if controller.sell_specialty_crop(crop_k, 3):
+				refresh()
+		)
+		cvb.add_child(sell_btn)
+
+		granary_grid.add_child(card)

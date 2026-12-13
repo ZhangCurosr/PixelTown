@@ -1,0 +1,15 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/pushcart.gd" id="1"]
+
+[node name="Pushcart" type="Node2D" groups=["pf_entity"]]
+script = ExtResource("1")
+
+[node name="Shadow" type="ColorRect" parent="."]
+offset_left = -13.0
+offset_top = 8.0
+offset_right = 13.0
+offset_bottom = 14.0
+color = Color(0, 0, 0, 0.3)
+
+[node name="Sprite2D" type="Sprite2D" parent="."]

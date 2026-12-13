@@ -1,0 +1,13 @@
+# Godot 4 generated cache
+**/.godot/
+.godot/
+
+# Exports and archives
+*.zip
+builds/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak

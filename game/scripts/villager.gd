@@ -1,0 +1,734 @@
+extends Node2D
+
+@export var villager_name: String = "阿木"
+@export var move_speed: float = 82.0
+@export var max_energy: float = 100.0
+@export var max_hp: float = 65.0
+
+enum State {
+	IDLE,
+	MOVING,
+	GATHERING,
+	HAULING,
+	EXTINGUISHING,
+	REPAIRING,
+	FLEEING,
+	HIDING,
+	RESTING,
+	HEALING,
+	CELEBRATING,
+	ON_EXPEDITION,
+	STRIKING,
+}
+
+var state: State = State.IDLE
+var strike_timer: float = 0.0
+var energy: float = 100.0
+var hunger: float = 95.0 # 0..100
+var thirst: float = 95.0 # 0..100
+var clothing_need: float = 84.0 # 0..100
+var entertainment_need: float = 82.0 # 0..100
+var faith_need: float = 82.0 # 0..100
+var hp: float = 65.0
+var is_sick: bool = false
+var is_dead: bool = false
+var is_hiding: bool = false
+
+# Pastoral Bond & Personality State
+var trait_id: String = "industrious"
+var affinity: int = 0 # 0..500 (100 per heart, max 5 hearts)
+var gifts_today: int = 0
+
+var carry_type: String = ""
+var carry_amount: int = 0
+
+var target_pos: Vector2 = Vector2.ZERO
+var target_node_id: int = -1
+var target_building_id: int = -1
+var shelter_building_id: int = -1
+var shelter_name: String = ""
+var work_timer: float = 0.0
+var idle_timer: float = 0.4
+var anim_timer: float = 0.0
+var anim_frame_idx: int = 0
+var celebration_timer: float = 0.0
+var _status_text: String = ""
+var _warn_cooldown: float = 0.0
+
+const WALK_FRAMES: Array[int] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+const WALK_FPS: float = 11.0
+const SHEET_COLS: int = 6
+const SHEET_ROWS: int = 5
+
+var controller: Node = null
+
+@onready var shadow: ColorRect = $Shadow
+@onready var sprite: Sprite2D = $Sprite2D
+@onready var carry_icon: Sprite2D = $CarryIcon
+@onready var name_label: Label = $NameLabel
+@onready var status_label: Label = $StatusLabel
+
+var hp_bar_bg: ColorRect
+var hp_bar_fill: ColorRect
+
+
+func _ready() -> void:
+	_setup_visuals()
+
+
+func _setup_visuals() -> void:
+	var walk_tex: Texture2D = load("res://assets/sprites/villager_walk_6x5.png")
+	if walk_tex != null and sprite != null:
+		sprite.texture = walk_tex
+		sprite.hframes = SHEET_COLS
+		sprite.vframes = SHEET_ROWS
+		sprite.frame = 0
+		var s := 38.0 / 251.0
+		sprite.scale = Vector2(s, s)
+		sprite.offset = Vector2(0, -110)
+	if name_label != null:
+		_refresh_name_label()
+		name_label.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	if status_label != null:
+		status_label.text = ""
+		status_label.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	if carry_icon != null:
+		carry_icon.visible = false
+
+	# Compact HP bar shown when villager is injured or starving
+	hp_bar_bg = ColorRect.new()
+	hp_bar_bg.color = Color(0.1, 0.06, 0.06, 0.85)
+	hp_bar_bg.size = Vector2(28, 4)
+	hp_bar_bg.position = Vector2(-14, -42)
+	hp_bar_bg.visible = false
+	add_child(hp_bar_bg)
+
+	hp_bar_fill = ColorRect.new()
+	hp_bar_fill.color = Color(0.32, 0.92, 0.42, 1.0)
+	hp_bar_fill.size = Vector2(28, 4)
+	hp_bar_bg.add_child(hp_bar_fill)
+
+
+func setup(p_controller: Node, p_name: String, start_pos: Vector2, p_trait_id: String = "", p_affinity: int = 0) -> void:
+	controller = p_controller
+	villager_name = p_name
+	position = start_pos
+	if p_trait_id.is_empty():
+		var idx := absi(p_name.hash()) % GameData.VILLAGER_TRAITS.size()
+		trait_id = str(GameData.VILLAGER_TRAITS[idx]["id"])
+	else:
+		trait_id = p_trait_id
+	affinity = clampi(p_affinity, 0, 500)
+	gifts_today = 0
+	hunger = randf_range(85.0, 100.0)
+	thirst = randf_range(85.0, 100.0)
+	clothing_need = randf_range(76.0, 92.0)
+	entertainment_need = randf_range(74.0, 90.0)
+	faith_need = randf_range(74.0, 90.0)
+	energy = randf_range(85.0, 100.0)
+	hp = max_hp
+	_refresh_name_label()
+
+
+func get_bond_level() -> int:
+	return clampi(affinity / 100, 0, 5)
+
+
+func get_bond_speed_mult() -> float:
+	return 1.0 + float(get_bond_level()) * 0.06
+
+
+func get_bond_crit_chance() -> float:
+	return float(get_bond_level()) * 0.05
+
+
+func add_affinity(points: int) -> bool:
+	var old_lv := get_bond_level()
+	affinity = clampi(affinity + points, 0, 500)
+	_refresh_name_label()
+	return get_bond_level() > old_lv
+
+
+func _refresh_name_label() -> void:
+	if name_label == null:
+		return
+	var blv := get_bond_level()
+	if blv > 0:
+		name_label.text = "%s ♥%d" % [villager_name, blv]
+		name_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.72) if blv < 3 else Color(1.0, 0.78, 0.84))
+	else:
+		name_label.text = villager_name
+		name_label.add_theme_color_override("font_color", Color(0.96, 0.94, 0.86))
+
+
+func contains_world_point(wpos: Vector2) -> bool:
+	if is_dead or is_hiding or not visible or state == State.ON_EXPEDITION:
+		return false
+	return position.distance_to(wpos) <= 26.0
+
+
+func start_celebration(campfire_pos: Vector2, duration: float = 8.0) -> void:
+	if state == State.ON_EXPEDITION or is_dead:
+		return
+	if is_hiding:
+		_reveal_from_hiding()
+	shelter_building_id = -1
+	shelter_name = ""
+	state = State.CELEBRATING
+	celebration_timer = duration
+	var angle := randf() * TAU
+	target_pos = campfire_pos + Vector2(cos(angle), sin(angle)) * randf_range(38.0, 72.0)
+	_set_status("庆典啦!", Color(1.0, 0.9, 0.4))
+	energy = minf(max_energy, energy + 40.0)
+	entertainment_need = minf(100.0, entertainment_need + 28.0)
+	faith_need = minf(100.0, faith_need + 12.0)
+
+
+func send_on_expedition() -> void:
+	if is_hiding:
+		_reveal_from_hiding()
+	shelter_building_id = -1
+	shelter_name = ""
+	state = State.ON_EXPEDITION
+	visible = false
+	_set_status("探险中")
+
+
+func return_from_expedition(spawn_pos: Vector2) -> void:
+	position = spawn_pos + Vector2(randf_range(-24, 24), randf_range(-24, 24))
+	visible = true
+	is_hiding = false
+	state = State.IDLE
+	energy = max_energy
+	hunger = 80.0
+	thirst = 80.0
+	clothing_need = maxf(clothing_need, 65.0)
+	entertainment_need = maxf(entertainment_need, 75.0)
+	_set_status("凯旋!", Color(0.5, 1.0, 0.7))
+
+
+func take_damage(amount: float, cause: String = "重伤") -> void:
+	if state == State.ON_EXPEDITION or is_dead:
+		return
+	# Villagers safely hidden inside an intact shelter cannot be hit by enemy attacks
+	if is_hiding and cause == "被荒野敌袭重伤":
+		return
+	hp -= amount
+	_update_hp_visual()
+	if sprite != null:
+		var tw := create_tween()
+		sprite.modulate = Color(1.5, 0.45, 0.45, 1.0)
+		tw.tween_property(sprite, "modulate", Color.WHITE, 0.18)
+	if hp <= 0.0:
+		is_dead = true
+		if controller != null:
+			controller.on_villager_died(self, cause)
+		queue_free()
+
+
+func _update_hp_visual() -> void:
+	if hp_bar_bg == null or hp_bar_fill == null:
+		return
+	var ratio := clampf(hp / maxf(1.0, max_hp), 0.0, 1.0)
+	hp_bar_bg.visible = ratio < 0.98
+	hp_bar_fill.size.x = hp_bar_bg.size.x * ratio
+	hp_bar_fill.color = Color(0.32, 0.92, 0.42) if ratio > 0.5 else Color(0.95, 0.3, 0.25)
+
+
+func _set_status(txt: String, col: Color = Color(0.96, 0.94, 0.85)) -> void:
+	_status_text = txt
+	if status_label != null:
+		status_label.text = txt
+		status_label.add_theme_color_override("font_color", col)
+
+
+func _update_carry_visual() -> void:
+	if carry_icon == null:
+		return
+	if carry_amount > 0 and not carry_type.is_empty():
+		var tex: Texture2D = GameData.get_resource_icon(carry_type)
+		carry_icon.texture = tex
+		if tex != null:
+			var s := 16.0 / maxf(1.0, float(tex.get_height()))
+			carry_icon.scale = Vector2(s, s)
+		carry_icon.visible = true
+	else:
+		carry_icon.visible = false
+
+
+func _process(delta: float) -> void:
+	if controller == null or state == State.ON_EXPEDITION or is_dead:
+		return
+	var sim_dt: float = delta * controller.time_scale
+	if sim_dt <= 0.0:
+		return
+
+	_tick_needs(sim_dt)
+	if is_dead:
+		return
+	_tick_ai(sim_dt)
+
+
+func _tick_needs(dt: float) -> void:
+	var season: Dictionary = GameData.SEASONS[controller.season_index]
+	var diff_drain: float = float(GameData.get_difficulty_cfg()["drain_mult"])
+	var has_warm_clothes := clothing_need >= 35.0
+	var food_rate: float = 1.25 * float(season["food_drain"]) * diff_drain
+	if controller.season_index == 3 and has_warm_clothes:
+		food_rate *= 0.75 # Warm clothes conserve energy & firewood in winter
+	var thirst_rate: float = 1.45 * float(season["thirst_drain"]) * diff_drain
+	if controller.drought_timer > 0.0:
+		thirst_rate *= 1.45
+
+	hunger = maxf(0.0, hunger - food_rate * dt)
+	thirst = maxf(0.0, thirst - thirst_rate * dt)
+
+	# Living needs: Clothing, Entertainment, Faith/Prayer
+	var cloth_rate: float = (0.95 if controller.season_index == 3 else 0.45) * diff_drain
+	var ent_rate: float = 0.46 * diff_drain
+	var faith_rate: float = 0.42 * diff_drain
+	clothing_need = maxf(0.0, clothing_need - cloth_rate * dt)
+	entertainment_need = maxf(0.0, entertainment_need - ent_rate * dt)
+	faith_need = maxf(0.0, faith_need - faith_rate * dt)
+
+	if _warn_cooldown > 0.0:
+		_warn_cooldown -= dt
+
+	# Automatic eating when hungry
+	if hunger < 38.0:
+		if int(controller.resources.get("ration", 0)) >= 1:
+			controller.resources["ration"] -= 1
+			hunger = minf(100.0, hunger + 72.0)
+			energy = minf(max_energy, energy + 14.0)
+			controller.adjust_morale(1.2)
+		elif int(controller.resources.get("food", 0)) >= 2:
+			controller.resources["food"] -= 2
+			hunger = minf(100.0, hunger + 46.0)
+
+	# Automatic drinking when thirsty
+	if thirst < 38.0:
+		if int(controller.resources.get("water", 0)) >= 2:
+			controller.resources["water"] -= 2
+			thirst = minf(100.0, thirst + 64.0)
+
+	# Automatic dressing when clothing wears out
+	if clothing_need < 42.0:
+		if int(controller.resources.get("clothes", 0)) >= 1:
+			controller.resources["clothes"] -= 1
+			clothing_need = minf(100.0, clothing_need + 68.0)
+			controller.adjust_morale(1.0)
+
+	# Starvation / Dehydration damage
+	if hunger <= 0.1:
+		_set_status("饥饿!", Color(1.0, 0.35, 0.3))
+		controller.adjust_morale(-1.2 * dt)
+		take_damage(3.4 * dt, "因食物短缺饿死")
+		if is_dead:
+			return
+	elif thirst <= 0.1:
+		_set_status("脱水!", Color(1.0, 0.45, 0.25))
+		controller.adjust_morale(-1.4 * dt)
+		take_damage(4.2 * dt, "因水源枯竭脱水而亡")
+		if is_dead:
+			return
+
+	# Winter freeze hazard if town lacks campfire/tavern warmth (greatly mitigated by warm clothes or sheltering indoors!)
+	if not is_hiding and controller.season_index == 3 and not controller.has_warmth_coverage(position):
+		var freeze_dmg := (0.45 if has_warm_clothes else 1.8) * dt
+		take_damage(freeze_dmg, "在严冬暴雪中冻僵")
+		if is_dead:
+			return
+		var sick_chance := (0.006 if has_warm_clothes else 0.03) * dt
+		if not is_sick and randf() < sick_chance:
+			is_sick = true
+			_set_status("冻伤生病!", Color(0.6, 0.85, 1.0))
+
+	if is_sick:
+		energy = maxf(0.0, energy - 2.5 * dt)
+		take_damage(1.1 * dt, "因伤病未及时医治离世")
+		if is_dead:
+			return
+
+	_update_hp_visual()
+
+
+func _start_fleeing(near_enemy: Node2D = null) -> void:
+	if is_hiding:
+		_reveal_from_hiding()
+	if sprite != null:
+		sprite.rotation = 0.0
+		sprite.position.y = 0.0
+	var threat_pos := Vector2.ZERO
+	if near_enemy != null and is_instance_valid(near_enemy):
+		threat_pos = near_enemy.position
+	elif controller.raid_warning_timer > 0.0:
+		threat_pos = controller.pending_raid_pos
+	var shelter: Dictionary = controller.find_nearest_shelter(position, threat_pos)
+	shelter_building_id = int(shelter.get("id", -1))
+	shelter_name = str(shelter.get("name", "营地"))
+	target_pos = shelter.get("pos", controller.get_town_center_pos())
+	state = State.FLEEING
+	_set_status("遇敌躲避!", Color(1.0, 0.78, 0.32))
+
+
+func _enter_hiding() -> void:
+	is_hiding = true
+	state = State.HIDING
+	if sprite != null:
+		sprite.visible = false
+	if shadow != null:
+		shadow.visible = false
+	if carry_icon != null:
+		carry_icon.visible = false
+	if name_label != null:
+		name_label.visible = false
+	if hp_bar_bg != null:
+		hp_bar_bg.visible = false
+	_set_status("躲避中", Color(0.55, 0.92, 1.0))
+
+
+func _reveal_from_hiding() -> void:
+	is_hiding = false
+	if sprite != null:
+		sprite.visible = true
+	if shadow != null:
+		shadow.visible = true
+	if name_label != null:
+		name_label.visible = true
+	_update_carry_visual()
+	_update_hp_visual()
+
+
+func _exit_hiding_to_work() -> void:
+	if is_hiding:
+		_reveal_from_hiding()
+		var ang := randf() * TAU
+		position += Vector2(cos(ang), sin(ang)) * randf_range(10.0, 22.0)
+	shelter_building_id = -1
+	shelter_name = ""
+	if carry_amount > 0 and not carry_type.is_empty():
+		target_pos = controller.get_nearest_dropoff_pos(position)
+		state = State.HAULING
+		_set_status("搬运" + GameData.get_resource_name(carry_type))
+	else:
+		state = State.IDLE
+		idle_timer = 0.15
+		_set_status("")
+
+
+func _tick_ai(dt: float) -> void:
+	var speed_mult: float = controller.get_villager_speed_mult() * get_bond_speed_mult()
+	if is_sick or hunger < 15.0 or thirst < 15.0:
+		speed_mult *= 0.65
+	var is_moving := false
+
+	# Priority threat check: regular villagers NEVER fight enemies — they immediately flee to shelter!
+	var near_enemy: Node2D = controller.find_nearest_enemy(position, 360.0)
+	var threat_active: bool = (near_enemy != null) or controller.is_threat_active()
+	if threat_active and state != State.FLEEING and state != State.HIDING:
+		_start_fleeing(near_enemy)
+
+	match state:
+		State.FLEEING:
+			if not threat_active:
+				_exit_hiding_to_work()
+			else:
+				# Re-pick shelter if current target building was destroyed or caught fire
+				if shelter_building_id != -1:
+					var sb: Dictionary = controller.get_building_by_id(shelter_building_id)
+					if sb.is_empty() or bool(sb.get("on_fire", false)):
+						_start_fleeing(near_enemy)
+				var to_shelter := target_pos - position
+				var dist_s := to_shelter.length()
+				if dist_s <= 24.0:
+					_enter_hiding()
+				else:
+					var move_dir := to_shelter / dist_s
+					# If an enemy is dangerously close along the path, veer away from the enemy while heading to shelter
+					if near_enemy != null and is_instance_valid(near_enemy):
+						var from_enemy := position - near_enemy.position
+						var edist := from_enemy.length()
+						if edist > 0.1 and edist < 140.0:
+							var away := from_enemy / edist
+							if (-away).dot(move_dir) > 0.2:
+								var perp := Vector2(-away.y, away.x)
+								if perp.dot(move_dir) < 0.0:
+									perp = -perp
+								move_dir = (away * 0.65 + perp * 0.55 + move_dir * 0.35).normalized()
+					position += move_dir * move_speed * dt * speed_mult * 1.45
+					if sprite != null and absf(move_dir.x) > 0.05:
+						sprite.flip_h = move_dir.x < 0.0
+					is_moving = true
+
+		State.HIDING:
+			if shelter_building_id != -1:
+				var sb: Dictionary = controller.get_building_by_id(shelter_building_id)
+				if sb.is_empty() or bool(sb.get("on_fire", false)):
+					_reveal_from_hiding()
+					if threat_active:
+						_start_fleeing(near_enemy)
+					else:
+						_exit_hiding_to_work()
+					_animate(dt, false)
+					return
+			if not threat_active:
+				_exit_hiding_to_work()
+			else:
+				energy = minf(max_energy, energy + dt * 6.0)
+				_set_status("躲避中", Color(0.55, 0.92, 1.0))
+
+		State.CELEBRATING:
+			celebration_timer -= dt
+			var dist := position.distance_to(target_pos)
+			if dist > 6.0:
+				_move_towards(target_pos, dt * speed_mult * 1.15)
+				is_moving = true
+			else:
+				if sprite != null:
+					sprite.position.y = -absf(sin(Time.get_ticks_msec() * 0.012 + float(get_instance_id() % 10))) * 7.0
+			if celebration_timer <= 0.0:
+				if sprite != null:
+					sprite.position.y = 0.0
+				state = State.IDLE
+				_set_status("")
+
+		State.HEALING:
+			var dist_h := position.distance_to(target_pos)
+			if dist_h > 18.0:
+				_move_towards(target_pos, dt * speed_mult * 0.9)
+				is_moving = true
+			else:
+				hp = minf(max_hp, hp + dt * 18.0)
+				energy = minf(max_energy, energy + dt * 18.0)
+				is_sick = false
+				_update_hp_visual()
+				_set_status("医馆疗伤", Color(0.55, 1.0, 0.72))
+				if hp >= max_hp * 0.95:
+					state = State.IDLE
+					_set_status("")
+
+		State.RESTING:
+			var dist_r := position.distance_to(target_pos)
+			if dist_r > 14.0:
+				_move_towards(target_pos, dt * speed_mult * 0.9)
+				is_moving = true
+			else:
+				var house_bonus := 1.45 if controller.has_house_nearby(position) else 1.0
+				energy = minf(max_energy, energy + dt * 22.0 * house_bonus)
+				if hunger > 25.0 and thirst > 25.0:
+					hp = minf(max_hp, hp + dt * 4.5 * house_bonus)
+				_update_hp_visual()
+				_set_status("休息中", Color(0.85, 0.92, 1.0))
+				if energy >= max_energy * 0.92 and hp >= max_hp * 0.8:
+					state = State.IDLE
+					_set_status("")
+
+		State.EXTINGUISHING:
+			var bld: Dictionary = controller.get_building_by_id(target_building_id)
+			if bld.is_empty() or not bool(bld.get("on_fire", false)):
+				state = State.IDLE
+				_set_status("")
+			else:
+				var bpos: Vector2 = bld["world_pos"]
+				if position.distance_to(bpos) > 36.0:
+					_move_towards(bpos, dt * speed_mult * 1.35)
+					is_moving = true
+				else:
+					work_timer += dt
+					if work_timer >= 0.9:
+						work_timer = 0.0
+						controller.extinguish_building(target_building_id, true)
+						state = State.IDLE
+						_set_status("")
+
+		State.REPAIRING:
+			var bld: Dictionary = controller.get_building_by_id(target_building_id)
+			if bld.is_empty() or float(bld.get("hp", 0)) >= float(bld.get("max_hp", 100)) * 0.98:
+				state = State.IDLE
+				_set_status("")
+			else:
+				var bpos: Vector2 = bld["world_pos"]
+				if position.distance_to(bpos) > 36.0:
+					_move_towards(bpos, dt * speed_mult * 1.1)
+					is_moving = true
+				else:
+					work_timer += dt
+					if sprite != null:
+						sprite.rotation = sin(work_timer * 18.0) * 0.14
+					if work_timer >= 1.1 / controller.get_gather_speed_mult():
+						work_timer = 0.0
+						if sprite != null:
+							sprite.rotation = 0.0
+						if not controller.villager_repair_building(target_building_id):
+							state = State.IDLE
+							_set_status("")
+						energy = maxf(0.0, energy - 6.0)
+
+		State.STRIKING:
+			strike_timer -= dt
+			_set_status("士气低落·罢工!", Color(1.0, 0.42, 0.35))
+			if strike_timer <= 0.0 or controller.morale >= 38.0:
+				state = State.IDLE
+				_set_status("")
+
+		State.HAULING:
+			if position.distance_to(target_pos) > 28.0:
+				_move_towards(target_pos, dt * speed_mult)
+				is_moving = true
+			else:
+				if carry_amount > 0 and not carry_type.is_empty():
+					controller.add_resource(carry_type, carry_amount, position)
+				carry_type = ""
+				carry_amount = 0
+				_update_carry_visual()
+				state = State.IDLE
+				_set_status("")
+
+		State.GATHERING:
+			var rnode: Dictionary = controller.get_resource_node_by_id(target_node_id)
+			if rnode.is_empty() or int(rnode.get("amount", 0)) <= 0:
+				target_node_id = -1
+				state = State.IDLE
+				_set_status("")
+			else:
+				var rpos: Vector2 = rnode["world_pos"]
+				if position.distance_to(rpos) > 32.0:
+					_move_towards(rpos, dt * speed_mult)
+					is_moving = true
+				else:
+					work_timer += dt
+					if sprite != null:
+						sprite.rotation = sin(work_timer * 18.0) * 0.14
+					if work_timer >= 1.55 / (controller.get_gather_speed_mult() * get_bond_speed_mult()):
+						work_timer = 0.0
+						if sprite != null:
+							sprite.rotation = 0.0
+						var harvested: Dictionary = controller.harvest_resource_node(target_node_id, 4)
+						if not harvested.is_empty():
+							carry_type = str(harvested["type"])
+							carry_amount = int(harvested["amount"])
+							var crit_ch := get_bond_crit_chance()
+							if crit_ch > 0.0 and randf() < crit_ch:
+								var bonus_amt := 2
+								carry_amount += bonus_amt
+								controller._spawn_floating_text("挚友丰收 +%d!" % bonus_amt, position + Vector2(0, -32), Color(1.0, 0.72, 0.86))
+							_update_carry_visual()
+							energy = maxf(0.0, energy - 9.0)
+							target_pos = controller.get_nearest_dropoff_pos(position)
+							state = State.HAULING
+							_set_status("搬运" + GameData.get_resource_name(carry_type))
+						else:
+							state = State.IDLE
+							_set_status("")
+
+		State.IDLE, State.MOVING:
+			if sprite != null:
+				sprite.rotation = 0.0
+			idle_timer -= dt
+			if idle_timer <= 0.0:
+				idle_timer = 0.35
+				_pick_next_task()
+			elif state == State.MOVING:
+				if position.distance_to(target_pos) > 8.0:
+					_move_towards(target_pos, dt * speed_mult * 0.72)
+					is_moving = true
+				else:
+					state = State.IDLE
+
+	_animate(dt, is_moving)
+
+
+func _pick_next_task() -> void:
+	# 0. Safety first: if any threat is active, flee to shelter immediately (never fight!)
+	var near_enemy: Node2D = controller.find_nearest_enemy(position, 360.0)
+	if near_enemy != null or controller.is_threat_active():
+		_start_fleeing(near_enemy)
+		return
+
+	# 0b. Morale strike check when morale drops critically low
+	if controller.morale < 30.0 and randf() < 0.45:
+		state = State.STRIKING
+		strike_timer = randf_range(5.0, 9.0)
+		_set_status("士气低落·罢工!", Color(1.0, 0.42, 0.35))
+		return
+
+	# 1. Heal at clinic if sick or badly injured
+	if (is_sick or hp < max_hp * 0.55) and controller.has_building_type("clinic"):
+		target_pos = controller.get_nearest_building_pos("clinic", position)
+		state = State.HEALING
+		_set_status("前往医馆", Color(0.55, 1.0, 0.72))
+		return
+
+	# 2. Fire emergency
+	var burning_id: int = controller.find_burning_building_id(position)
+	if burning_id != -1 and int(controller.resources.get("water", 0)) >= 2:
+		target_building_id = burning_id
+		work_timer = 0.0
+		state = State.EXTINGUISHING
+		_set_status("紧急灭火!", Color(0.45, 0.9, 1.0))
+		return
+
+	# 3. Repair damaged buildings when safe
+	if controller.enemies.is_empty():
+		var dmg_bid: int = controller.find_damaged_building_id(position)
+		if dmg_bid != -1 and int(controller.resources.get("wood", 0)) >= 2:
+			target_building_id = dmg_bid
+			work_timer = 0.0
+			state = State.REPAIRING
+			_set_status("修缮建筑", Color(0.95, 0.85, 0.45))
+			return
+
+	# 4. Rest if tired
+	if energy < 24.0:
+		target_pos = controller.get_home_rest_pos(position)
+		state = State.RESTING
+		_set_status("回家休息", Color(0.85, 0.92, 1.0))
+		return
+
+	# 5. Priority-marked resource node or nearest available resource node
+	var node_id: int = controller.find_best_resource_node_id(position)
+	if node_id != -1:
+		target_node_id = node_id
+		work_timer = 0.0
+		state = State.GATHERING
+		var rnode: Dictionary = controller.get_resource_node_by_id(node_id)
+		var rtype := str(rnode.get("type", "wood"))
+		match rtype:
+			"wood": _set_status("伐木")
+			"stone": _set_status("采石")
+			"ore": _set_status("采铁矿")
+			"gold_ore": _set_status("采金矿")
+			"crystal": _set_status("采晶石")
+			"berry": _set_status("采浆果")
+			_: _set_status("采集")
+		return
+
+	# 6. Gentle stroll near campfire/town center
+	var center: Vector2 = controller.get_town_center_pos()
+	target_pos = center + Vector2(randf_range(-150, 150), randf_range(-120, 120))
+	state = State.MOVING
+	_set_status("巡逻")
+
+
+func _move_towards(dest: Vector2, dt: float) -> void:
+	var dir := dest - position
+	var dist := dir.length()
+	if dist <= 0.1:
+		return
+	var step := minf(dist, move_speed * dt)
+	position += (dir / dist) * step
+	if sprite != null and absf(dir.x) > 1.0:
+		sprite.flip_h = dir.x < 0.0
+
+
+func _animate(dt: float, is_moving: bool) -> void:
+	if sprite == null:
+		return
+	if is_moving:
+		anim_timer += dt * WALK_FPS
+		if anim_timer >= 1.0:
+			anim_timer -= 1.0
+			anim_frame_idx = (anim_frame_idx + 1) % WALK_FRAMES.size()
+			sprite.frame = WALK_FRAMES[anim_frame_idx]
+	else:
+		sprite.frame = 0
