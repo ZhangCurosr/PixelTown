@@ -59,3 +59,12 @@
 新增单张 2.5D 像素物体时，按下面骨架填内容并附上 `game/assets/sprites/bld_house.png` 或 `game/assets/sprites/tree_oak.png` 作参考：
 
 > 2D medieval pixel art game sprite of **[物体描述]**, strictly matching the warm sunlit 2.5D isometric 3/4 top-down pixel art style, crisp dark-brown (`#2B1C14`) pixel outlines, top-left warm daylight shading, and cohesive earthy palette of `bld_house.png` and `tree_oak.png`. Natural grounded base sitting cleanly on flat ground (no floating block, no cube pedestal, no neon glow). Single isolated sprite centered with padding on a pure solid `#FFFFFF` white background, no cast ground shadow, no text, square 1:1.
+
+---
+
+## 6. 资产审查与重绘进度
+
+- **已完成重绘并实机验收（10 项）**：`tile_grass.png`、`tree_oak.png`、`unit_guard.png`、`rock_ore.png`、`node_iron_ore.png`、`node_gold_ore.png`、`node_crystal.png`、`node_berry.png`、`bld_sprinkler.png`、`bld_beacon.png`（另含程序地形水岸、圆角河岸与广场石板升级）。
+- **逐张审查后确认合格、无需重绘**：其余 30 余张中世纪建筑（民居、学院、面包房、铁匠铺、酒坊、熔炉、裁缝铺、织布坊、磨坊、教堂、城墙等）、镇民、4 种野怪与攻城车。
+- **仅剩待重绘（1 项）**：`game/assets/sprites/unit_hero.png`（当前为瘦高 6 头身侧面骑士，待生图额度恢复后重绘为 2.7 头身 2.5D 领主骑士，与 `villager.png` 和 `unit_guard.png` 对齐）。
+- **尺寸锁定（不要随意改图幅）**：6 张行走精灵表（`villager_walk_6x5.png`、`wildlife_*_walk_*.png`、`enemy_siege_walk_6x5.png`）在代码里写死了单帧像素高度，重绘前必须先改对应缩放常量。
