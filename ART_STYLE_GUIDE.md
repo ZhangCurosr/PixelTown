@@ -64,7 +64,8 @@
 
 ## 6. 资产审查与重绘进度
 
-- **已完成重绘并实机验收（10 项）**：`tile_grass.png`、`tree_oak.png`、`unit_guard.png`、`rock_ore.png`、`node_iron_ore.png`、`node_gold_ore.png`、`node_crystal.png`、`node_berry.png`、`bld_sprinkler.png`、`bld_beacon.png`（另含程序地形水岸、圆角河岸与广场石板升级）。
-- **逐张审查后确认合格、无需重绘**：其余 30 余张中世纪建筑（民居、学院、面包房、铁匠铺、酒坊、熔炉、裁缝铺、织布坊、磨坊、教堂、城墙等）、镇民、4 种野怪与攻城车。
-- **仅剩待重绘（1 项）**：`game/assets/sprites/unit_hero.png`（当前为瘦高 6 头身侧面骑士，待生图额度恢复后重绘为 2.7 头身 2.5D 领主骑士，与 `villager.png` 和 `unit_guard.png` 对齐）。
+- **已完成重绘并实机验收**：
+  - 世界与建筑（11 项）：`tile_grass.png`、`tree_oak.png`、`unit_guard.png`、`unit_hero.png`（2.7 头身小领主 v2）+ `portrait_hero.png`（64×72 头像）、`rock_ore.png`、`node_iron_ore.png`、`node_gold_ore.png`、`node_crystal.png`、`node_berry.png`、`bld_sprinkler.png`、`bld_beacon.png`（另含程序地形圆角水岸、广场石板与自动拼接土路/石板路）。
+  - 建筑职业镇民立绘（38 项）：`game/assets/sprites/villagers/vil_*.png`（34 种建筑专属职业 + 4 套拓荒民，统一紧裁贴地 `256px` 高，采用程序弹跳行走并同步接入镇民名录立绘；未覆盖的新建筑自动回退 Shader 换色）。
+- **逐张审查后确认合格、无需重绘**：其余 30 余张中世纪建筑（民居、学院、面包房、铁匠铺、酒坊、熔炉、裁缝铺、织布坊、磨坊、教堂、城墙等）、4 种野怪与攻城车。
 - **尺寸锁定（不要随意改图幅）**：6 张行走精灵表（`villager_walk_6x5.png`、`wildlife_*_walk_*.png`、`enemy_siege_walk_6x5.png`）在代码里写死了单帧像素高度，重绘前必须先改对应缩放常量。

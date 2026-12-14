@@ -76,7 +76,7 @@ func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> voi
 	var hdr_icon_slot := PanelContainer.new()
 	UITheme.style_panel(hdr_icon_slot, "pill")
 	var hdr_icon := TextureRect.new()
-	hdr_icon.texture = load("res://assets/sprites/unit_hero.png")
+	hdr_icon.texture = load("res://assets/sprites/portrait_hero.png")
 	hdr_icon.custom_minimum_size = Vector2(30, 30)
 	hdr_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	hdr_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -150,7 +150,7 @@ func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> voi
 	var portrait_slot := PanelContainer.new()
 	UITheme.style_panel(portrait_slot, "stone")
 	var portrait := TextureRect.new()
-	portrait.texture = load("res://assets/sprites/unit_hero.png")
+	portrait.texture = load("res://assets/sprites/portrait_hero.png")
 	portrait.custom_minimum_size = Vector2(64, 72)
 	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED

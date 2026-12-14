@@ -38,7 +38,7 @@ func setup(p_controller: Node, start_pos: Vector2) -> void:
 	var tex: Texture2D = load("res://assets/sprites/unit_hero.png")
 	if sprite != null and tex != null:
 		sprite.texture = tex
-		var s := 48.0 / maxf(1.0, float(tex.get_height()))
+		var s := 54.0 / maxf(1.0, float(tex.get_height()))
 		sprite.scale = Vector2(s, s)
 		sprite.offset = Vector2(0.0, -tex.get_height() * 0.18)
 

@@ -33,7 +33,7 @@ func setup(p_controller: Node, barracks_id: int, barracks_pos: Vector2, barracks
 	var tex: Texture2D = load("res://assets/sprites/unit_guard.png")
 	if sprite != null and tex != null:
 		sprite.texture = tex
-		var s := 42.0 / maxf(1.0, float(tex.get_height()))
+		var s := 48.0 / maxf(1.0, float(tex.get_height()))
 		sprite.scale = Vector2(s, s)
 		sprite.offset = Vector2(0, -tex.get_height() * 0.16)
 

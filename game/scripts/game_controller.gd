@@ -6623,8 +6623,8 @@ func _build_hud() -> void:
 	hpb_hb.add_theme_constant_override("separation", 5)
 	hpb_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var hpb_icon := TextureRect.new()
-	hpb_icon.texture = load("res://assets/sprites/unit_hero.png")
-	hpb_icon.custom_minimum_size = Vector2(22, 28)
+	hpb_icon.texture = load("res://assets/sprites/portrait_hero.png")
+	hpb_icon.custom_minimum_size = Vector2(26, 28)
 	hpb_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	hpb_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	hpb_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
