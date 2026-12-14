@@ -27,6 +27,8 @@ var card: PanelContainer
 var tab_buttons: Array[Button] = []
 var content_by_tab: Dictionary = {}
 var current_tab: int = TAB_NEWS
+var _alert_original_y: float = 0.0
+var _alert_moved: bool = false
 
 # Morning post
 var news_status_lbl: Label
@@ -203,6 +205,7 @@ func open(tab_idx: int = -1) -> void:
 			return
 	if tab_idx >= 0:
 		switch_tab(tab_idx)
+	_lift_alert_for_journal()
 	modal_root.visible = true
 	refresh_all()
 	if current_tab == TAB_ADVISOR:
@@ -210,6 +213,7 @@ func open(tab_idx: int = -1) -> void:
 
 
 func close() -> void:
+	_restore_alert_position()
 	_cancel_advisor()
 	if modal_root != null:
 		modal_root.visible = false
@@ -931,6 +935,29 @@ func _cancel_advisor() -> void:
 
 
 # --- Helpers ---------------------------------------------------------------
+
+## Moves the top alert to the screen edge while the journal is open.
+func _lift_alert_for_journal() -> void:
+	if _alert_moved or controller == null:
+		return
+	var alert: Control = controller.get("alert_panel") as Control
+	if alert == null or not is_instance_valid(alert):
+		return
+	_alert_original_y = alert.position.y
+	_alert_moved = true
+	alert.position.y = 0.0
+
+
+func _restore_alert_position() -> void:
+	if not _alert_moved:
+		return
+	_alert_moved = false
+	if controller == null:
+		return
+	var alert: Control = controller.get("alert_panel") as Control
+	if alert != null and is_instance_valid(alert):
+		alert.position.y = _alert_original_y
+
 
 func _day_text(day_num: int, text: String) -> String:
 	var clean: String = text.strip_edges()
