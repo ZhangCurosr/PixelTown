@@ -366,16 +366,20 @@ func _write_local_store_text(encoded: String) -> bool:
 	if not force_write_error.is_empty():
 		_last_write_error = force_write_error
 		return false
-	var f := FileAccess.open(_LOCAL_STORAGE_TMP_PATH, FileAccess.WRITE)
+	var f := FileAccess.open(_LOCAL_STORAGE_TMP_PATH, FileAccess.WRITE_READ)
 	if f == null:
 		_last_write_error = "Failed to open temp storage file (err=%d)" % FileAccess.get_open_error()
 		push_warning("PillowfortStorage: %s" % _last_write_error)
 		return false
 	f.store_string(encoded)
+	f.flush()
+	f.seek(0)
+	var written_bytes: PackedByteArray = f.get_buffer(f.get_length())
 	f.close()
-	var written := _read_text(_LOCAL_STORAGE_TMP_PATH)
-	if written != encoded:
-		_last_write_error = "Storage write verification failed (%d/%d chars)" % [written.length(), encoded.length()]
+	var expected_bytes: PackedByteArray = encoded.to_utf8_buffer()
+	if written_bytes != expected_bytes:
+		var written_text: String = written_bytes.get_string_from_utf8()
+		_last_write_error = "Storage write verification failed (%d/%d chars)" % [written_text.length(), encoded.length()]
 		push_warning("PillowfortStorage: %s" % _last_write_error)
 		DirAccess.remove_absolute(_LOCAL_STORAGE_TMP_PATH)
 		return false

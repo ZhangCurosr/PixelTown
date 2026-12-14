@@ -117,19 +117,6 @@ func _ready() -> void:
 
 
 func _setup_visuals() -> void:
-	var walk_tex: Texture2D = load("res://assets/sprites/villager_walk_6x5.png")
-	if walk_tex != null and sprite != null:
-		sprite.texture = walk_tex
-		sprite.hframes = SHEET_COLS
-		sprite.vframes = SHEET_ROWS
-		sprite.frame = 0
-		var s := 38.0 / 251.0
-		sprite.scale = Vector2(s, s)
-		sprite.offset = Vector2(0, -110)
-		_appearance_mat = ShaderMaterial.new()
-		_appearance_mat.shader = VillagerAppearance.get_shared_shader()
-		sprite.material = _appearance_mat
-
 	hat_overlay = Sprite2D.new()
 	hat_overlay.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	hat_overlay.position = Vector2(0, -32)
@@ -283,6 +270,9 @@ func _refresh_appearance() -> void:
 	_using_custom_sprite = false
 	var walk_tex: Texture2D = load("res://assets/sprites/villager_walk_6x5.png")
 	if walk_tex != null and sprite != null:
+		if _appearance_mat == null:
+			_appearance_mat = ShaderMaterial.new()
+			_appearance_mat.shader = VillagerAppearance.get_shared_shader()
 		sprite.texture = walk_tex
 		sprite.hframes = SHEET_COLS
 		sprite.vframes = SHEET_ROWS
