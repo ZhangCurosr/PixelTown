@@ -136,7 +136,7 @@ static func consume_item(scene: TownScene, item_id: String, amount: int) -> bool
 	if GameData.SEASONAL_CROPS.has(item_id):
 		scene.specialty_crops[item_id] = maxi(0, int(scene.specialty_crops.get(item_id, 0)) - amount)
 	else:
-		scene.resources[item_id] = maxi(0, int(scene.resources.get(item_id, 0)) - amount)
+		return scene._consume_resources({item_id: amount})
 	return true
 
 

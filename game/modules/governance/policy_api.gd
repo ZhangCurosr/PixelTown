@@ -3,6 +3,9 @@
 ## No scene, UI, clock or persistence dependencies.
 extends RefCounted
 
+const SWITCH_COOLDOWN_DAYS = TownPolicy.SWITCH_COOLDOWN_DAYS
+const SWITCH_GOLD_COST = TownPolicy.SWITCH_GOLD_COST
+
 
 ## Returns a clean policy state for a fresh settlement (separate from save hydration).
 static func init_fresh_state() -> Dictionary:

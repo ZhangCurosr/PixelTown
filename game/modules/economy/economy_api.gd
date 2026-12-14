@@ -25,20 +25,43 @@ static func get_market_quote(
 			"trend": 0,
 			"valid_until_day": valid_until_day,
 			"quote_version": quote_version,
+			"quote_id": make_quote_id(item_id, 1, 10, 0, valid_until_day, quote_version),
 		}
 	var buy_p: int = maxi(4, int(round(float(item_def["base_buy"]) * mult)))
 	var base_sell: int = int(item_def.get("base_sell", 0))
 	var sell_p: int = maxi(2, int(round(float(base_sell) * mult))) if base_sell > 0 else 0
+	var qty: int = int(item_def["unit_qty"])
 	return {
 		"item_id": item_id,
-		"unit_qty": int(item_def["unit_qty"]),
+		"unit_qty": qty,
 		"buy_price": buy_p,
 		"sell_price": sell_p,
 		"mult": mult,
 		"trend": trend,
 		"valid_until_day": valid_until_day,
 		"quote_version": quote_version,
+		"quote_id": make_quote_id(item_id, qty, buy_p, sell_p, valid_until_day, quote_version),
 	}
+
+
+## Stable identity for one displayed quote; any price, bundle or validity change makes a new id.
+static func make_quote_id(item_id: String, qty: int, buy_p: int, sell_p: int, valid_until_day: int, quote_version: int) -> String:
+	return "%s:v%d:d%d:q%d:b%d:s%d" % [item_id, quote_version, valid_until_day, qty, buy_p, sell_p]
+
+
+## Compares a submitted UI quote with the live quote so stale prices cannot be charged.
+## An empty submission never matches: callers that want live pricing must say so explicitly.
+static func quote_matches(current: Dictionary, submitted: Dictionary) -> bool:
+	if submitted.is_empty():
+		return false
+	var cur_id: String = str(current.get("quote_id", ""))
+	var sub_id: String = str(submitted.get("quote_id", ""))
+	if not cur_id.is_empty() and not sub_id.is_empty():
+		return cur_id == sub_id
+	for key in ["item_id", "unit_qty", "buy_price", "sell_price", "valid_until_day", "quote_version"]:
+		if current.get(key) != submitted.get(key):
+			return false
+	return true
 
 
 ## Commits a quoted purchase after revalidating expiry/version, warehouse capacity, and gold balance.
@@ -54,16 +77,35 @@ static func buy_item(
 ) -> Dictionary:
 	if cur_day > int(quote.get("valid_until_day", cur_day)) or cur_quote_version != int(quote.get("quote_version", cur_quote_version)):
 		return {"ok": false, "reason": "quote_expired"}
+	if str(quote.get("item_id", "")) != item_id:
+		return {"ok": false, "reason": "invalid_quote"}
 	var buy_p: int = int(quote.get("buy_price", 0))
 	var qty: int = int(quote.get("unit_qty", 0))
 	if buy_p <= 0 or qty <= 0:
 		return {"ok": false, "reason": "invalid_quote"}
-	if not InventoryApi.is_uncapped(item_id) and int(resources.get(item_id, 0)) >= resource_cap:
-		return {"ok": false, "reason": "warehouse_full"}
+	# The whole bundle must fit; paying for a partially received bundle is treated as a rejected trade.
+	if not InventoryApi.can_deposit(resources, item_id, qty, resource_cap):
+		return {
+			"ok": false,
+			"reason": "warehouse_full",
+			"space_left": InventoryApi.space_left(resources, item_id, resource_cap),
+			"need": qty,
+		}
+	var gold_before: int = int(resources.get("gold", 0))
+	var stock_before: int = int(resources.get(item_id, 0))
 	var deb: Dictionary = InventoryApi.debit(resources, {"gold": buy_p})
 	if not bool(deb.get("ok", false)):
 		return {"ok": false, "reason": "insufficient_gold"}
 	var dep: Dictionary = InventoryApi.deposit(resources, item_id, qty, resource_cap)
+	if int(dep.get("received", 0)) != qty:
+		resources["gold"] = gold_before
+		resources[item_id] = stock_before
+		return {
+			"ok": false,
+			"reason": "warehouse_full",
+			"space_left": InventoryApi.space_left(resources, item_id, resource_cap),
+			"need": qty,
+		}
 	var cur_shift: float = float(market_supply_shift.get(item_id, 0.0))
 	market_supply_shift[item_id] = clampf(cur_shift + 0.06, -0.25, 0.25)
 	var new_m: float = clampf(float(market_price_mults.get(item_id, 1.0)) + 0.05, 0.70, 1.50)
@@ -71,10 +113,11 @@ static func buy_item(
 	return {
 		"ok": true,
 		"item_id": item_id,
-		"qty": int(dep.get("received", 0)),
-		"overflow": int(dep.get("remaining", 0)),
+		"qty": qty,
+		"overflow": 0,
 		"paid_gold": buy_p,
 		"new_mult": market_price_mults[item_id],
+		"quote_id": str(quote.get("quote_id", "")),
 	}
 
 
@@ -90,6 +133,8 @@ static func sell_item(
 ) -> Dictionary:
 	if cur_day > int(quote.get("valid_until_day", cur_day)) or cur_quote_version != int(quote.get("quote_version", cur_quote_version)):
 		return {"ok": false, "reason": "quote_expired"}
+	if str(quote.get("item_id", "")) != item_id:
+		return {"ok": false, "reason": "invalid_quote"}
 	var sell_p: int = int(quote.get("sell_price", 0))
 	var qty: int = int(quote.get("unit_qty", 0))
 	if sell_p <= 0 or qty <= 0:

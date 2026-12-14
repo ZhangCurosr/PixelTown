@@ -1,6 +1,8 @@
 class_name CaravanMarketModal
 extends RefCounted
 
+const InventoryApi = preload("res://modules/inventory/inventory_api.gd")
+
 var controller: Node
 var modal_root: ColorRect
 var active_tab: int = 0 # 0=流浪商队订单, 1=动态行情市场, 2=邻邦外交
@@ -30,6 +32,9 @@ var _last_diplo_sig: String = ""
 var _unsub_policy: Callable = Callable()
 var refresh_count: int = 0
 var last_policy_event: Dictionary = {}
+# item_id -> {"quote": Dictionary, "quote_id": String, "request_id": String}
+var _market_pending: Dictionary = {}
+var _market_request_seq: int = 0
 
 
 func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> void:
@@ -505,7 +510,7 @@ func _refresh_caravan_tab() -> void:
 			UITheme.style_button(btn, "compact")
 		var cap_oid: int = oid
 		btn.pressed.connect(func() -> void:
-			if controller.complete_caravan_order(cap_oid):
+			if controller.complete_caravan_order(cap_oid, _caravan_request_id(cap_oid)):
 				refresh()
 		)
 		rhb.add_child(btn)
@@ -567,8 +572,7 @@ func _ensure_market_rows_built() -> void:
 		buy_btn.focus_mode = Control.FOCUS_NONE
 		var cap_buy_id := item_id
 		buy_btn.pressed.connect(func() -> void:
-			if controller.market_buy_item(cap_buy_id):
-				refresh()
+			_commit_market_trade(cap_buy_id, true)
 		)
 		btn_hb.add_child(buy_btn)
 
@@ -577,8 +581,7 @@ func _ensure_market_rows_built() -> void:
 		sell_btn.focus_mode = Control.FOCUS_NONE
 		var cap_sell_id := item_id
 		sell_btn.pressed.connect(func() -> void:
-			if controller.market_sell_item(cap_sell_id):
-				refresh()
+			_commit_market_trade(cap_sell_id, false)
 		)
 		btn_hb.add_child(sell_btn)
 
@@ -591,6 +594,53 @@ func _ensure_market_rows_built() -> void:
 			"sell_btn": sell_btn,
 			"last_trend": -999,
 		}
+
+
+## Keeps the displayed quote and its request id stable until the price/bundle/day changes.
+func _sync_market_quote(item_id: String, quote: Dictionary) -> void:
+	var quote_id: String = str(quote.get("quote_id", ""))
+	var prev: Dictionary = _market_pending.get(item_id, {}) if _market_pending.get(item_id) is Dictionary else {}
+	if str(prev.get("quote_id", "")) == quote_id and not str(prev.get("request_id", "")).is_empty():
+		return
+	_market_request_seq += 1
+	_market_pending[item_id] = {
+		"quote": quote.duplicate(true),
+		"quote_id": quote_id,
+		"request_id": "ui_market_%s_%d_%d" % [
+			item_id,
+			int(controller.finance_ledger.get("next_tx_num", 1)),
+			_market_request_seq,
+		],
+	}
+
+
+func _commit_market_trade(item_id: String, is_buy: bool) -> void:
+	if controller == null:
+		return
+	var pending: Dictionary = _market_pending.get(item_id, {}) if _market_pending.get(item_id) is Dictionary else {}
+	var quote: Dictionary = pending.get("quote", {}) if pending.get("quote") is Dictionary else {}
+	var request_id: String = str(pending.get("request_id", ""))
+	# A missing displayed quote must never fall through to live pricing; rebuild it and wait for the next click.
+	if quote.is_empty() or request_id.is_empty():
+		refresh()
+		return
+	var res: Dictionary = controller.submit_market_quote(item_id, request_id, quote, is_buy)
+	if bool(res.get("ok", false)):
+		_market_pending.erase(item_id)
+		refresh()
+		return
+	var reason: String = str(res.get("reason", ""))
+	if reason == "quote_changed" or reason == "duplicate_request":
+		_market_pending.erase(item_id)
+	refresh()
+
+
+func _caravan_request_id(order_id: int) -> String:
+	return "ui_caravan_%d_%d_%d" % [
+		order_id,
+		int(controller.caravan_visit_count),
+		int(controller.finance_ledger.get("next_tx_num", 1)),
+	]
 
 
 func _refresh_market_tab() -> void:
@@ -609,11 +659,14 @@ func _refresh_market_tab() -> void:
 		var item_id: String = str(item_def["id"])
 		var row: Dictionary = _market_row_refs[item_id]
 		var quote: Dictionary = controller.get_market_quote(item_id)
+		_sync_market_quote(item_id, quote)
 		var unit_qty: int = int(quote["unit_qty"])
 		var buy_p: int = int(quote["buy_price"])
 		var sell_p: int = int(quote["sell_price"])
 		var trend: int = int(quote["trend"])
 		var stock: int = int(controller.resources.get(item_id, 0))
+		var space_left: int = InventoryApi.space_left(controller.resources, item_id, int(controller.resource_cap))
+		var bundle_fits: bool = InventoryApi.is_uncapped(item_id) or space_left >= unit_qty
 
 		var name_lbl: Label = row["name_lbl"]
 		var name_txt := "%s ×%d" % [GameData.get_resource_name(item_id), unit_qty]
@@ -642,7 +695,8 @@ func _refresh_market_tab() -> void:
 		var buy_txt := "买 %d金" % buy_p
 		if buy_btn.text != buy_txt:
 			buy_btn.text = buy_txt
-		var can_buy := cur_gold >= buy_p
+		buy_btn.tooltip_text = "" if bundle_fits else "仓库剩余 %d，整捆需要 %d" % [maxi(0, space_left), unit_qty]
+		var can_buy := cur_gold >= buy_p and bundle_fits
 		buy_btn.disabled = not can_buy
 		UITheme.style_button(buy_btn, "primary" if can_buy else "compact")
 

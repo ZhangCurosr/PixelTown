@@ -6,6 +6,7 @@ var modal_root: ColorRect
 var active_tab: int = 0
 var _resolving: bool = false
 var _pending_switch_route: String = ""
+var _pending_build_route: String = ""
 var _policy_req_seq: int = 0
 var _unsub_policy: Callable = Callable()
 var refresh_count: int = 0
@@ -17,6 +18,8 @@ var tab_containers: Array[Control] = []
 var policy_summary_lbl: Label
 var policy_confirm_panel: PanelContainer
 var policy_confirm_lbl: Label
+var policy_build_confirm_panel: PanelContainer
+var policy_build_confirm_lbl: Label
 var policy_columns_hb: HBoxContainer
 var policy_feedback_lbl: Label
 
@@ -317,6 +320,7 @@ func open(tab_idx: int = 0) -> void:
 	if modal_root == null:
 		return
 	_pending_switch_route = ""
+	_pending_build_route = ""
 	_last_terr_sig = ""
 	if policy_feedback_lbl != null:
 		policy_feedback_lbl.text = ""
@@ -328,6 +332,7 @@ func open(tab_idx: int = 0) -> void:
 
 func switch_tab(idx: int) -> void:
 	_pending_switch_route = ""
+	_pending_build_route = ""
 	_last_terr_sig = ""
 	active_tab = clampi(idx, 0, tab_containers.size() - 1)
 	for i in range(tab_containers.size()):
@@ -338,6 +343,7 @@ func switch_tab(idx: int) -> void:
 
 func close() -> void:
 	_pending_switch_route = ""
+	_pending_build_route = ""
 	if modal_root != null:
 		modal_root.visible = false
 
@@ -566,6 +572,48 @@ func _build_policy_tab() -> Control:
 	policy_confirm_panel.add_child(chb)
 	vb.add_child(policy_confirm_panel)
 
+	policy_build_confirm_panel = PanelContainer.new()
+	policy_build_confirm_panel.visible = false
+	UITheme.style_panel(policy_build_confirm_panel, "card_inner")
+	var bchb := HBoxContainer.new()
+	bchb.add_theme_constant_override("separation", 10)
+	policy_build_confirm_lbl = Label.new()
+	policy_build_confirm_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	policy_build_confirm_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	policy_build_confirm_lbl.add_theme_font_size_override("font_size", 12)
+	policy_build_confirm_lbl.add_theme_color_override("font_color", Color(0.72, 1.0, 0.78))
+	bchb.add_child(policy_build_confirm_lbl)
+
+	var b_ok := Button.new()
+	b_ok.text = "确认兴建"
+	b_ok.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(b_ok, "primary")
+	b_ok.pressed.connect(func() -> void:
+		if _resolving or _pending_build_route.is_empty():
+			return
+		_resolving = true
+		var rid := _pending_build_route
+		_pending_build_route = ""
+		var bres: Dictionary = controller.build_policy_project(rid)
+		_resolving = false
+		_show_policy_feedback(bres)
+		if not bool(bres.get("ok", false)):
+			refresh()
+	)
+	bchb.add_child(b_ok)
+
+	var b_cancel := Button.new()
+	b_cancel.text = "取消"
+	b_cancel.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(b_cancel, "compact")
+	b_cancel.pressed.connect(func() -> void:
+		_pending_build_route = ""
+		refresh()
+	)
+	bchb.add_child(b_cancel)
+	policy_build_confirm_panel.add_child(bchb)
+	vb.add_child(policy_build_confirm_panel)
+
 	policy_columns_hb = HBoxContainer.new()
 	policy_columns_hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	policy_columns_hb.add_theme_constant_override("separation", 10)
@@ -608,6 +656,18 @@ func _refresh_policy_tab() -> void:
 		var cur_txt: String = "原路线【%s】加成将暂歇" % str((TownPolicy.ROUTES[cur_route] as Dictionary)["short"]) if not cur_route.is_empty() else "首次定策免费"
 		var cost_txt: String = "消耗 40 金币并进入 10 天改选冷却" if not cur_route.is_empty() else "选定后进入 10 天冷却"
 		policy_confirm_lbl.text = "确认选定【%s】？%s；%s。" % [tname, cur_txt, cost_txt]
+
+	if not _pending_build_route.is_empty() and TownPolicy.is_valid_route(_pending_build_route):
+		var bdef: Dictionary = TownPolicy.ROUTES[_pending_build_route]
+		policy_build_confirm_panel.visible = true
+		var bchk: Dictionary = TownPolicy.can_build_project(pstate, _pending_build_route, controller.resources)
+		if bool(bchk.get("ok", false)):
+			policy_build_confirm_lbl.text = "确认兴建【%s】？消耗 30 木材、20 石料、1 蓝图；永久生效且不占地图格。" % str(bdef["project_name"])
+		else:
+			policy_build_confirm_lbl.text = "暂不能兴建【%s】：%s" % [str(bdef["project_name"]), str(bchk.get("reason", "条件不足"))]
+	else:
+		_pending_build_route = ""
+		policy_build_confirm_panel.visible = false
 
 	for rid in TownPolicy.ROUTE_ORDER:
 		var rdef: Dictionary = TownPolicy.ROUTES[rid]
@@ -708,12 +768,8 @@ func _refresh_policy_tab() -> void:
 		p_btn.pressed.connect(func() -> void:
 			if _resolving:
 				return
-			_resolving = true
-			var bres: Dictionary = controller.build_policy_project(cap_rid)
-			_resolving = false
-			_show_policy_feedback(bres)
-			if not bool(bres.get("ok", false)):
-				refresh()
+			_pending_build_route = cap_rid
+			refresh()
 		)
 		cvb.add_child(p_btn)
 

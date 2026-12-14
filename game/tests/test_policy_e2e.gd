@@ -788,6 +788,57 @@ func _run_arch21_trade_tests(packed: PackedScene) -> void:
 	c_rel.queue_free()
 	await get_tree().process_frame
 
+	# 3. Whole-bundle capacity (ARCH-11/21): 10 slots reject, 15 slots fit exactly.
+	var wood_def: Dictionary = {"unit_qty": 15, "base_buy": 16, "base_sell": 11}
+	var q_bundle: Dictionary = EconomyApi.get_market_quote("wood", wood_def, 1.0, 0, 5, 3)
+	_assert_eq("ARCH21_bundle_quote_qty_15", int(q_bundle["unit_qty"]), 15)
+	_assert_eq("ARCH21_bundle_quote_price_16", int(q_bundle["buy_price"]), 16)
+	var inv10: Dictionary = {"gold": 100, "wood": 390}
+	var r10: Dictionary = EconomyApi.buy_item(inv10, 400, {"wood": 1.0}, {"wood": 0.0}, "wood", q_bundle, 5, 3)
+	_assert_eq("ARCH21_bundle_space10_rejected", bool(r10["ok"]), false)
+	_assert_eq("ARCH21_bundle_space10_reason", str(r10["reason"]), "warehouse_full")
+	_assert_eq("ARCH21_bundle_space10_left", int(r10["space_left"]), 10)
+	_assert_eq("ARCH21_bundle_space10_gold_intact", int(inv10["gold"]), 100)
+	_assert_eq("ARCH21_bundle_space10_wood_intact", int(inv10["wood"]), 390)
+	var inv15: Dictionary = {"gold": 100, "wood": 385}
+	var r15: Dictionary = EconomyApi.buy_item(inv15, 400, {"wood": 1.0}, {"wood": 0.0}, "wood", q_bundle, 5, 3)
+	_assert_eq("ARCH21_bundle_space15_ok", bool(r15["ok"]), true)
+	_assert_eq("ARCH21_bundle_space15_gold_84", int(inv15["gold"]), 84)
+	_assert_eq("ARCH21_bundle_space15_wood_400", int(inv15["wood"]), 400)
+	_assert_eq("ARCH21_bundle_space15_overflow_0", int(r15["overflow"]), 0)
+
+	# 4. Real modal button: displayed 16g quote must not be charged after multiplier jumps to 1.5.
+	var c_ui: Node = _make_ctrl(packed)
+	c_ui.resources["gold"] = 100
+	c_ui.resources["wood"] = 0
+	c_ui.market_price_mults["wood"] = 1.0
+	c_ui.market_quote_version += 1
+	c_ui.caravan_market_modal.open(1)
+	var ui_quote_a: Dictionary = c_ui.caravan_market_modal._market_pending["wood"]["quote"]
+	var ui_req_a: String = str(c_ui.caravan_market_modal._market_pending["wood"]["request_id"])
+	var ui_buy: Button = c_ui.caravan_market_modal._market_row_refs["wood"]["buy_btn"]
+	_assert_eq("ARCH21_ui_quote_16", int(ui_quote_a["buy_price"]), 16)
+	_assert_eq("ARCH21_ui_button_16", ui_buy.text, "买 16金")
+	_assert_true("ARCH21_ui_request_nonempty", not ui_req_a.is_empty(), ui_req_a)
+	c_ui.market_price_mults["wood"] = 1.5
+	ui_buy.pressed.emit()
+	_assert_eq("ARCH21_ui_stale_gold_100", int(c_ui.resources["gold"]), 100)
+	_assert_eq("ARCH21_ui_stale_wood_0", int(c_ui.resources["wood"]), 0)
+	_assert_eq("ARCH21_ui_stale_ledger_0", (c_ui.finance_ledger["committed"] as Array).size(), 0)
+	_assert_eq("ARCH21_ui_refreshed_24", int(c_ui.caravan_market_modal._market_pending["wood"]["quote"]["buy_price"]), 24)
+	_assert_eq("ARCH21_ui_button_24", ui_buy.text, "买 24金")
+	var ui_req_b: String = str(c_ui.caravan_market_modal._market_pending["wood"]["request_id"])
+	_assert_true("ARCH21_ui_request_changed", ui_req_b != ui_req_a, "%s -> %s" % [ui_req_a, ui_req_b])
+	ui_buy.pressed.emit()
+	_assert_eq("ARCH21_ui_confirm_gold_76", int(c_ui.resources["gold"]), 76)
+	_assert_eq("ARCH21_ui_confirm_wood_15", int(c_ui.resources["wood"]), 15)
+	_assert_eq("ARCH21_ui_confirm_ledger_1", (c_ui.finance_ledger["committed"] as Array).size(), 1)
+	var ui_row: Dictionary = c_ui.finance_ledger["committed"][0] as Dictionary
+	_assert_eq("ARCH21_ui_ledger_total_24", int(ui_row["total"]), 24)
+	_assert_eq("ARCH21_ui_ledger_request_matches", str(ui_row["request_id"]), ui_req_b)
+	c_ui.queue_free()
+	await get_tree().process_frame
+
 
 func _run_arch28_ledger_tests(packed: PackedScene) -> void:
 	# 1. Pure F01 bread example: 2 loaves @ 3g -> buyer -6g/+2 bread, seller +6g/-2 bread
@@ -887,3 +938,71 @@ func _run_arch28_ledger_tests(packed: PackedScene) -> void:
 	_assert_eq("ARCH28_scene_audit_tx_total", int(scene_src.get("total", -1)), buy_price)
 	c_rel.queue_free()
 	await get_tree().process_frame
+
+	# 3. Contradictory external total must be rejected before any stock or row changes.
+	var bad_ledger: Dictionary = LedgerApi.make_default_state()
+	var bad_buyer: Dictionary = {"gold": 10, "bread": 0}
+	var bad_seller: Dictionary = {"gold": 0, "bread": 5}
+	var bad_total: Dictionary = LedgerApi.execute_settlement(bad_ledger, bad_buyer, bad_seller, {
+		"request_id": "arch28_bad_total",
+		"item_id": "bread",
+		"qty": 2,
+		"unit_price": 3,
+		"total": 0,
+	})
+	_assert_eq("ARCH28_bad_total_rejected", bool(bad_total["ok"]), false)
+	_assert_eq("ARCH28_bad_total_reason", str(bad_total["reason"]), "total_mismatch")
+	_assert_eq("ARCH28_bad_total_expected_6", int(bad_total["expected_total"]), 6)
+	_assert_eq("ARCH28_bad_total_buyer_gold_10", int(bad_buyer["gold"]), 10)
+	_assert_eq("ARCH28_bad_total_buyer_bread_0", int(bad_buyer["bread"]), 0)
+	_assert_eq("ARCH28_bad_total_rows_0", (bad_ledger["committed"] as Array).size(), 0)
+	var bad_direct: Dictionary = LedgerApi.record_committed_entry(bad_ledger, {
+		"request_id": "arch28_direct_bad",
+		"item_id": "bread",
+		"qty": 2,
+		"unit_price": 3,
+		"total": 0,
+	})
+	_assert_eq("ARCH28_direct_bad_total_empty", bad_direct.is_empty(), true)
+	_assert_eq("ARCH28_direct_bad_total_rows_0", (bad_ledger["committed"] as Array).size(), 0)
+
+	# 4. Fee destination: default market sink, explicit seller credit, report split.
+	var fee_ledger: Dictionary = LedgerApi.make_default_state()
+	var fee_buyer: Dictionary = {"gold": 20, "bread": 0}
+	var fee_seller: Dictionary = {"gold": 0, "bread": 5}
+	var fee_tx: Dictionary = LedgerApi.execute_settlement(fee_ledger, fee_buyer, fee_seller, {
+		"request_id": "arch28_fee_sink",
+		"item_id": "bread",
+		"qty": 2,
+		"unit_price": 3,
+		"fee": 2,
+	})
+	_assert_eq("ARCH28_fee_sink_buyer_12", int(fee_buyer["gold"]), 12)
+	_assert_eq("ARCH28_fee_sink_seller_6", int(fee_seller["gold"]), 6)
+	_assert_eq("ARCH28_fee_sink_recipient", str((fee_tx["entry"] as Dictionary)["fee_recipient"]), "market")
+	var fee_report: Dictionary = LedgerApi.summarize_report(fee_ledger, "bread")
+	_assert_eq("ARCH28_fee_report_total_2", int(fee_report["total_fees"]), 2)
+	_assert_eq("ARCH28_fee_report_market_2", int((fee_report["fees_by_recipient"] as Dictionary).get("market", 0)), 2)
+	var fee_seller_ledger: Dictionary = LedgerApi.make_default_state()
+	var fee_seller_buyer: Dictionary = {"gold": 20, "bread": 0}
+	var fee_seller_inv: Dictionary = {"gold": 0, "bread": 5}
+	var fee_seller_tx: Dictionary = LedgerApi.execute_settlement(fee_seller_ledger, fee_seller_buyer, fee_seller_inv, {
+		"request_id": "arch28_fee_seller",
+		"item_id": "bread",
+		"qty": 2,
+		"unit_price": 3,
+		"fee": 2,
+		"fee_recipient": "seller",
+	})
+	_assert_eq("ARCH28_fee_seller_gold_8", int(fee_seller_inv["gold"]), 8)
+	_assert_eq("ARCH28_fee_seller_recipient", str((fee_seller_tx["entry"] as Dictionary)["fee_recipient"]), "seller")
+	var fee_bad: Dictionary = LedgerApi.execute_settlement(LedgerApi.make_default_state(), {"gold": 20, "bread": 0}, {"gold": 0, "bread": 5}, {
+		"request_id": "arch28_fee_bad",
+		"item_id": "bread",
+		"qty": 2,
+		"unit_price": 3,
+		"fee": 1,
+		"fee_recipient": "nobody",
+	})
+	_assert_eq("ARCH28_fee_bad_rejected", bool(fee_bad["ok"]), false)
+	_assert_eq("ARCH28_fee_bad_reason", str(fee_bad["reason"]), "invalid_fee_recipient")

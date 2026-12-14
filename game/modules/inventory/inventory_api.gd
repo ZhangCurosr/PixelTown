@@ -11,6 +11,22 @@ static func is_uncapped(rtype: String) -> bool:
 	return rtype in UNCAPPED_TYPES
 
 
+## Returns remaining warehouse slots for rtype; uncapped types report -1.
+static func space_left(resources: Dictionary, rtype: String, cap: int) -> int:
+	if is_uncapped(rtype):
+		return -1
+	return maxi(0, cap - int(resources.get(rtype, 0)))
+
+
+## Returns true only when the whole amount fits; uncapped types always fit.
+static func can_deposit(resources: Dictionary, rtype: String, amount: int, cap: int) -> bool:
+	if amount <= 0:
+		return false
+	if is_uncapped(rtype):
+		return true
+	return int(resources.get(rtype, 0)) + amount <= cap
+
+
 ## Returns true if resources satisfy every positive entry in cost.
 static func has_enough(resources: Dictionary, cost: Dictionary) -> bool:
 	for k in cost.keys():
