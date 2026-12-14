@@ -5,6 +5,8 @@
 # Does not: Overwrite player saves when launched from an isolated test project copy.
 extends Node
 
+const TEST_WORLD_SEED: int = 20261214
+
 var _failures: Array[String] = []
 var _capture_dir: String = ""
 
@@ -56,7 +58,17 @@ func _set_cell_terrain(ctrl: Node, cell: Vector2i, t: int) -> void:
 	ctrl.chunks[cpos] = arr
 
 
+func _count_surface_cells(ctrl: Node, surface_id: String, start_cell: Vector2i, end_cell: Vector2i) -> int:
+	var matched: int = 0
+	for c in SurfaceRules.compute_axis_line(start_cell, end_cell):
+		if ctrl.surface_at(c) == surface_id:
+			matched += 1
+	return matched
+
+
 func _clear_area_for_test(ctrl: Node) -> void:
+	# Landmarks live outside occupancy/chunks; clear them so fixed test lanes stay buildable.
+	ctrl._reset_landmarks_state()
 	for r_id in ctrl.resource_nodes.keys().duplicate():
 		var rn: Dictionary = ctrl.resource_nodes[r_id]
 		ctrl.occupancy.erase(rn["cell"])
@@ -78,6 +90,8 @@ func _clear_area_for_test(ctrl: Node) -> void:
 
 
 func _run_all() -> void:
+	# Pin the world seed so fresh settlements do not randomize terrain/landmarks per run.
+	GameData.force_world_seed = TEST_WORLD_SEED
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	GameData.pending_load_save = false
 	GameData.cached_save_data = {}
@@ -205,11 +219,14 @@ func _run_all() -> void:
 	ctrl3.territory_zones.append({"pos": ctrl3._cell_to_world(Vector2i(15, 0)), "radius": 380.0, "bid": -1})
 	ctrl3._mark_territory_dirty()
 	ctrl3.resources["stone"] = 100
-	ctrl3.place_surface_line("stone_road", Vector2i(-12, -5), Vector2i(-2, -5))
+	var stone_detour_res: Dictionary = ctrl3.place_surface_line("stone_road", Vector2i(-12, -5), Vector2i(-2, -5))
+	_assert_eq("03F_detour_stone_road_placed", stone_detour_res.get("ok", false), true)
+	_assert_eq("03F_detour_stone_road_covers_11_cells", _count_surface_cells(ctrl3, "stone_road", Vector2i(-12, -5), Vector2i(-2, -5)), 11)
 	var route_12: Array[Vector2i] = HaulRoute.find_route(ctrl3, Vector2i(-12, -4), Vector2i(-2, -4))
 	_assert_eq("03D_10_vs_12_picks_stone_detour", route_12.size(), 13) # 12 steps = 13 cells through y=-5
 
 	# Fixed start (-12, -8) to goal (-2, -8) timing: plain vs full stone road
+	_assert_eq("03F_timing_lane_clear_before_plain", _count_surface_cells(ctrl3, "", Vector2i(-12, -8), Vector2i(-2, -8)), 11)
 	var v_time: Node2D = ctrl3.villagers[1]
 	v_time.position = ctrl3._cell_to_world(Vector2i(-12, -8))
 	v_time.state = v_time.State.HAULING
@@ -223,7 +240,9 @@ func _run_all() -> void:
 		v_time._tick_ai(dt_step)
 		plain_sec += dt_step
 
-	ctrl3.place_surface_line("stone_road", Vector2i(-12, -8), Vector2i(-2, -8))
+	var stone_timing_res: Dictionary = ctrl3.place_surface_line("stone_road", Vector2i(-12, -8), Vector2i(-2, -8))
+	_assert_eq("03F_timing_stone_road_placed", stone_timing_res.get("ok", false), true)
+	_assert_eq("03F_timing_stone_road_covers_11_cells", _count_surface_cells(ctrl3, "stone_road", Vector2i(-12, -8), Vector2i(-2, -8)), 11)
 	v_time.position = ctrl3._cell_to_world(Vector2i(-12, -8))
 	v_time.state = v_time.State.HAULING
 	v_time.target_pos = ctrl3._cell_to_world(Vector2i(-2, -8))
@@ -231,9 +250,17 @@ func _run_all() -> void:
 	v_time.carry_amount = 2
 	v_time._clear_route_cache()
 	var stone_sec: float = 0.0
+	var stone_visited: Dictionary = {}
+	var stone_off_road: Dictionary = {}
 	while v_time.state == v_time.State.HAULING and stone_sec < 20.0:
 		v_time._tick_ai(dt_step)
 		stone_sec += dt_step
+		var walked_cell: Vector2i = ctrl3._world_to_cell(v_time.position)
+		stone_visited[walked_cell] = true
+		if ctrl3.surface_at(walked_cell) != "stone_road":
+			stone_off_road[walked_cell] = true
+	_assert_eq("03F_timing_stone_walk_stays_on_stone_road", stone_off_road.size(), 0)
+	_assert_true("03F_timing_stone_walk_covers_corridor", stone_visited.size() >= 10, "visited=%d" % stone_visited.size())
 	var ratio: float = stone_sec / maxf(0.01, plain_sec)
 	_assert_true("03F_stone_vs_plain_ratio_74pct", ratio >= 0.69 and ratio <= 0.79, "plain=%.2fs stone=%.2fs ratio=%.3f" % [plain_sec, stone_sec, ratio])
 
@@ -341,6 +368,7 @@ func _run_all() -> void:
 			any_gather = true
 	_assert_true("03D_starter_villagers_can_gather", any_gather)
 	c_fresh.queue_free()
+	GameData.force_world_seed = -1
 
 	if _failures.is_empty():
 		print("ALL_03_TESTS_PASSED")
