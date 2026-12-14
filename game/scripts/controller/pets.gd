@@ -232,9 +232,8 @@ static func feed_pet_bread(scene: TownScene) -> Dictionary:
 		return {"ok": false, "reason": "镇里还没有猫咪"}
 	if int(scene.pet_state.get("last_fed_day", 0)) >= scene.total_days_survived:
 		return {"ok": false, "reason": "今天已经喂过面包了，明天再来吧！"}
-	if int(scene.resources.get("ration", 0)) < 1:
+	if not scene._consume_resources({"ration": 1}):
 		return {"ok": false, "reason": "面包不足（需要 1 个面包）"}
-	scene.resources["ration"] = int(scene.resources["ration"]) - 1
 	scene.pet_state["last_fed_day"] = scene.total_days_survived
 	var new_cnt: int = int(scene.pet_state.get("feed_count", 0)) + 1
 	scene.pet_state["feed_count"] = new_cnt

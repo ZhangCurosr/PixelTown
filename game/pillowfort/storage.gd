@@ -26,6 +26,7 @@ var _local_store: Dictionary = {}
 var _local_loaded := false
 var _next_local_sub_id := 1
 var _local_auto_save_entries: Dictionary = {}
+var force_write_error: String = ""
 
 
 class _PendingRequest extends RefCounted:
@@ -88,11 +89,20 @@ func get_value(key: String, default_value: Variant = null) -> Dictionary:
 
 ## Saves JSON-serializable `value` under `key` to host cache + cloud (or local JSON on desktop).
 func set_value(key: String, value: Variant) -> Dictionary:
+	if not force_write_error.is_empty():
+		return {"ok": false, "data": null, "error": force_write_error}
 	var bridge := _get_bridge()
 	if bridge == null:
 		_ensure_local_store_loaded()
+		var prev_has := _local_store.has(key)
+		var prev_val: Variant = _local_store.get(key, null)
 		_local_store[key] = _normalize_json_value(value)
 		var ok := _write_local_store()
+		if not ok:
+			if prev_has:
+				_local_store[key] = prev_val
+			else:
+				_local_store.erase(key)
 		return {
 			"ok": ok,
 			"data": value if ok else null,

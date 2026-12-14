@@ -13,12 +13,9 @@ static func _launch_expedition(scene: TownScene, exp_def: Dictionary) -> void:
 		return
 	var cf: int = int(exp_def["cost_food"])
 	var cw: int = int(exp_def["cost_water"])
-	if int(scene.resources["food"]) < cf or int(scene.resources["water"]) < cw:
+	if not scene._consume_resources({"food": cf, "water": cw}):
 		scene.show_alert("补给不足！需要 %d 生粮与 %d 水源。" % [cf, cw], Color(1.0, 0.45, 0.35), 3.0)
 		return
-
-	scene.resources["food"] -= cf
-	scene.resources["water"] -= cw
 
 	var sent_indices: Array[int] = []
 	for idx in range(scene.villagers.size()):

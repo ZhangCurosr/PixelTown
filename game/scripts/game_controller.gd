@@ -47,6 +47,7 @@ const DirectorOps = preload("res://scripts/controller/director.gd")
 const DiplomacyOps = preload("res://scripts/controller/diplomacy.gd")
 const CaveOps = preload("res://scripts/controller/cave.gd")
 const OutpostOps = preload("res://scripts/controller/outpost.gd")
+const SimClock = preload("res://core/clock/sim_clock.gd")
 
 
 func _ready() -> void:
@@ -80,6 +81,7 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if _unsub_auto_save.is_valid():
 		_unsub_auto_save.call()
+	PolicyOps.clear_policy_listeners(self)
 
 
 func get_town_center_pos() -> Vector2:
@@ -222,7 +224,7 @@ func _start_fresh_settlement() -> void:
 
 	people_state = {"next_id": 1, "assignments": []}
 	festival_state = Festivals.make_season_state(year, season_index, day_in_season)
-	policy_state = TownPolicy.make_default_state()
+	PolicyOps.init_fresh_policy(self)
 	family_state = Households.make_default_state()
 	collection_state = CollectionCatalog.make_default_state()
 	director_state = EventDirector.make_default_state(villagers_lost, total_days_survived)
@@ -270,6 +272,7 @@ func _start_fresh_settlement() -> void:
 	caravan_orders.clear()
 	_sync_caravan_visual()
 	loaded_schema_version = 8
+	save_overwrite_blocked = false
 	save_extensions.clear()
 	event_state = _make_default_event_state(total_days_survived, false)
 
@@ -497,7 +500,7 @@ func _process(delta: float) -> void:
 	var prod_us: int = 0
 	var evt_us: int = 0
 	var other_us: int = 0
-	var sim_dt := delta * time_scale
+	var sim_dt: float = SimClock.compute_sim_dt(delta, time_scale)
 	if sim_dt > 0.0:
 		var t_cal: int = Time.get_ticks_usec() if perf_on else 0
 		_tick_time_and_seasons(sim_dt)
@@ -1112,8 +1115,8 @@ func _setup_auto_save() -> void:
 	PersistenceOps._setup_auto_save(self)
 
 
-func _save_checkpoint() -> void:
-	PersistenceOps._save_checkpoint(self)
+func _save_checkpoint() -> Dictionary:
+	return await PersistenceOps._save_checkpoint(self)
 
 
 func _hydrate_from_save(data: Dictionary) -> void:
@@ -1604,6 +1607,10 @@ func _hydrate_policy_from_data(data: Dictionary) -> void:
 	PolicyOps._hydrate_policy_from_data(self, data)
 
 
+func _build_policy_save_dict() -> Dictionary:
+	return PolicyOps._build_policy_save_dict(self)
+
+
 func get_policy_prod_mult(btype: String) -> float:
 	return PolicyOps.get_policy_prod_mult(self, btype)
 
@@ -1624,8 +1631,20 @@ func choose_town_policy(route_id: String) -> Dictionary:
 	return PolicyOps.choose_town_policy(self, route_id)
 
 
+func dispatch_choose_policy(actor: String, request_id: String, route_id: String, step: String = "commit") -> Dictionary:
+	return PolicyOps.dispatch_choose_policy(self, actor, request_id, route_id, step)
+
+
+func query_policy_snapshot() -> Dictionary:
+	return PolicyOps.query_policy_snapshot(self)
+
+
 func build_policy_project(route_id: String) -> Dictionary:
 	return PolicyOps.build_policy_project(self, route_id)
+
+
+func subscribe_policy_changed(cb: Callable) -> Callable:
+	return PolicyOps.subscribe_policy_changed(self, cb)
 
 
 func _hydrate_families_from_data(data: Dictionary) -> void:

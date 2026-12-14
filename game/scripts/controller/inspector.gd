@@ -91,9 +91,8 @@ static func villager_repair_building(scene: TownScene, bid: int) -> bool:
 	var b: Dictionary = scene.buildings[bid]
 	if float(b["hp"]) >= float(b["max_hp"]) * 0.99:
 		return false
-	if int(scene.resources.get("wood", 0)) < 2:
+	if not scene._consume_resources({"wood": 2}):
 		return false
-	scene.resources["wood"] -= 2
 	b["hp"] = minf(float(b["max_hp"]), float(b["hp"]) + 28.0)
 	scene._update_building_hp_visual(b)
 	scene._spawn_floating_text("+28 耐久", (b["world_pos"] as Vector2) + Vector2(0, -24), Color(0.65, 1.0, 0.65))

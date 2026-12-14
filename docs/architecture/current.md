@@ -51,9 +51,37 @@ flowchart LR
 
 `buildings` 管建筑。`town` 管难度、税率、分类、四季、远征和里程碑。`trade` 管贸易、季节提示、行情和订单。`research` 管分支和科技。`people` 管姓名、关系称号、礼物和特质。`encounters` 管敌人。`garrison` 管英雄与驻防。`icons` 管资源图标。`crops` 管作物。`ranks` 管爵位。仍通过 `GameData.BUILDINGS` 等原名读取。修改数值只改源表，避免两份数据漂移。
 
+## 模块交接模板（政策试点与库存示例）
+
+### 1. 政策模块交接记录（`M/governance/`）
+
+- **公开入口与实际签名**（[policy_api.gd](../../game/modules/governance/policy_api.gd)）：
+  - 预览只读：`TownPolicy.can_choose_route(policy_state, route_id, rank_idx, cur_day, gold)`、`TownPolicy.can_build_project(policy_state, route_id, resources)`、`TownPolicy.get_route_multiplier(policy_state, route_id)`、`TownPolicy.compute_caravan_gold(base_gold, policy_state)`（[town_policy.gd](../../game/scripts/town_policy.gd)）。预览不扣款、不改状态。
+  - 初始化与读档：`Policy.init_fresh_state() -> Dictionary`、`Policy.load_from_extensions(extensions: Dictionary) -> Dictionary`、`Policy.save_to_extensions(state: Dictionary, extensions: Dictionary) -> Dictionary`。
+  - 提交命令：`Policy.choose(state, route_id, rank, day, gold, debit: Callable) -> Dictionary`、`Policy.build(state, route_id, resources, debit: Callable) -> Dictionary`。
+  - 对局订阅与释放（[policy.gd](../../game/scripts/controller/policy.gd)）：`PolicyOps.subscribe_policy_changed(scene, cb) -> Callable`、`PolicyOps.clear_policy_listeners(scene)`（随 `game_controller.gd::_exit_tree` 及弹窗 `tree_exiting` 自动释放）。通知载荷：`{"route_id": String, "projects": Array, "affected": ["production", "commerce", "scholarship"]}`。
+- **状态归属与存档键**：状态归对局实例 `scene.policy_state`（[scene_state.gd](../../game/scripts/controller/scene_state.gd)），模块不持有节点。存档只读写 `extensions.policy`（字段 `route_id`、`chosen_day`、`last_switch_day`、`projects`），写入时保留 `extensions` 下其余未知同级键。读档与新局初始化分开，不依赖 `persistence.gd::_hydrate_people_state_from_data` 顺序。
+- **调用方与消费方**：命令入口 `game_controller.gd::choose_town_policy` / `build_policy_project` → `controller/policy.gd` → `policy_api.gd`；订阅刷新方为 [noble_rank_modal.gd](../../game/scripts/noble_rank_modal.gd) 与 [caravan_market_modal.gd](../../game/scripts/caravan_market_modal.gd)；只读倍率消费方在 `assignments.gd::production_info`、`market.gd::complete_caravan_order`、`research.gd::get_research_speed_mult`。
+- **失败行为**：前置条件不足或 `debit` 回调返回 `false` 时，返回 `{"ok": false, "reason": String}`；`policy_state`、库存、HUD 与已建工程保持原状，不发成功通知、不触发 `_save_checkpoint`。
+- **依赖边与约束**：`controller/policy.gd` → `modules/governance/policy_api.gd` → `scripts/town_policy.gd`。模块不引用 `game_controller.gd`、`scene_state.gd`、`*_modal.gd` 或 `pillowfort/storage.gd`。
+- **怎么跑测试**：
+  ```powershell
+  uv run --no-project --with gdtoolkit==4.8.0 python tools/check_dependencies.py
+  python tools/run_scenes.py policy people save_compat
+  ```
+- **怎样回退**：旧入口签名 `choose_town_policy`、`build_policy_project`、`_hydrate_policy_from_data` 均留在 [policy.gd](../../game/scripts/controller/policy.gd) 与 [game_controller.gd](../../game/scripts/game_controller.gd)。若需回退，只需在 `controller/policy.gd` 切回直接调 `TownPolicy` 与显式刷新，不删模块文件、不同时保留两套结算写入。
+
+### 2. 第二个示例：库存满仓入库（`C/inventory.gd` → `M/inventory/`）
+
+- **预览 vs 提交**：
+  - 预览只读：读取 `scene.resources[rtype]` 与 `scene.resource_cap`，计算可入库量 `space = maxi(0, cap - cur)`（金币 `gold` 与蓝图 `blueprint` 不受上限限制）。预览不写 `resources`、不弹飘字、不播音效。
+  - 提交写入：先验后写——扣款项必须全部满足才扣除；入库项按上限截断，并把溢出量 `remaining = amount - received` 返还给调用方决定（例如 `events.gd::_flush_pending_event_rewards` 保留到 `pending_rewards`）。
+- **交给表现层的字段**：库存模块只返回结果字典 `{"ok": bool, "rtype": String, "requested": int, "received": int, "remaining": int, "after": int, "cap": int}`；由对局适配器（[inventory.gd](../../game/scripts/controller/inventory.gd)）拿着 `rtype`、`received`、`world_pos` 与 `GameData.get_resource_name(rtype)` 触发 `_spawn_floating_text` 和 `SfxManager.play_sfx`。模块本身不碰节点或音效。
+- **测试与回退**：按 `python tools/run_scenes.py policy events outpost` 与无界面单测校验容量边界；回退时只需在 `controller/inventory.gd` 的 `has_enough_resources`、`_consume_resources`、`add_resource` 切回原本地逻辑，保持同一时刻只有一处写入 `scene.resources`。
+
 ## 两个实际调用例子
 
-**政策切换**　旧入口 `choose_town_policy` → `controller/policy.gd` → `Policy.choose(state, route_id, rank, day, gold, debit)`。建工程调用 `Policy.build(state, route_id, resources, debit)`。`TownPolicy` 预检，`debit` 由库存入口提供。成功后场景刷新面板、请求保存。失败返回 `ok=false` 和 `reason`。独立模块不持有节点。政策存档仍在 `extensions.policy`。把跨模块默认值初始化拆开，留给 ARCH-08。
+**政策切换**　旧入口 `choose_town_policy` → `controller/policy.gd` → `Policy.choose` 更新 `policy_state` → `scene._refresh_hud()` → `_notify_policy_changed` 刷新打开的订阅面板 → `scene._save_checkpoint()`。失败返回 `ok=false` 与 `reason`，不发通知不写盘。
 
 **生产取工人**　岗位同步后，`assignments.index_workers` 按居民列表顺序选每栋首名有效工人。索引只在当前同步生产遍历内有效，不入档。检视面板仍按实时岗位查询。两边调用 `production_info`，共用工作状态、天赋、熟练度、政策和邻里倍率。未来若在遍历中途重新分配工人，要重建索引或推迟改派。
 

@@ -27,6 +27,9 @@ var diplo_factions_vb: VBoxContainer
 var diplo_feedback_lbl: Label
 var _pending_treaty_faction_id: String = ""
 var _last_diplo_sig: String = ""
+var _unsub_policy: Callable = Callable()
+var refresh_count: int = 0
+var last_policy_event: Dictionary = {}
 
 
 func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> void:
@@ -39,6 +42,11 @@ func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> voi
 	modal_root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	modal_root.theme = ui_theme
 	modal_layer.add_child(modal_root)
+	if controller != null and controller.has_method("subscribe_policy_changed"):
+		_unsub_policy = controller.subscribe_policy_changed(func(payload: Dictionary) -> void:
+			_on_policy_changed(payload)
+		)
+	modal_root.tree_exiting.connect(dispose)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -318,11 +326,25 @@ func close() -> void:
 		modal_root.visible = false
 
 
+func dispose() -> void:
+	if _unsub_policy.is_valid():
+		_unsub_policy.call()
+	_unsub_policy = Callable()
+
+
+func _on_policy_changed(payload: Dictionary) -> void:
+	last_policy_event = payload.duplicate(true)
+	_last_caravan_sig = ""
+	if is_open():
+		refresh()
+
+
 func refresh() -> void:
 	if controller == null or modal_root == null or not modal_root.visible:
 		return
 	if bool(controller.is_settling_new_day):
 		return
+	refresh_count += 1
 
 	var cur_gold: int = int(controller.resources.get("gold", 0))
 	header_gold_lbl.text = "金币：%d" % cur_gold
@@ -381,7 +403,11 @@ func _refresh_caravan_tab() -> void:
 	caravan_timer_bar.value = clampf(c_timer, 0.0, float(controller.CARAVAN_STAY_DURATION))
 
 	var orders: Array = controller.caravan_orders
-	var sig_parts: PackedStringArray = PackedStringArray(["active", str(controller.caravan_visit_count)])
+	var p_route: String = str(controller.policy_state.get("route_id", ""))
+	var p_projs: Array = controller.policy_state.get("projects", [])
+	var sig_parts: PackedStringArray = PackedStringArray([
+		"active", str(controller.caravan_visit_count), p_route, ",".join(p_projs)
+	])
 	for ord_v in orders:
 		var o: Dictionary = ord_v
 		sig_parts.append("%s:%s" % [str(o["id"]), "1" if bool(o.get("completed", false)) else "0"])

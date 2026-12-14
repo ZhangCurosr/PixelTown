@@ -6,6 +6,10 @@ var modal_root: ColorRect
 var active_tab: int = 0
 var _resolving: bool = false
 var _pending_switch_route: String = ""
+var _policy_req_seq: int = 0
+var _unsub_policy: Callable = Callable()
+var refresh_count: int = 0
+var last_policy_event: Dictionary = {}
 
 var tab_buttons: Array[Button] = []
 var tab_containers: Array[Control] = []
@@ -55,6 +59,11 @@ func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> voi
 	modal_root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	modal_root.theme = ui_theme
 	modal_layer.add_child(modal_root)
+	if controller != null and controller.has_method("subscribe_policy_changed"):
+		_unsub_policy = controller.subscribe_policy_changed(func(payload: Dictionary) -> void:
+			_on_policy_changed(payload)
+		)
+	modal_root.tree_exiting.connect(dispose)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -333,9 +342,22 @@ func close() -> void:
 		modal_root.visible = false
 
 
+func dispose() -> void:
+	if _unsub_policy.is_valid():
+		_unsub_policy.call()
+	_unsub_policy = Callable()
+
+
+func _on_policy_changed(payload: Dictionary) -> void:
+	last_policy_event = payload.duplicate(true)
+	if is_open():
+		refresh()
+
+
 func refresh() -> void:
 	if controller == null or modal_root == null or not modal_root.visible:
 		return
+	refresh_count += 1
 	if active_tab == 1:
 		_refresh_policy_tab()
 		return
@@ -522,10 +544,13 @@ func _build_policy_tab() -> Control:
 		_resolving = true
 		var rid := _pending_switch_route
 		_pending_switch_route = ""
-		var res: Dictionary = controller.choose_town_policy(rid)
+		_policy_req_seq += 1
+		var req_id: String = "ui:choose_policy:%s:%d" % [rid, _policy_req_seq]
+		var res: Dictionary = controller.dispatch_choose_policy("ui", req_id, rid, "commit")
 		_resolving = false
 		_show_policy_feedback(res)
-		refresh()
+		if not bool(res.get("ok", false)):
+			refresh()
 	)
 	chb.add_child(c_ok)
 
@@ -559,11 +584,12 @@ func _refresh_policy_tab() -> void:
 	for child in policy_columns_hb.get_children():
 		child.queue_free()
 
-	var pstate: Dictionary = controller.policy_state
-	var cur_route: String = str(pstate.get("route_id", ""))
-	var rank_idx: int = int(controller.noble_rank_index)
-	var cur_day: int = int(controller.total_days_survived)
-	var cur_gold: int = int(controller.resources.get("gold", 0))
+	var snap: Dictionary = controller.query_policy_snapshot()
+	var pstate: Dictionary = snap.get("policy_state", {})
+	var cur_route: String = str(snap.get("route_id", ""))
+	var rank_idx: int = int(snap.get("noble_rank_index", 0))
+	var cur_day: int = int(snap.get("total_days_survived", 0))
+	var cur_gold: int = int(snap.get("gold", 0))
 
 	if rank_idx < TownPolicy.REQUIRED_NOBLE_RANK:
 		policy_summary_lbl.text = "城镇方向：需先晋升【边境骑士】(爵位下标 ≥ 1) 后可选定一条专精路线，解锁专属永久工程。"
@@ -616,7 +642,7 @@ func _refresh_policy_tab() -> void:
 		mult_lbl.add_theme_color_override("font_color", Color(0.76, 0.94, 0.98) if is_active else Color(0.74, 0.76, 0.80))
 		cvb.add_child(mult_lbl)
 
-		var rchk: Dictionary = TownPolicy.can_choose_route(pstate, rid, rank_idx, cur_day, cur_gold)
+		var rchk: Dictionary = controller.dispatch_choose_policy("ui", "", rid, "preview")
 		var sw_btn := Button.new()
 		sw_btn.focus_mode = Control.FOCUS_NONE
 		var can_sw: bool = bool(rchk["ok"])
@@ -686,7 +712,8 @@ func _refresh_policy_tab() -> void:
 			var bres: Dictionary = controller.build_policy_project(cap_rid)
 			_resolving = false
 			_show_policy_feedback(bres)
-			refresh()
+			if not bool(bres.get("ok", false)):
+				refresh()
 		)
 		cvb.add_child(p_btn)
 

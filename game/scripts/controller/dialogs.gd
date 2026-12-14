@@ -139,8 +139,9 @@ static func _build_pause_modal(scene: TownScene, ui_theme: Theme) -> void:
 	UITheme.style_button(save_btn, "gold")
 	save_btn.pressed.connect(func() -> void:
 		SfxManager.play_sfx("click")
-		scene._save_checkpoint()
-		scene.show_alert("拓荒进度已安全保存！", Color(0.45, 0.95, 0.65), 3.0)
+		var res: Dictionary = await scene._save_checkpoint()
+		if bool(res.get("ok", false)):
+			scene.show_alert("拓荒进度已安全保存！", Color(0.45, 0.95, 0.65), 3.0)
 		_toggle_pause_modal(scene)
 	)
 	vb.add_child(save_btn)

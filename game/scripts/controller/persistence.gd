@@ -3,6 +3,7 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const SavePipeline = preload("res://infrastructure/persistence/save_pipeline.gd")
 
 
 # --- Save / Load via PillowfortStorage ---
@@ -95,20 +96,44 @@ static func _build_save_dict(scene: TownScene) -> Dictionary:
 
 static func _setup_auto_save(scene: TownScene) -> void:
 	scene._unsub_auto_save = PillowfortStorage.on_auto_save(func(_reason: String) -> Dictionary:
-		if scene.is_game_over:
+		if scene.is_game_over or scene.save_overwrite_blocked or scene.loaded_schema_version > SavePipeline.CURRENT_SCHEMA_VERSION:
 			return {}
 		return {GameData.SAVE_KEY: _build_save_dict(scene)}
 	, {"intervalMs": 15000})
 
 
-static func _save_checkpoint(scene: TownScene) -> void:
+static func _save_checkpoint(scene: TownScene) -> Dictionary:
 	if scene.is_game_over:
+		var err_over := {"ok": false, "data": null, "error": "游戏已结束"}
+		scene.last_save_result = err_over
+		return err_over
+	if scene.save_overwrite_blocked or scene.loaded_schema_version > SavePipeline.CURRENT_SCHEMA_VERSION:
+		var err_ver := {"ok": false, "data": null, "error": "原存档校验/版本保护，禁止覆盖"}
+		scene.last_save_result = err_ver
+		return err_ver
+	var payload: Dictionary = _build_save_dict(scene)
+	var budget: Dictionary = SavePipeline.check_web_payload_budget(GameData.SAVE_KEY, payload)
+	scene.last_save_bytes = int(budget.get("bytes", 0))
+	var res: Dictionary = await PillowfortStorage.set_value(GameData.SAVE_KEY, payload)
+	scene.last_save_result = res.duplicate(true)
+	if not bool(res.get("ok", false)):
+		scene.show_alert("存档写入失败：%s" % str(res.get("error", "未知错误")), Color(1.0, 0.45, 0.35), 4.0)
+	return res
+
+
+static func _hydrate_from_save(scene: TownScene, raw_data: Dictionary) -> void:
+	var mig: Dictionary = SavePipeline.inspect_and_migrate(raw_data)
+	if not bool(mig.get("ok", false)):
+		var fver: int = int(mig.get("schema_version", SavePipeline.CURRENT_SCHEMA_VERSION + 1))
+		scene._start_fresh_settlement()
+		scene.save_overwrite_blocked = true
+		if str(mig.get("reason", "")) == "unsupported_future_version":
+			scene.loaded_schema_version = fver
+		scene.show_alert(str(mig.get("error", "存档校验失败，已保留原档")), Color(1.0, 0.45, 0.35), 5.0)
 		return
-	PillowfortStorage.set_value(GameData.SAVE_KEY, _build_save_dict(scene))
-
-
-static func _hydrate_from_save(scene: TownScene, data: Dictionary) -> void:
-	scene.loaded_schema_version = maxi(7, int(data.get("schemaVersion", 7)))
+	scene.save_overwrite_blocked = false
+	var data: Dictionary = mig["data"]
+	scene.loaded_schema_version = maxi(SavePipeline.MIN_SUPPORTED_SCHEMA_VERSION, int(mig["source_schema_version"]))
 	scene._init_noise(int(data.get("world_seed", 202612)))
 	scene._reset_landmarks_state()
 	scene._reset_pet_state()
@@ -301,7 +326,7 @@ static func _build_extensions_save_dict(scene: TownScene) -> Dictionary:
 	out["landmarks"] = scene._build_landmarks_save_dict()
 	out["festivals"] = scene._build_festivals_save_dict()
 	out["pet"] = scene._build_pet_save_dict()
-	out["policy"] = scene.policy_state.duplicate(true)
+	out["policy"] = scene._build_policy_save_dict()
 	out["families"] = scene.family_state.duplicate(true)
 	out["collection"] = scene.collection_state.duplicate(true)
 	out["director"] = scene.director_state.duplicate(true)
@@ -314,7 +339,6 @@ static func _build_extensions_save_dict(scene: TownScene) -> Dictionary:
 static func _hydrate_people_state_from_data(scene: TownScene, data: Dictionary) -> void:
 	scene.people_state = {"next_id": 1, "assignments": []}
 	scene.festival_state = Festivals.make_season_state(scene.year, scene.season_index, scene.day_in_season)
-	scene.policy_state = TownPolicy.make_default_state()
 	scene.family_state = Households.make_default_state()
 	scene.collection_state = CollectionCatalog.make_default_state()
 	scene.director_state = EventDirector.make_default_state(scene.villagers_lost, scene.total_days_survived)

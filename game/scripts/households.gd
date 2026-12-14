@@ -167,6 +167,8 @@ static func pick_daily_dinner_pair(state: Dictionary, residents_info: Array[Dict
 				last_d = int((bonds[pk] as Dictionary).get("last_day", 0))
 			if last_d >= cur_day:
 				continue
+			if last_d == 0:
+				return [a, b]
 			if last_d < best_last:
 				best_last = last_d
 				best_a = a

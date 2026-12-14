@@ -52,10 +52,9 @@ static func market_buy_item(scene: TownScene, item_id: String) -> bool:
 	var quote: Dictionary = get_market_quote(scene, item_id)
 	var buy_p: int = int(quote["buy_price"])
 	var qty: int = int(quote["unit_qty"])
-	if int(scene.resources.get("gold", 0)) < buy_p:
+	if not scene._consume_resources({"gold": buy_p}):
 		scene.show_alert("金币不足，无法采购！", Color(1.0, 0.45, 0.32), 2.5)
 		return false
-	scene.resources["gold"] = int(scene.resources["gold"]) - buy_p
 	var dock_pos := _get_caravan_dock_pos(scene)
 	scene.add_resource(item_id, qty, dock_pos)
 	var cur_shift: float = float(scene.market_supply_shift.get(item_id, 0.0))
@@ -72,10 +71,9 @@ static func market_sell_item(scene: TownScene, item_id: String) -> bool:
 	var quote: Dictionary = get_market_quote(scene, item_id)
 	var sell_p: int = int(quote["sell_price"])
 	var qty: int = int(quote["unit_qty"])
-	if sell_p <= 0 or int(scene.resources.get(item_id, 0)) < qty:
+	if sell_p <= 0 or not scene._consume_resources({item_id: qty}):
 		scene.show_alert("库存不足，无法出售！", Color(1.0, 0.45, 0.32), 2.5)
 		return false
-	scene.resources[item_id] = maxi(0, int(scene.resources[item_id]) - qty)
 	var dock_pos := _get_caravan_dock_pos(scene)
 	scene.add_resource("gold", sell_p, dock_pos)
 	var cur_shift: float = float(scene.market_supply_shift.get(item_id, 0.0))

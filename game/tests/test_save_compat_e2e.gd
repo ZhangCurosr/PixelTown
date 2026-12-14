@@ -6,6 +6,8 @@
 # Does not: Modify fixture files or read player saves.
 extends Node
 
+const SavePipeline = preload("res://infrastructure/persistence/save_pipeline.gd")
+
 const FIXTURES := [
 	"res://tests/fixtures/save_compat/save_v7_legacy.json",
 	"res://tests/fixtures/save_compat/save_v8_policy_families.json",
@@ -206,9 +208,77 @@ func _run_all() -> void:
 	for fp in FIXTURES:
 		_assert_eq("fixture_immutable_%s" % fp.get_file(), _read_fixture_text(fp), raw_before[fp])
 
+	# --- 6. ARCH-14: future version guard, corrupted sample, write failure non-overwrite, Web 64K/256K budget ---
+	await _run_arch14_pipeline_tests(packed, v8_data)
+
 	if _failures.is_empty():
 		print("ALL_ARCH04_SAVE_COMPAT_TESTS_PASSED")
 		get_tree().quit(0)
 	else:
 		print("TESTS_FAILED count=%d" % _failures.size())
 		get_tree().quit(1)
+
+
+func _run_arch14_pipeline_tests(packed: PackedScene, valid_v8: Dictionary) -> void:
+	# Corrupted & future version rejection without mutating original
+	var corrupt_empty := SavePipeline.inspect_and_migrate({})
+	_assert_eq("ARCH14_corrupt_empty_rejected", bool(corrupt_empty["ok"]), false)
+	var corrupt_str := SavePipeline.inspect_and_migrate("not a dict")
+	_assert_eq("ARCH14_corrupt_str_rejected", bool(corrupt_str["ok"]), false)
+	var corrupt_fields := SavePipeline.inspect_and_migrate({"schemaVersion": 8, "world_seed": 1})
+	_assert_eq("ARCH14_corrupt_missing_fields_rejected", bool(corrupt_fields["ok"]), false)
+
+	var future_save: Dictionary = valid_v8.duplicate(true)
+	future_save["schemaVersion"] = 99
+	var fut_res := SavePipeline.inspect_and_migrate(future_save)
+	_assert_eq("ARCH14_future_v99_rejected", bool(fut_res["ok"]), false)
+	_assert_eq("ARCH14_future_v99_reason", str(fut_res.get("reason", "")), "unsupported_future_version")
+
+	# Persist a baseline good save (gold=145), then try loading future v99 & simulated disk failure
+	var c_ok: Node = _make_ctrl(packed, valid_v8)
+	var s1: Dictionary = await c_ok._save_checkpoint()
+	_assert_eq("ARCH14_initial_save_ok", bool(s1.get("ok", false)), true)
+	_assert_true("ARCH14_save_bytes_under_64k", int(c_ok.last_save_bytes) > 0 and int(c_ok.last_save_bytes) < SavePipeline.WEB_SINGLE_KEY_LIMIT_BYTES, "bytes=%d" % int(c_ok.last_save_bytes))
+
+	# Simulate write rejection -> must NOT display saved alert & must keep gold=145
+	c_ok.resources["gold"] = 999
+	PillowfortStorage.force_write_error = "SIMULATED_IO_DENIED"
+	var s_fail: Dictionary = await c_ok._save_checkpoint()
+	_assert_eq("ARCH14_write_fail_ok_false", bool(s_fail.get("ok", true)), false)
+	_assert_true("ARCH14_write_fail_alert_not_success", not str(c_ok.alert_label.text).contains("已安全保存") and str(c_ok.alert_label.text).contains("失败"), str(c_ok.alert_label.text))
+	PillowfortStorage.force_write_error = ""
+
+	var read_back: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("ARCH14_write_fail_preserved_old_gold_145", int((read_back["data"] as Dictionary)["resources"]["gold"]), 145)
+	c_ok.queue_free()
+	await get_tree().process_frame
+
+	# Loading future v99 into controller must block checkpoint overwrite of existing gold=145 save
+	var c_fut: Node = _make_ctrl(packed, future_save)
+	var fut_save_attempt: Dictionary = await c_fut._save_checkpoint()
+	_assert_eq("ARCH14_future_overwrite_blocked", bool(fut_save_attempt.get("ok", true)), false)
+	var read_after_fut: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("ARCH14_future_did_not_overwrite_disk", int((read_after_fut["data"] as Dictionary)["resources"]["gold"]), 145)
+	c_fut.queue_free()
+	await get_tree().process_frame
+
+	# Loading corrupt save into controller must also safely initialize fallback world and block overwrite
+	var c_bad: Node = _make_ctrl(packed, {"schemaVersion": 8, "world_seed": 1})
+	var bad_save_attempt: Dictionary = await c_bad._save_checkpoint()
+	_assert_eq("ARCH14_corrupt_overwrite_blocked", bool(bad_save_attempt.get("ok", true)), false)
+	var read_after_bad: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("ARCH14_corrupt_did_not_overwrite_disk", int((read_after_bad["data"] as Dictionary)["resources"]["gold"]), 145)
+	c_bad.queue_free()
+	await get_tree().process_frame
+
+	# Web 64 KiB single-key & 256 KiB total-budget boundary checks
+	var big_blob := "x".repeat(66000)
+	var b_single := SavePipeline.check_web_payload_budget(GameData.SAVE_KEY, {"blob": big_blob})
+	_assert_eq("ARCH14_web_64k_single_exceeded", bool(b_single["ok"]), false)
+	_assert_eq("ARCH14_web_64k_reason", str(b_single["reason"]), "web_single_key_limit")
+
+	var mid_blob := "y".repeat(40000)
+	var b_total := SavePipeline.check_web_payload_budget(GameData.SAVE_KEY, {"blob": mid_blob}, 230000)
+	_assert_eq("ARCH14_web_256k_total_exceeded", bool(b_total["ok"]), false)
+	_assert_eq("ARCH14_web_256k_reason", str(b_total["reason"]), "web_total_limit")
+	await PillowfortStorage.clear()

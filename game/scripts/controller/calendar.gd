@@ -3,6 +3,7 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const SimClock = preload("res://core/clock/sim_clock.gd")
 
 
 static func _tick_time_and_seasons(scene: TownScene, dt: float) -> void:
@@ -13,9 +14,9 @@ static func _tick_time_and_seasons(scene: TownScene, dt: float) -> void:
 	if scene.blizzard_timer > 0.0:
 		scene.blizzard_timer = maxf(0.0, scene.blizzard_timer - dt)
 
-	scene.day_progress += dt / scene.SECONDS_PER_DAY
+	var projected_progress: float = scene.day_progress + (dt / scene.SECONDS_PER_DAY if scene.SECONDS_PER_DAY > 0.0 else 0.0)
 	# Nighttime skirmish pressure (only after Wave 1 is cleared so early game stays fair)
-	if scene.day_progress > 0.72 and not scene._night_raid_checked:
+	if projected_progress > 0.72 and not scene._night_raid_checked:
 		scene._night_raid_checked = true
 		if scene.wave_number >= 1 and scene.total_days_survived >= 3 and scene.enemies.is_empty() and scene.active_spawn_queue.is_empty() and scene.raid_warning_timer <= 0.0:
 			var diff_r: float = float(GameData.get_difficulty_cfg()["raid_mult"])
@@ -25,22 +26,32 @@ static func _tick_time_and_seasons(scene: TownScene, dt: float) -> void:
 				scene._prepare_upcoming_wave_preview()
 				scene.show_alert("夜幕降临，荒野传来嚎叫！第 %d 波夜袭即将提前逼近！" % (scene.wave_number + 1), Color(0.75, 0.78, 1.0), 4.5)
 
-	if scene.day_progress >= 1.0:
-		scene.day_progress -= 1.0
+	var cal_res: Dictionary = SimClock.advance_calendar({
+		"year": scene.year,
+		"season_index": scene.season_index,
+		"day_in_season": scene.day_in_season,
+		"total_days_survived": scene.total_days_survived,
+		"day_progress": scene.day_progress,
+	}, dt, scene.SECONDS_PER_DAY, scene.DAYS_PER_SEASON)
+	var next_cal: Dictionary = cal_res["state"]
+	var crossed: Array = cal_res["crossed_days"]
+	scene.day_progress = float(next_cal["day_progress"])
+
+	for step_v in crossed:
+		var step: Dictionary = step_v
 		scene._night_raid_checked = false
-		scene.day_in_season += 1
-		scene.total_days_survived += 1
+		scene.day_in_season = int(step["day_in_season"])
+		scene.total_days_survived = int(step["total_days_survived"])
+		scene.season_index = int(step["season_index"])
+		scene.year = int(step["year"])
 		scene._respawn_wild_resources(5)
 		scene._on_new_day_pastoral()
 		scene._refresh_market_prices(true)
 
-		var season_changed: bool = scene.day_in_season > scene.DAYS_PER_SEASON
+		var season_changed: bool = bool(step["season_changed"])
 		if season_changed:
-			scene.day_in_season = 1
-			scene.season_index = (scene.season_index + 1) % 4
 			scene.weather_fade_alpha = 0.05
-			if scene.season_index == 0:
-				scene.year += 1
+			if bool(step["new_year"]):
 				scene._check_milestones()
 			scene._on_season_changed_crops()
 			scene._refresh_market_prices(true)

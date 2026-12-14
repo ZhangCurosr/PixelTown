@@ -147,43 +147,58 @@ static func _run_daily_family_step(scene: TownScene, cur_day: int) -> bool:
 				Households.append_memory(scene.family_state, a, cur_day, "friend", b, nb)
 				Households.append_memory(scene.family_state, b, cur_day, "friend", a, na)
 
-	# 4. Trigger partner & child inbox invitations when preconditions hold
+	# 4. Trigger partner & child inbox invitations when preconditions hold (only bonded pairs can reach PARTNER_THRESHOLD)
 	var pending: Array = scene.event_state.get("pending", [])
 	var has_house: bool = scene._count_buildings("house") >= 1
 	var asked_partners: Dictionary = scene.family_state.get("asked_partner_pairs", {})
-	var rids_sorted: Array[int] = []
-	for rid_k in res_map.keys():
-		rids_sorted.append(int(rid_k))
-	rids_sorted.sort()
+	var bonds_dict: Dictionary = scene.family_state.get("bonds", {})
+	var candidate_pairs: Array[Array] = []
+	for pk_raw in bonds_dict.keys():
+		var pk_str := str(pk_raw)
+		if bool(asked_partners.get(pk_str, false)):
+			continue
+		var rec: Variant = bonds_dict[pk_raw]
+		if not (rec is Dictionary) or int((rec as Dictionary).get("score", 0)) < Households.PARTNER_THRESHOLD:
+			continue
+		var parts := pk_str.split(":")
+		if parts.size() != 2:
+			continue
+		var ra := int(parts[0])
+		var rb := int(parts[1])
+		if res_map.has(ra) and res_map.has(rb):
+			candidate_pairs.append([mini(ra, rb), maxi(ra, rb), pk_str])
+	candidate_pairs.sort_custom(func(x: Array, y: Array) -> bool:
+		return int(x[0]) < int(y[0]) or (int(x[0]) == int(y[0]) and int(x[1]) < int(y[1]))
+	)
 
-	for i in range(rids_sorted.size()):
-		for j in range(i + 1, rids_sorted.size()):
-			if pending.size() >= scene.EVENT_PENDING_CAP:
-				break
-			var ra: int = rids_sorted[i]
-			var rb: int = rids_sorted[j]
-			var pk: String = Households.pair_key(ra, rb)
-			if bool(asked_partners.get(pk, false)):
-				continue
-			if Households.get_bond_score(scene.family_state, ra, rb) < Households.PARTNER_THRESHOLD:
-				continue
-			var pchk: Dictionary = Households.can_pair_up(scene.family_state, ra, rb, res_map, cur_day, has_house)
-			if not bool(pchk.get("ok", false)):
-				continue
-			var skey: String = "family_partner:%s" % pk
-			if scene._has_event_source_key(skey):
-				continue
-			asked_partners[pk] = true
-			var na: String = str(res_map[ra]["name"])
-			var nb: String = str(res_map[rb]["name"])
-			scene.enqueue_event(skey, "family_partner", {
-				"rid_a": ra,
-				"rid_b": rb,
-				"title_text": "良缘佳音：%s 与 %s" % [na, nb],
-				"body_text": "「%s」与「%s」每日同食、情意相投，希望能正式结为伴侣、共建新家。" % [na, nb],
-			})
-			changed = true
+	var enqueued_partner := false
+	var last_ra := -1
+	for cp in candidate_pairs:
+		if pending.size() >= scene.EVENT_PENDING_CAP:
 			break
+		var ra: int = int(cp[0])
+		if enqueued_partner and ra == last_ra:
+			continue
+		var rb: int = int(cp[1])
+		var pk: String = str(cp[2])
+		var pchk: Dictionary = Households.can_pair_up(scene.family_state, ra, rb, res_map, cur_day, has_house)
+		if not bool(pchk.get("ok", false)):
+			continue
+		var skey: String = "family_partner:%s" % pk
+		if scene._has_event_source_key(skey):
+			continue
+		asked_partners[pk] = true
+		var na: String = str(res_map[ra]["name"])
+		var nb: String = str(res_map[rb]["name"])
+		scene.enqueue_event(skey, "family_partner", {
+			"rid_a": ra,
+			"rid_b": rb,
+			"title_text": "良缘佳音：%s 与 %s" % [na, nb],
+			"body_text": "「%s」与「%s」每日同食、情意相投，希望能正式结为伴侣、共建新家。" % [na, nb],
+		})
+		changed = true
+		enqueued_partner = true
+		last_ra = ra
 	scene.family_state["asked_partner_pairs"] = asked_partners
 
 	var asked_children: Dictionary = scene.family_state.get("asked_child_pairs", {})

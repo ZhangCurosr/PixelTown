@@ -69,8 +69,422 @@ func _capture(path: String) -> void:
 		img.save_png(_capture_dir.path_join(path))
 
 
+const PolicyApi = preload("res://modules/governance/policy_api.gd")
+const PersistenceOps = preload("res://scripts/controller/persistence.gd")
+const PolicyOps = preload("res://scripts/controller/policy.gd")
+const GameCommands = preload("res://app/game_commands.gd")
+
+
+func _run_arch06_headless_api_tests() -> void:
+	var pstate: Dictionary = TownPolicy.make_default_state()
+	var inv: Dictionary = {"gold": 40, "wood": 30, "stone": 20, "blueprint": 1}
+	var calls: Dictionary = {"count": 0, "reject": false}
+	var debit := func(cost: Dictionary) -> bool:
+		calls["count"] = int(calls["count"]) + 1
+		if bool(calls["reject"]):
+			return false
+		for k in cost.keys():
+			if int(inv.get(k, 0)) < int(cost[k]):
+				return false
+		for k in cost.keys():
+			inv[k] = int(inv.get(k, 0)) - int(cost[k])
+		return true
+
+	# Rank 0 blocked without calling debit
+	var r_rank0: Dictionary = PolicyApi.choose(pstate, "agriculture", 0, 1, int(inv["gold"]), debit)
+	_assert_eq("ARCH06_rank0_blocked", bool(r_rank0["ok"]), false)
+	_assert_eq("ARCH06_rank0_debit_0", int(calls["count"]), 0)
+
+	# First pick free (0 debit calls)
+	var r_first: Dictionary = PolicyApi.choose(pstate, "agriculture", 1, 1, int(inv["gold"]), debit)
+	_assert_eq("ARCH06_first_free_ok", bool(r_first["ok"]), true)
+	_assert_eq("ARCH06_first_free_debit_0", int(calls["count"]), 0)
+	_assert_eq("ARCH06_first_free_gold_40", int(inv["gold"]), 40)
+
+	# Switch after 9 days (day 10) -> blocked
+	var r_d9: Dictionary = PolicyApi.choose(pstate, "commerce", 1, 10, int(inv["gold"]), debit)
+	_assert_eq("ARCH06_day9_blocked", bool(r_d9["ok"]), false)
+	_assert_eq("ARCH06_day9_debit_0", int(calls["count"]), 0)
+
+	# Switch after 10 days (day 11) with 39 gold -> blocked
+	var r_g39: Dictionary = PolicyApi.choose(pstate, "commerce", 1, 11, 39, debit)
+	_assert_eq("ARCH06_gold39_blocked", bool(r_g39["ok"]), false)
+	_assert_eq("ARCH06_gold39_debit_0", int(calls["count"]), 0)
+
+	# Preflight passes (day 11, gold 40) but debit rejects -> state & inventory unchanged
+	calls["reject"] = true
+	var r_rej: Dictionary = PolicyApi.choose(pstate, "commerce", 1, 11, int(inv["gold"]), debit)
+	_assert_eq("ARCH06_choose_debit_reject_ok_false", bool(r_rej["ok"]), false)
+	_assert_eq("ARCH06_choose_debit_reject_called_once", int(calls["count"]), 1)
+	_assert_eq("ARCH06_choose_debit_reject_route_kept", str(pstate["route_id"]), "agriculture")
+	_assert_eq("ARCH06_choose_debit_reject_day_kept", int(pstate["last_switch_day"]), 1)
+	_assert_eq("ARCH06_choose_debit_reject_gold_kept", int(inv["gold"]), 40)
+
+	var r_brej: Dictionary = PolicyApi.build(pstate, "agriculture", inv, debit)
+	_assert_eq("ARCH06_build_debit_reject_ok_false", bool(r_brej["ok"]), false)
+	_assert_eq("ARCH06_build_debit_reject_projects_empty", (pstate["projects"] as Array).size(), 0)
+	_assert_eq("ARCH06_build_debit_reject_wood_kept", int(inv["wood"]), 30)
+
+	# Valid switch with 40 gold -> charges exactly 40 once
+	calls["reject"] = false
+	calls["count"] = 0
+	var r_g40: Dictionary = PolicyApi.choose(pstate, "commerce", 1, 11, int(inv["gold"]), debit)
+	_assert_eq("ARCH06_gold40_switch_ok", bool(r_g40["ok"]), true)
+	_assert_eq("ARCH06_gold40_debit_once", int(calls["count"]), 1)
+	_assert_eq("ARCH06_gold40_inv_0", int(inv["gold"]), 0)
+	_assert_eq("ARCH06_gold40_day_11", int(pstate["last_switch_day"]), 11)
+
+
+func _run_arch07_subscription_tests(packed: PackedScene) -> void:
+	var c1: Node = _make_ctrl(packed)
+	c1.noble_rank_index = 1
+	c1.total_days_survived = 6
+	c1.resources["gold"] = 200
+	c1.resources["wood"] = 100
+	c1.resources["stone"] = 100
+	c1.resources["blueprint"] = 2
+	c1.caravan_active = true
+	c1.caravan_orders.clear()
+	c1.caravan_orders.append({
+		"id": 701,
+		"title": "订阅测试商单",
+		"desc": "校验预览与成交",
+		"req": {"wood": 5},
+		"reward_gold": 100,
+		"reward_prestige": 5,
+		"completed": false,
+	})
+
+	var events_log: Array[Dictionary] = []
+	var unsub: Callable = c1.subscribe_policy_changed(func(payload: Dictionary) -> void:
+		events_log.append(payload)
+	)
+
+	# 1. Both modals closed -> switching succeeds without refreshing closed modals
+	c1.noble_rank_modal.refresh_count = 0
+	c1.caravan_market_modal.refresh_count = 0
+	var r1: Dictionary = c1.choose_town_policy("agriculture")
+	_assert_eq("ARCH07_closed_switch_ok", bool(r1["ok"]), true)
+	_assert_eq("ARCH07_closed_rank_refresh_0", int(c1.noble_rank_modal.refresh_count), 0)
+	_assert_eq("ARCH07_closed_caravan_refresh_0", int(c1.caravan_market_modal.refresh_count), 0)
+	_assert_eq("ARCH07_event_received_1", events_log.size(), 1)
+	_assert_eq("ARCH07_event_route_agri", str(events_log[0]["route_id"]), "agriculture")
+
+	# 2. Failed switch emits 0 notifications
+	var r_fail: Dictionary = c1.choose_town_policy("commerce") # cooldown
+	_assert_eq("ARCH07_fail_switch_blocked", bool(r_fail["ok"]), false)
+	_assert_eq("ARCH07_fail_no_event", events_log.size(), 1)
+
+	# 3. Open both modals -> switch to commerce on Day 16 -> each refreshes exactly once, HUD & preview match
+	c1.total_days_survived = 16
+	c1.noble_rank_modal.open(1)
+	c1.caravan_market_modal.open(0)
+	await get_tree().process_frame
+	var r_pre := int(c1.noble_rank_modal.refresh_count)
+	var m_pre := int(c1.caravan_market_modal.refresh_count)
+	var r2: Dictionary = c1.choose_town_policy("commerce")
+	_assert_eq("ARCH07_open_switch_ok", bool(r2["ok"]), true)
+	_assert_eq("ARCH07_open_rank_refresh_once", int(c1.noble_rank_modal.refresh_count) - r_pre, 1)
+	_assert_eq("ARCH07_open_caravan_refresh_once", int(c1.caravan_market_modal.refresh_count) - m_pre, 1)
+	_assert_true("ARCH07_hud_gold_160", str(c1.res_labels["gold"].text) == "160", str(c1.res_labels["gold"].text))
+	_assert_true("ARCH07_caravan_header_gold_160", str(c1.caravan_market_modal.header_gold_lbl.text).contains("160"))
+	_assert_eq("ARCH07_preview_gold_115", c1.get_policy_caravan_gold(100), 115)
+
+	# 4. Close caravan modal -> build commerce project -> reopen -> preview updates to 125 & matches payout
+	c1.caravan_market_modal.close()
+	var m_closed_pre := int(c1.caravan_market_modal.refresh_count)
+	var bp: Dictionary = c1.build_policy_project("commerce")
+	_assert_eq("ARCH07_build_project_ok", bool(bp["ok"]), true)
+	_assert_eq("ARCH07_closed_caravan_no_refresh_during_build", int(c1.caravan_market_modal.refresh_count), m_closed_pre)
+	c1.caravan_market_modal.open(0)
+	await get_tree().process_frame
+	_assert_eq("ARCH07_reopen_preview_125", c1.get_policy_caravan_gold(100), 125)
+	var g_before := int(c1.resources["gold"])
+	_assert_eq("ARCH07_caravan_complete_125", c1.complete_caravan_order(701), true)
+	_assert_eq("ARCH07_caravan_payout_125", int(c1.resources["gold"]) - g_before, 125)
+
+	# 5. Exit game 1 (without manual unsub) -> _exit_tree releases subscriptions, game 2 independent
+	var exit_stats := {"listeners_after_exit": -1}
+	c1.tree_exited.connect(func() -> void:
+		exit_stats["listeners_after_exit"] = c1._policy_listeners.size()
+	)
+	c1.queue_free()
+	await get_tree().process_frame
+	_assert_eq("ARCH07_game1_listeners_cleared_on_exit", int(exit_stats["listeners_after_exit"]), 0)
+
+	var c2: Node = _make_ctrl(packed)
+	c2.noble_rank_index = 1
+	var ev_count_before := events_log.size()
+	_assert_eq("ARCH07_game2_pick_ok", bool(c2.choose_town_policy("scholarship")["ok"]), true)
+	_assert_eq("ARCH07_game1_not_notified_by_game2", events_log.size(), ev_count_before)
+	c2.queue_free()
+	await get_tree().process_frame
+
+
+func _run_arch08_persistence_tests(packed: PackedScene) -> void:
+	var raw_exts := {
+		"people": {"next_id": 9, "assignments": []},
+		"policy": {
+			"route_id": "commerce",
+			"chosen_day": 7,
+			"last_switch_day": 12,
+			"projects": ["chamber_hall", "chamber_hall", "unknown_proj", "seed_vault"],
+		},
+		"unknown_peer": {"flag": true, "num": 9},
+	}
+	var save_payload := {"schemaVersion": 8, "extensions": raw_exts}
+
+	# 1. Hydrate order A: people then policy
+	var ca: Node = _make_ctrl(packed)
+	ca.resources["gold"] = 50
+	PersistenceOps._hydrate_people_state_from_data(ca, save_payload)
+	PolicyOps._hydrate_policy_from_data(ca, save_payload)
+	var pa_after: Dictionary = ca.policy_state.duplicate(true)
+	var ppl_a: Dictionary = ca.people_state.duplicate(true)
+
+	# 2. Hydrate order B: policy then people (must NOT overwrite policy!)
+	var cb: Node = _make_ctrl(packed)
+	cb.resources["gold"] = 50
+	PolicyOps._hydrate_policy_from_data(cb, save_payload)
+	PersistenceOps._hydrate_people_state_from_data(cb, save_payload)
+	_assert_eq("ARCH08_order_independent_route", str(cb.policy_state["route_id"]), str(pa_after["route_id"]))
+	_assert_eq("ARCH08_order_independent_projects", cb.policy_state["projects"], pa_after["projects"])
+	_assert_eq("ARCH08_order_independent_people_next_id", int(cb.people_state["next_id"]), int(ppl_a["next_id"]))
+	_assert_eq("ARCH08_load_no_gold_charge", int(cb.resources["gold"]), 50)
+	_assert_eq("ARCH08_dedup_valid_projects", cb.policy_state["projects"], ["chamber_hall", "seed_vault"])
+
+	# 3. Legacy missing-key & unknown-route sanitization
+	var leg_loaded := PolicyApi.load_from_extensions({})
+	_assert_eq("ARCH08_missing_key_default_route", str(leg_loaded["route_id"]), "")
+	_assert_eq("ARCH08_missing_key_default_projects", (leg_loaded["projects"] as Array).size(), 0)
+	var unk_loaded := PolicyApi.load_from_extensions({"policy": {"route_id": "bogus_route", "projects": ["seed_vault", "seed_vault"]}})
+	_assert_eq("ARCH08_unknown_route_cleared", str(unk_loaded["route_id"]), "")
+	_assert_eq("ARCH08_unknown_route_keeps_valid_dedup_proj", unk_loaded["projects"], ["seed_vault"])
+
+	# 4. Two JSON roundtrips preserve valid data + unknown sibling keys, no gold deducted
+	var saved_exts1 := PolicyApi.save_to_extensions(cb.policy_state, raw_exts)
+	var rt1: Dictionary = JSON.parse_string(JSON.stringify(saved_exts1)) as Dictionary
+	var loaded1 := PolicyApi.load_from_extensions(rt1)
+	var saved_exts2 := PolicyApi.save_to_extensions(loaded1, rt1)
+	var rt2: Dictionary = JSON.parse_string(JSON.stringify(saved_exts2)) as Dictionary
+	var loaded2 := PolicyApi.load_from_extensions(rt2)
+	_assert_eq("ARCH08_roundtrip2_route", str(loaded2["route_id"]), "commerce")
+	_assert_eq("ARCH08_roundtrip2_projects", loaded2["projects"], ["chamber_hall", "seed_vault"])
+	_assert_eq("ARCH08_roundtrip2_unknown_sibling_kept", int((rt2["unknown_peer"] as Dictionary)["num"]), 9)
+
+	ca.queue_free()
+	cb.queue_free()
+	await get_tree().process_frame
+
+
+func _run_arch09_parity_tests(packed: PackedScene) -> void:
+	# Same starting snapshot fed to PolicyApi vs legacy choose_town_policy/build_policy_project
+	var seed_ctrl: Node = _make_ctrl(packed)
+	seed_ctrl.noble_rank_index = 1
+	seed_ctrl.total_days_survived = 6
+	seed_ctrl.season_index = 0
+	seed_ctrl.resources["gold"] = 120
+	seed_ctrl.resources["wood"] = 80
+	seed_ctrl.resources["stone"] = 60
+	seed_ctrl.resources["blueprint"] = 3
+	seed_ctrl.caravan_active = true
+	seed_ctrl.caravan_orders.clear()
+	seed_ctrl.caravan_orders.append({
+		"id": 909,
+		"title": "四舍五入对照单",
+		"desc": "奇数组合",
+		"req": {"wood": 1},
+		"reward_gold": 101,
+		"reward_prestige": 5,
+		"completed": false,
+	})
+	var snap: Dictionary = JSON.parse_string(JSON.stringify(seed_ctrl._build_save_dict())) as Dictionary
+	seed_ctrl.queue_free()
+	await get_tree().process_frame
+
+	var c_api: Node = _make_ctrl(packed, snap)
+	var c_leg: Node = _make_ctrl(packed, snap)
+
+	# Step 1: First pick commerce (free)
+	var r_api_1: Dictionary = PolicyApi.choose(c_api.policy_state, "commerce", c_api.noble_rank_index, c_api.total_days_survived, int(c_api.resources["gold"]), c_api._consume_resources)
+	var r_leg_1: Dictionary = c_leg.choose_town_policy("commerce")
+	_assert_eq("ARCH09_step1_ok_match", bool(r_api_1["ok"]), bool(r_leg_1["ok"]))
+	_assert_eq("ARCH09_step1_route_match", str(r_api_1.get("route_id", "")), str(r_leg_1.get("route_id", "")))
+	_assert_eq("ARCH09_step1_msg_match", str(r_api_1.get("message", "")), str(r_leg_1.get("message", "")))
+	_assert_eq("ARCH09_step1_state_match", c_api.policy_state, c_leg.policy_state)
+	_assert_eq("ARCH09_step1_gold_match", int(c_api.resources["gold"]), int(c_leg.resources["gold"]))
+	_assert_eq("ARCH09_caravan_round_115_101", c_leg.get_policy_caravan_gold(101), 116)
+
+	# Step 2: Build chamber_hall (30 wood, 20 stone, 1 bp) & repeat build (0 extra cost)
+	var b_api_1: Dictionary = PolicyApi.build(c_api.policy_state, "commerce", c_api.resources, c_api._consume_resources)
+	var b_leg_1: Dictionary = c_leg.build_policy_project("commerce")
+	_assert_eq("ARCH09_build_ok_match", bool(b_api_1["ok"]), bool(b_leg_1["ok"]))
+	_assert_eq("ARCH09_build_pid_match", str(b_api_1.get("project_id", "")), str(b_leg_1.get("project_id", "")))
+	_assert_eq("ARCH09_build_wood_50", int(c_api.resources["wood"]), 50)
+	_assert_eq("ARCH09_build_stone_40", int(c_api.resources["stone"]), 40)
+	_assert_eq("ARCH09_build_bp_2", int(c_api.resources["blueprint"]), 2)
+	_assert_eq("ARCH09_build_wood_match", int(c_api.resources["wood"]), int(c_leg.resources["wood"]))
+	_assert_eq("ARCH09_build_stone_match", int(c_api.resources["stone"]), int(c_leg.resources["stone"]))
+	_assert_eq("ARCH09_build_bp_match", int(c_api.resources["blueprint"]), int(c_leg.resources["blueprint"]))
+	_assert_approx("ARCH09_comm_125", c_leg.get_policy_commerce_mult(), 1.25)
+	_assert_eq("ARCH09_caravan_round_125_101", c_leg.get_policy_caravan_gold(101), 126)
+
+	var b_api_dup: Dictionary = PolicyApi.build(c_api.policy_state, "commerce", c_api.resources, c_api._consume_resources)
+	var b_leg_dup: Dictionary = c_leg.build_policy_project("commerce")
+	_assert_eq("ARCH09_dup_ok_match", bool(b_api_dup["ok"]), bool(b_leg_dup["ok"]))
+	_assert_eq("ARCH09_dup_reason_match", str(b_api_dup.get("reason", "")), str(b_leg_dup.get("reason", "")))
+	_assert_eq("ARCH09_dup_wood_still_50", int(c_api.resources["wood"]), 50)
+
+	# Step 3: Switch to agriculture on Day 16 -> commerce project retained but paused (1.0x), agri 1.15x
+	c_api.total_days_survived = 16
+	c_leg.total_days_survived = 16
+	var r_api_2: Dictionary = PolicyApi.choose(c_api.policy_state, "agriculture", c_api.noble_rank_index, c_api.total_days_survived, int(c_api.resources["gold"]), c_api._consume_resources)
+	var r_leg_2: Dictionary = c_leg.choose_town_policy("agriculture")
+	_assert_eq("ARCH09_switch_ok_match", bool(r_api_2["ok"]), bool(r_leg_2["ok"]))
+	_assert_eq("ARCH09_switch_gold_80", int(c_api.resources["gold"]), 80)
+	_assert_eq("ARCH09_switch_gold_match", int(c_api.resources["gold"]), int(c_leg.resources["gold"]))
+	_assert_eq("ARCH09_switch_state_match", c_api.policy_state, c_leg.policy_state)
+	_assert_approx("ARCH09_comm_paused_1", c_leg.get_policy_commerce_mult(), 1.0)
+	_assert_approx("ARCH09_agri_active_115", c_leg.get_policy_prod_mult("farm"), 1.15)
+	_assert_eq("ARCH09_old_project_retained", TownPolicy.has_project_for_route(c_leg.policy_state, "commerce"), true)
+
+	c_leg.noble_rank_modal.open(1)
+	await _capture("09_arch09_switched_agri.png")
+	c_leg.noble_rank_modal.close()
+	print("ARCH09_PARITY | api_state=%s | leg_state=%s | wood=%d stone=%d bp=%d gold=%d" % [
+		JSON.stringify(c_api.policy_state), JSON.stringify(c_leg.policy_state),
+		int(c_leg.resources["wood"]), int(c_leg.resources["stone"]),
+		int(c_leg.resources["blueprint"]), int(c_leg.resources["gold"]),
+	])
+
+	c_api.queue_free()
+	c_leg.queue_free()
+	await get_tree().process_frame
+
+
+func _find_button_by_text(root: Node, label_text: String) -> Button:
+	for ch in root.get_children():
+		if ch is Button and (ch as Button).text == label_text:
+			return ch as Button
+		var found: Button = _find_button_by_text(ch, label_text)
+		if found != null:
+			return found
+	return null
+
+
+func _run_arch15_dispatch_tests(packed: PackedScene) -> void:
+	var c1: Node = _make_ctrl(packed)
+	c1.noble_rank_index = 1
+	c1.total_days_survived = 1
+	c1.resources["gold"] = 100
+
+	# 1. Read-only query snapshot returns deep copy
+	var snap: Dictionary = GameCommands.query_policy(c1.app_session)
+	snap["resources"]["gold"] = 999999
+	snap["policy_state"]["route_id"] = "tampered"
+	_assert_eq("ARCH15_query_gold_isolated", int(c1.resources["gold"]), 100)
+	_assert_eq("ARCH15_query_policy_isolated", str(c1.policy_state.get("route_id", "")), "")
+
+	# 2. First pick & duplicate request_id dedup (deducts & notifies only once)
+	var pick1: Dictionary = GameCommands.choose_policy(c1.app_session, "test", "req_pick_1", "agriculture", "commit")
+	_assert_eq("ARCH15_first_pick_ok", bool(pick1["ok"]), true)
+
+	var notify_count := {"n": 0}
+	var unsub_cnt: Callable = c1.subscribe_policy_changed(func(_ev: Dictionary) -> void:
+		notify_count["n"] = int(notify_count["n"]) + 1
+	)
+	c1.total_days_survived = 11
+	var sw1: Dictionary = c1.dispatch_choose_policy("test", "req_sw_1", "commerce", "commit")
+	_assert_eq("ARCH15_sw1_ok", bool(sw1["ok"]), true)
+	_assert_eq("ARCH15_sw1_gold_60", int(c1.resources["gold"]), 60)
+	_assert_eq("ARCH15_sw1_notify_1", int(notify_count["n"]), 1)
+
+	var sw1_dup: Dictionary = c1.dispatch_choose_policy("test", "req_sw_1", "commerce", "commit")
+	_assert_eq("ARCH15_dup_ok", bool(sw1_dup["ok"]), true)
+	_assert_eq("ARCH15_dup_flag", bool(sw1_dup.get("deduplicated", false)), true)
+	_assert_eq("ARCH15_dup_no_double_debit", int(c1.resources["gold"]), 60)
+	_assert_eq("ARCH15_dup_no_double_notify", int(notify_count["n"]), 1)
+
+	# 3. Same request_id with different content must be rejected
+	var sw1_conflict: Dictionary = c1.dispatch_choose_policy("test", "req_sw_1", "scholarship", "commit")
+	_assert_eq("ARCH15_conflict_rejected", bool(sw1_conflict["ok"]), false)
+	_assert_eq("ARCH15_conflict_reason", str(sw1_conflict.get("reason", "")), "request_id_conflict")
+	_assert_eq("ARCH15_conflict_route_unchanged", str(c1.policy_state.get("route_id", "")), "commerce")
+	unsub_cnt.call()
+
+	# 4. Preview then balance drop must revalidate live balance on commit
+	c1.total_days_survived = 22
+	var prev_ok: Dictionary = c1.dispatch_choose_policy("ai", "req_prev_1", "agriculture", "preview")
+	_assert_eq("ARCH15_preview_ok", bool(prev_ok["ok"]), true)
+	_assert_eq("ARCH15_preview_no_debit", int(c1.resources["gold"]), 60)
+	c1.resources["gold"] = 30
+	var commit_after_drop: Dictionary = c1.dispatch_choose_policy("ai", "req_reval_fail", "agriculture", "commit")
+	_assert_eq("ARCH15_revalidate_fail", bool(commit_after_drop["ok"]), false)
+	_assert_eq("ARCH15_revalidate_gold_30", int(c1.resources["gold"]), 30)
+
+	# 5. Listener proposing second command is queued to next phase (Phase 1 listeners complete first)
+	c1.resources["gold"] = 100
+	var trace_ev: Array[String] = []
+	var queued_ret: Dictionary = {}
+	var l1_done := {"sent": false}
+	var unsub_l1: Callable = c1.subscribe_policy_changed(func(ev: Dictionary) -> void:
+		trace_ev.append("L1:%s" % str(ev.get("route_id", "")))
+		if not bool(l1_done["sent"]):
+			l1_done["sent"] = true
+			c1.total_days_survived += 10
+			var qr: Dictionary = c1.dispatch_choose_policy("ai", "req_queued_schol", "scholarship", "commit")
+			queued_ret["queued"] = bool(qr.get("queued", false))
+	)
+	var unsub_l2: Callable = c1.subscribe_policy_changed(func(ev: Dictionary) -> void:
+		trace_ev.append("L2:%s" % str(ev.get("route_id", "")))
+	)
+	var p1_res: Dictionary = c1.dispatch_choose_policy("ui", "req_phase1_agri", "agriculture", "commit")
+	_assert_eq("ARCH15_phase1_ok", bool(p1_res["ok"]), true)
+	_assert_eq("ARCH15_listener_cmd_queued", bool(queued_ret.get("queued", false)), true)
+	_assert_eq("ARCH15_phase_order_count_4", trace_ev.size(), 4)
+	if trace_ev.size() == 4:
+		_assert_eq("ARCH15_phase1_L1_first", trace_ev[0], "L1:agriculture")
+		_assert_eq("ARCH15_phase1_L2_before_phase2", trace_ev[1], "L2:agriculture")
+		_assert_eq("ARCH15_phase2_L1_second", trace_ev[2], "L1:scholarship")
+		_assert_eq("ARCH15_phase2_L2_second", trace_ev[3], "L2:scholarship")
+	_assert_eq("ARCH15_phase2_final_route", str(c1.policy_state.get("route_id", "")), "scholarship")
+	_assert_eq("ARCH15_phase2_gold_20", int(c1.resources["gold"]), 20)
+	unsub_l1.call()
+	unsub_l2.call()
+
+	# 6. UI confirm button routes through shared entry and does not double deduct
+	c1.total_days_survived += 10
+	c1.resources["gold"] = 90
+	c1.noble_rank_modal.open(1)
+	c1.noble_rank_modal._pending_switch_route = "commerce"
+	c1.noble_rank_modal.refresh()
+	var confirm_btn: Button = _find_button_by_text(c1.noble_rank_modal.modal_root, "确认切线")
+	_assert_true("ARCH15_ui_confirm_btn_found", confirm_btn != null, "确认切线 button")
+	if confirm_btn != null:
+		confirm_btn.pressed.emit()
+	_assert_eq("ARCH15_ui_switched_commerce", str(c1.policy_state.get("route_id", "")), "commerce")
+	_assert_eq("ARCH15_ui_single_debit_50", int(c1.resources["gold"]), 50)
+	c1.noble_rank_modal.close()
+	c1.queue_free()
+	await get_tree().process_frame
+
+	# 7. New settlement session does not inherit old dedup records
+	var c2: Node = _make_ctrl(packed)
+	c2.noble_rank_index = 1
+	_assert_eq("ARCH15_new_game_dedup_empty", int(c2.app_session.get_dedup_count()), 0)
+	var c2_reuse: Dictionary = c2.dispatch_choose_policy("test", "req_sw_1", "scholarship", "commit")
+	_assert_eq("ARCH15_new_game_reuse_req_id_ok", bool(c2_reuse["ok"]), true)
+	c2.queue_free()
+	await get_tree().process_frame
+
+
 func _run_all() -> void:
+	_run_arch06_headless_api_tests()
 	var packed: PackedScene = load("res://scenes/main.tscn")
+	await _run_arch07_subscription_tests(packed)
+	await _run_arch08_persistence_tests(packed)
+	await _run_arch09_parity_tests(packed)
+	await _run_arch15_dispatch_tests(packed)
 
 	# --- 09-A: Rank requirement, legacy default 1.0, Day 6 pick -> Day 15 blocked -> Day 16 cost 40 ---
 	var ctrl: Node = _make_ctrl(packed)

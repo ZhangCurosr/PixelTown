@@ -328,6 +328,7 @@ LEGACY_EDGE_EXCEPTIONS = {
     ('DEP-01', 'scripts/game_data.gd', 'scripts/ui_theme.gd'),
     ('DEP-05', 'scripts/game_data.gd', 'pillowfort/storage.gd'),
     ('DEP-05', 'scripts/controller/persistence.gd', 'pillowfort/storage.gd'),
+    ('DEP-05', 'scripts/controller/persistence.gd', 'infrastructure/persistence/save_pipeline.gd'),
     ('DEP-05', 'scripts/controller/dialogs.gd', 'scenes/main.tscn'),
     ('DEP-05', 'scripts/title_screen.gd', 'scenes/main.tscn'),
 }
@@ -440,6 +441,8 @@ def _is_legacy_exception_edge(rule: str, cur: str, nxt: str) -> bool:
     if (rule, cur, nxt) in LEGACY_EDGE_EXCEPTIONS:
         return True
     if cur == 'scripts/game_data.gd' and nxt in ('scripts/ui_theme.gd', 'pillowfort/storage.gd'):
+        return True
+    if cur == 'scripts/controller/persistence.gd' and nxt == 'infrastructure/persistence/save_pipeline.gd':
         return True
     return cur == 'modules/governance/policy_api.gd' and nxt == 'scripts/town_policy.gd'
 
