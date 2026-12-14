@@ -485,6 +485,17 @@ const JOB_ASSIGN_PRIORITY: Array[String] = [
 static var _shader: Shader = null
 static var _hat_tex_cache: Dictionary = {}
 static var _tool_tex_cache: Dictionary = {}
+static var _custom_tex_cache: Dictionary = {}
+
+
+static func get_custom_sprite_texture(job_type: String, variant_idx: int = 0) -> Texture2D:
+	var key := job_type if (not job_type.is_empty() and BUILDING_PROFESSIONS.has(job_type)) else ("pioneer_%d" % (absi(variant_idx) % 4))
+	if _custom_tex_cache.has(key):
+		return _custom_tex_cache[key]
+	var path := "res://assets/sprites/villagers/vil_%s.png" % key
+	var tex: Texture2D = load(path) if ResourceLoader.exists(path) else null
+	_custom_tex_cache[key] = tex
+	return tex
 
 
 static func get_profile(job_type: String, villager_name: String, variant_idx: int = -1) -> Dictionary:

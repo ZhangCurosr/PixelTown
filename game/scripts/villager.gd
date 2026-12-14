@@ -50,6 +50,8 @@ var job_building_id: int = -1
 var job_type: String = ""
 var birth_day: int = -1
 var appearance_variant: int = 0
+var _using_custom_sprite: bool = false
+var _custom_base_scale: float = 1.0
 var _appearance_mat: ShaderMaterial = null
 var hat_overlay: Sprite2D = null
 var tool_overlay: Sprite2D = null
@@ -205,6 +207,8 @@ func assign_job(bid: int, btype: String) -> void:
 		return
 	job_building_id = bid
 	job_type = btype
+	_refresh_appearance()
+	_refresh_name_label()
 
 
 func export_resident_record() -> Dictionary:
@@ -220,8 +224,6 @@ func export_resident_record() -> Dictionary:
 		carry_amount,
 		str(State.keys()[int(state)])
 	)
-	_refresh_appearance()
-	_refresh_name_label()
 
 
 func get_job_title() -> String:
@@ -239,12 +241,53 @@ func refresh_age_visual() -> void:
 	_refresh_name_label()
 
 
+func get_portrait_texture() -> Texture2D:
+	var custom_tex := VillagerAppearance.get_custom_sprite_texture(job_type, appearance_variant)
+	if custom_tex != null:
+		return custom_tex
+	return load("res://assets/sprites/villager.png")
+
+
 func _refresh_appearance() -> void:
 	var prof := VillagerAppearance.get_profile(job_type, villager_name, appearance_variant)
 	var child_mode: bool = is_child()
 	var age_scale: float = CHILD_VISUAL_SCALE if child_mode else 1.0
-	if sprite != null:
+	var custom_tex := VillagerAppearance.get_custom_sprite_texture(job_type, appearance_variant)
+	if custom_tex != null and sprite != null:
+		_using_custom_sprite = true
+		sprite.texture = custom_tex
+		sprite.hframes = 1
+		sprite.vframes = 1
+		sprite.frame = 0
+		sprite.material = null
+		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		_custom_base_scale = (46.0 / maxf(1.0, float(custom_tex.get_height()))) * age_scale
+		sprite.scale = Vector2(_custom_base_scale, _custom_base_scale)
+		sprite.offset = Vector2(0.0, -float(custom_tex.get_height()) * 0.48)
+		if hat_overlay != null:
+			hat_overlay.visible = false
+		if tool_overlay != null:
+			tool_overlay.visible = false
+		if carry_icon != null:
+			carry_icon.position = Vector2(0.0, -48.0 * age_scale)
+		if status_label != null:
+			status_label.offset_top = -62.0
+			status_label.offset_bottom = -46.0
+		if hp_bar_bg != null:
+			hp_bar_bg.position = Vector2(-14.0, -52.0)
+		return
+
+	_using_custom_sprite = false
+	var walk_tex: Texture2D = load("res://assets/sprites/villager_walk_6x5.png")
+	if walk_tex != null and sprite != null:
+		sprite.texture = walk_tex
+		sprite.hframes = SHEET_COLS
+		sprite.vframes = SHEET_ROWS
+		sprite.frame = 0
+		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		sprite.scale = Vector2(BASE_SPRITE_SCALE * age_scale, BASE_SPRITE_SCALE * age_scale)
+		sprite.offset = Vector2(0, -110)
+		sprite.material = _appearance_mat
 	if _appearance_mat != null:
 		VillagerAppearance.apply_to_material(_appearance_mat, job_type, villager_name, appearance_variant)
 	if hat_overlay != null:
@@ -402,7 +445,7 @@ func _update_carry_visual() -> void:
 	else:
 		carry_icon.visible = false
 		if tool_overlay != null:
-			tool_overlay.visible = not is_hiding
+			tool_overlay.visible = (not is_hiding) and (not _using_custom_sprite) and (not is_child())
 
 
 func _compute_lod_tier() -> String:
@@ -607,7 +650,7 @@ func _reveal_from_hiding() -> void:
 	if sprite != null:
 		sprite.visible = true
 	if hat_overlay != null:
-		hat_overlay.visible = true
+		hat_overlay.visible = not _using_custom_sprite
 	if shadow != null:
 		shadow.visible = true
 	if name_label != null:
@@ -1110,6 +1153,22 @@ func _follow_route_towards(dest: Vector2, effective_dt: float) -> bool:
 func _animate(dt: float, is_moving: bool) -> void:
 	if sprite == null:
 		return
+	if _using_custom_sprite:
+		if is_moving:
+			anim_timer += dt * 11.5
+			var s_val := sin(anim_timer)
+			var hop := absf(s_val)
+			sprite.position.y = -hop * 3.4
+			sprite.rotation = s_val * 0.068
+			sprite.scale = Vector2(_custom_base_scale * (1.0 - hop * 0.045), _custom_base_scale * (1.0 + hop * 0.045))
+		elif state != State.CELEBRATING and state != State.GATHERING and state != State.REPAIRING:
+			anim_timer += dt * 2.4
+			var breath := sin(anim_timer) * 0.014
+			sprite.position.y = lerpf(sprite.position.y, 0.0, minf(1.0, dt * 12.0))
+			sprite.rotation = lerpf(sprite.rotation, 0.0, minf(1.0, dt * 12.0))
+			sprite.scale = Vector2(_custom_base_scale * (1.0 + breath), _custom_base_scale * (1.0 - breath))
+		return
+
 	var bob := 0.0
 	if is_moving:
 		anim_timer += dt * WALK_FPS

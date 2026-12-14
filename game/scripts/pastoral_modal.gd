@@ -19,6 +19,7 @@ var tab_containers: Array[Control] = []
 
 # Tab 0: Villager Roster & Gifting
 var roster_list_vb: VBoxContainer
+var detail_portrait_rect: TextureRect
 var detail_name_lbl: Label
 var detail_trait_lbl: Label
 var detail_bond_lbl: Label
@@ -207,6 +208,25 @@ func _build_roster_tab() -> Control:
 	rvb.add_theme_constant_override("separation", 7)
 	right_panel.add_child(rvb)
 
+	var profile_hdr := HBoxContainer.new()
+	profile_hdr.add_theme_constant_override("separation", 12)
+	rvb.add_child(profile_hdr)
+
+	var portrait_slot := PanelContainer.new()
+	UITheme.style_panel(portrait_slot, "stone")
+	detail_portrait_rect = TextureRect.new()
+	detail_portrait_rect.custom_minimum_size = Vector2(88, 108)
+	detail_portrait_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	detail_portrait_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	detail_portrait_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	portrait_slot.add_child(detail_portrait_rect)
+	profile_hdr.add_child(portrait_slot)
+
+	var profile_right := VBoxContainer.new()
+	profile_right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	profile_right.add_theme_constant_override("separation", 6)
+	profile_hdr.add_child(profile_right)
+
 	var top_info := HBoxContainer.new()
 	top_info.add_theme_constant_override("separation", 10)
 	detail_name_lbl = Label.new()
@@ -223,13 +243,13 @@ func _build_roster_tab() -> Control:
 	detail_limit_lbl.add_theme_color_override("font_color", Color(0.75, 0.94, 1.0))
 	limit_pill.add_child(detail_limit_lbl)
 	top_info.add_child(limit_pill)
-	rvb.add_child(top_info)
+	profile_right.add_child(top_info)
 
 	detail_trait_lbl = Label.new()
 	detail_trait_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail_trait_lbl.add_theme_font_size_override("font_size", 13)
 	detail_trait_lbl.add_theme_color_override("font_color", Color(0.92, 0.90, 0.84))
-	rvb.add_child(detail_trait_lbl)
+	profile_right.add_child(detail_trait_lbl)
 
 	var bond_row := HBoxContainer.new()
 	bond_row.add_theme_constant_override("separation", 10)
@@ -239,14 +259,14 @@ func _build_roster_tab() -> Control:
 	detail_bond_lbl.add_theme_font_size_override("font_size", 13)
 	detail_bond_lbl.add_theme_color_override("font_color", Color(1.0, 0.68, 0.80))
 	bond_row.add_child(detail_bond_lbl)
-	rvb.add_child(bond_row)
+	profile_right.add_child(bond_row)
 
 	detail_bond_bar = ProgressBar.new()
 	detail_bond_bar.custom_minimum_size = Vector2(0, 12)
 	detail_bond_bar.max_value = 500.0
 	detail_bond_bar.value = 0.0
 	detail_bond_bar.show_percentage = false
-	rvb.add_child(detail_bond_bar)
+	profile_right.add_child(detail_bond_bar)
 
 	var rscroll := ScrollContainer.new()
 	rscroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -646,6 +666,9 @@ func _refresh_roster_tab() -> void:
 		UITheme.style_button(btn, "card_selected" if is_sel else "card")
 		var jtitle: String = "孩童" if v.is_child() else v.get_job_title()
 		var prog_txt: String = _format_roster_job_progress(v)
+		btn.icon = v.get_portrait_texture()
+		btn.expand_icon = true
+		btn.add_theme_constant_override("icon_max_width", 34)
 		btn.text = "#%d [%s] %s · 天赋:%s(%s)\n%s · %s (好感 %d/500)" % [rid, jtitle, vname, tname, tjob, prog_txt, _make_hearts_str(blv), int(v.affinity)]
 
 	if need_rebuild and roster_scroll != null:
@@ -690,6 +713,8 @@ func _refresh_roster_tab() -> void:
 	var tdef_sel: Dictionary = ProfessionRules.get_talent_def(str(sel_v.talent_id))
 	var tname_sel: String = str(tdef_sel.get("name", "无"))
 	var tjob_sel: String = str(tdef_sel.get("job_name", ""))
+	if detail_portrait_rect != null:
+		detail_portrait_rect.texture = sel_v.get_portrait_texture()
 	detail_name_lbl.text = "#%d [%s] %s · %s" % [int(sel_v.resident_id), jtitle_sel, str(sel_v.villager_name), str(tr["name"])]
 	var xp_parts: Array[String] = []
 	for jk in ProfessionRules.TRACKED_JOBS:
