@@ -301,6 +301,15 @@ static func _remap_buildings(ctrl: Node, rows: Array) -> void:
 		var vbid: int = int(v.job_building_id)
 		if id_map.has(vbid):
 			v.job_building_id = int(id_map[vbid])
+	for g in ctrl.guards:
+		if is_instance_valid(g):
+			var gbid: int = int(g.home_building_id)
+			if id_map.has(gbid):
+				g.home_building_id = int(id_map[gbid])
+	if ctrl.pet_state is Dictionary:
+		var hbid: int = int(ctrl.pet_state.get("home_bid", -1))
+		if id_map.has(hbid):
+			ctrl.pet_state["home_bid"] = int(id_map[hbid])
 
 
 static func _restore_enemies(ctrl: Node, rows: Array) -> void:	for row_v in rows:
