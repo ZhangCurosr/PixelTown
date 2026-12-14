@@ -6,6 +6,9 @@
 # Does not: Overwrite player saves when launched from an isolated test project copy.
 extends Node
 
+const SimClock = preload("res://core/clock/sim_clock.gd")
+const EcologyApi = preload("res://modules/ecology/ecology_api.gd")
+
 var _failures: Array[String] = []
 var _capture_dir: String = ""
 
@@ -293,6 +296,9 @@ func _run_all() -> void:
 	_assert_eq("06D_w3_reload_no_duplicate_morale", is_equal_approx(c_w3_rel.morale, 85.0), true)
 	c_w3_rel.queue_free()
 
+	await _run_arch12_clock_tests(packed)
+	await _run_arch20_ecology_tests(packed)
+
 	GameData.pending_load_save = false
 	GameData.cached_save_data = {}
 
@@ -302,3 +308,129 @@ func _run_all() -> void:
 	else:
 		print("TESTS_FAILED_COUNT=%d" % _failures.size())
 		get_tree().quit(1)
+
+
+func _run_arch12_clock_tests(packed: PackedScene) -> void:
+	# 1. Pure SimClock: 1x 84s vs 3x 28s across multi-frame 60Hz ticks both cross 3 days
+	var s1 := {"year": 1, "season_index": 0, "day_in_season": 1, "total_days_survived": 1, "day_progress": 0.0}
+	var crossed_1x := 0
+	for _i in range(84 * 60):
+		var r1 := SimClock.advance_calendar(s1, SimClock.compute_sim_dt(1.0 / 60.0, 1.0))
+		s1 = r1["state"]
+		crossed_1x += (r1["crossed_days"] as Array).size()
+
+	var s3 := {"year": 1, "season_index": 0, "day_in_season": 1, "total_days_survived": 1, "day_progress": 0.0}
+	var crossed_3x := 0
+	for _i in range(28 * 60):
+		var r3 := SimClock.advance_calendar(s3, SimClock.compute_sim_dt(1.0 / 60.0, 3.0))
+		s3 = r3["state"]
+		crossed_3x += (r3["crossed_days"] as Array).size()
+
+	_assert_eq("ARCH12_1x_84s_crosses_3_days", crossed_1x, 3)
+	_assert_eq("ARCH12_3x_28s_crosses_3_days", crossed_3x, 3)
+	_assert_eq("ARCH12_1x_3x_same_total_days", int(s1["total_days_survived"]), int(s3["total_days_survived"]))
+	_assert_eq("ARCH12_1x_3x_same_season", int(s1["season_index"]), int(s3["season_index"]))
+
+	# 2. Single-step 28s rollover vs multi-frame, plus end-of-day-5 season change once
+	var s_single := {"year": 1, "season_index": 0, "day_in_season": 5, "total_days_survived": 5, "day_progress": 0.0}
+	var r_single := SimClock.advance_calendar(s_single, 28.0)
+	var cd_single: Array = r_single["crossed_days"]
+	_assert_eq("ARCH12_single_step_day5_crosses_once", cd_single.size(), 1)
+	_assert_eq("ARCH12_day5_season_changed_true", bool((cd_single[0] as Dictionary)["season_changed"]), true)
+	_assert_eq("ARCH12_day5_to_summer_day1", int((r_single["state"] as Dictionary)["season_index"]), 1)
+	_assert_eq("ARCH12_day5_to_day_in_season_1", int((r_single["state"] as Dictionary)["day_in_season"]), 1)
+
+	# 3. Paused scene (time_scale = 0): camera moves and modal opens, while calendar & production stay frozen
+	var c_p: Node = _make_ctrl(packed)
+	c_p.time_scale = 0.0
+	var f_bid: int = c_p._spawn_building("farm", Vector2i(-3, 2), true)
+	c_p.buildings[f_bid]["prod_timer"] = 1.25
+	var cam_before: Vector2 = c_p.camera.position
+	var prog_before: float = float(c_p.day_progress)
+	var day_before: int = int(c_p.total_days_survived)
+	c_p.camera.position += Vector2(120.0, 0.0)
+	c_p.noble_rank_modal.open(0)
+	c_p._process(1.0)
+	_assert_eq("ARCH12_paused_camera_moved", is_equal_approx(c_p.camera.position.x, cam_before.x + 120.0), true)
+	_assert_eq("ARCH12_paused_modal_open", c_p.noble_rank_modal.is_open(), true)
+	_assert_eq("ARCH12_paused_calendar_frozen", is_equal_approx(float(c_p.day_progress), prog_before), true)
+	_assert_eq("ARCH12_paused_day_frozen", int(c_p.total_days_survived), day_before)
+	_assert_eq("ARCH12_paused_prod_frozen", is_equal_approx(float(c_p.buildings[f_bid]["prod_timer"]), 1.25), true)
+	c_p.noble_rank_modal.close()
+	c_p.queue_free()
+	await get_tree().process_frame
+
+
+func _run_arch20_ecology_tests(packed: PackedScene) -> void:
+	# 1. Pure EcologyApi countdown & intensity rules
+	var wt_paused: Dictionary = EcologyApi.step_weather_timers(5.0, 12.0, 22.0, 0.0)
+	_assert_eq("ARCH20_rule_paused_blizzard_22", is_equal_approx(float(wt_paused["blizzard_timer"]), 22.0), true)
+	var wt_step: Dictionary = EcologyApi.step_weather_timers(5.0, 11.0, 22.0, 11.0)
+	_assert_eq("ARCH20_rule_step_blizzard_11", is_equal_approx(float(wt_step["blizzard_timer"]), 11.0), true)
+	var snap_pure: Dictionary = EcologyApi.make_weather_snapshot(3, "snow", "寒风飞雪", 1.0, 0.0, 11.0, false)
+	_assert_eq("ARCH20_rule_blizzard_intensity_05", is_equal_approx(float(snap_pure["blizzard_intensity"]), 0.5), true)
+	_assert_eq("ARCH20_rule_particles_flag_false", bool(snap_pure["particles_enabled"]), false)
+
+	# 2. Save frame right before Winter; verify transition order, seasonal/unsuited crops, festival & weather countdown
+	var c_pre: Node = _make_ctrl(packed)
+	c_pre.time_scale = 0.0
+	c_pre.year = 1
+	c_pre.season_index = 2
+	c_pre.day_in_season = 5
+	c_pre.total_days_survived = 15
+	c_pre.day_progress = 0.98
+	c_pre.morale = 75.0
+	c_pre.resources["food"] = 100
+	var f_auto: int = c_pre._spawn_building("farm", Vector2i(3, 3), true)
+	c_pre.buildings[f_auto]["auto_crop"] = true
+	c_pre.buildings[f_auto]["crop_id"] = "amber_pumpkin"
+	var f_man: int = c_pre._spawn_building("farm", Vector2i(-3, 3), true)
+	c_pre.set_farm_crop(f_man, "golden_wheat", true)
+	var pre_winter_save: Dictionary = JSON.parse_string(JSON.stringify(c_pre._build_save_dict())) as Dictionary
+	c_pre.queue_free()
+	await get_tree().process_frame
+
+	# Run A: particles ON (last frame before winter ends)
+	var c_on: Node = _make_ctrl(packed, pre_winter_save)
+	c_on.time_scale = 0.0
+	c_on.day_progress = 0.98
+	c_on.weather_particles_enabled = true
+	c_on._tick_time_and_seasons(1.0) # crosses day 5 end -> Winter day 1
+	c_on._tick_buildings(6.0)
+	_assert_eq("ARCH20_transition_order_exact", c_on.last_season_transition_order, EcologyApi.SEASON_TRANSITION_ORDER)
+	_assert_eq("ARCH20_winter_entered_s3", int(c_on.season_index), 3)
+	var fa_id: int = c_on._find_building_by_cell_and_type(Vector2i(3, 3), "farm")
+	var fm_id: int = c_on._find_building_by_cell_and_type(Vector2i(-3, 3), "farm")
+	_assert_eq("ARCH20_auto_crop_frost_radish", str(c_on.buildings[fa_id]["crop_id"]), "frost_radish")
+	_assert_true("ARCH20_manual_wheat_dormant", str(c_on.buildings[fm_id]["status_note"]).contains("休眠冻停"), str(c_on.buildings[fm_id]["status_note"]))
+	_assert_eq("ARCH20_festival_winter_key", str(c_on.festival_state.get("season_key", "")), Festivals.make_instance_key(1, 3))
+	var w_snap_on: Dictionary = c_on.get_weather_snapshot()
+	_assert_eq("ARCH20_winter_blizzard_22s", is_equal_approx(float(w_snap_on["blizzard_remaining"]), 22.0), true)
+	_assert_eq("ARCH20_winter_blizzard_intensity_1", is_equal_approx(float(w_snap_on["blizzard_intensity"]), 1.0), true)
+	var food_on: int = int(c_on.resources["food"])
+	var sc_on: Dictionary = c_on.specialty_crops.duplicate(true)
+
+	# Pause 10 seconds -> weather timers & daily weather do NOT change
+	c_on.time_scale = 0.0
+	var b_before_pause: float = float(c_on.blizzard_timer)
+	var dw_before_pause: String = str(c_on.daily_weather_id)
+	for _p in range(10):
+		c_on._process(1.0)
+	_assert_eq("ARCH20_pause_10s_blizzard_unchanged", is_equal_approx(float(c_on.blizzard_timer), b_before_pause), true)
+	_assert_eq("ARCH20_pause_10s_daily_weather_unchanged", str(c_on.daily_weather_id), dw_before_pause)
+	c_on.queue_free()
+	await get_tree().process_frame
+
+	# Run B: particles OFF -> identical production & weather countdown
+	var c_off: Node = _make_ctrl(packed, pre_winter_save)
+	c_off.time_scale = 0.0
+	c_off.day_progress = 0.98
+	c_off.weather_particles_enabled = false
+	c_off._tick_time_and_seasons(1.0)
+	c_off._tick_buildings(6.0)
+	c_off._tick_weather(1.0)
+	_assert_eq("ARCH20_particles_off_same_food", int(c_off.resources["food"]), food_on)
+	_assert_eq("ARCH20_particles_off_same_crops", c_off.specialty_crops, sc_on)
+	_assert_eq("ARCH20_particles_off_same_blizzard", is_equal_approx(float(c_off.get_weather_snapshot()["blizzard_remaining"]), float(w_snap_on["blizzard_remaining"])), true)
+	c_off.queue_free()
+	await get_tree().process_frame

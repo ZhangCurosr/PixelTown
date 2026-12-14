@@ -109,8 +109,8 @@ static func extinguish_building(scene: TownScene, bid: int, by_villager: bool) -
 	SfxManager.play_sfx("splash")
 	scene._spawn_floating_text("火势扑灭!", b["world_pos"] + Vector2(0, -28), Color(0.45, 0.9, 1.0))
 
-	if by_villager and int(scene.resources["water"]) >= 2:
-		scene.resources["water"] -= 2
+	if by_villager:
+		scene._consume_resources({"water": 2})
 
 	if scene.find_burning_building_id(Vector2.ZERO) == -1:
 		_trigger_campfire_celebration(scene, "齐心协力扑灭了火灾！全镇士气恢复！")

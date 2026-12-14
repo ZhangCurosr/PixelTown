@@ -6,6 +6,13 @@
 # Does not: Overwrite player saves when launched from an isolated test project copy.
 extends Node
 
+const TEST_WORLD_SEED: int = 9901
+const TEST_PAD_CELLS: Array[Vector2i] = [
+	Vector2i(-4, 0), Vector2i(-3, 0),
+	Vector2i(-4, 4), Vector2i(-3, 4), Vector2i(-1, 4), Vector2i(0, 4),
+	Vector2i(-2, 1), Vector2i(-1, 1),
+]
+
 var _failures: Array[String] = []
 var _capture_dir: String = ""
 
@@ -59,16 +66,32 @@ func _make_ctrl(packed: PackedScene, save_dict: Dictionary = {}) -> Node:
 	return ctrl
 
 
+func _bid_labels(ctrl: Node) -> Dictionary:
+	var labels: Dictionary = {}
+	for bid in ctrl.buildings.keys():
+		var b: Dictionary = ctrl.buildings[bid]
+		var cell: Vector2i = b["cell"]
+		labels[int(bid)] = "%s@(%d,%d)" % [str(b["type"]), cell.x, cell.y]
+	return labels
+
+
 func _verify_cache_matches_oracle(ctrl: Node, step_tag: String) -> void:
 	var oracle: Dictionary = ctrl.compute_neighborhood_oracle_snapshot()
 	var cached_avg: float = ctrl.get_average_house_neighborhood_score()
 	_assert_approx("%s_avg_matches_oracle" % step_tag, cached_avg, float(oracle["avg_house_score"]))
+	var bid_labels: Dictionary = _bid_labels(ctrl)
+	var map_parts: Array[String] = []
+	for bid in bid_labels.keys():
+		map_parts.append("%d=%s" % [int(bid), str(bid_labels[bid])])
+	map_parts.sort()
+	print("BID_MAP | %s | %s" % [step_tag, " ".join(PackedStringArray(map_parts))])
 	var per_bid: Dictionary = oracle["per_bid"]
 	for bid in per_bid.keys():
 		var cached: Dictionary = ctrl.get_building_neighborhood_info(int(bid))
 		var exp: Dictionary = per_bid[bid]
-		_assert_eq("%s_score_bid_%d" % [step_tag, int(bid)], int(cached["house_score"]), int(exp["house_score"]))
-		_assert_approx("%s_mult_bid_%d" % [step_tag, int(bid)], float(cached["prod_mult"]), float(exp["prod_mult"]))
+		var label: String = str(bid_labels.get(int(bid), "bid_%d" % int(bid)))
+		_assert_eq("%s_score_%s" % [step_tag, label], int(cached["house_score"]), int(exp["house_score"]))
+		_assert_approx("%s_mult_%s" % [step_tag, label], float(cached["prod_mult"]), float(exp["prod_mult"]))
 
 
 func _capture(path: String) -> void:
@@ -82,6 +105,7 @@ func _capture(path: String) -> void:
 
 
 func _run_all() -> void:
+	GameData.force_world_seed = TEST_WORLD_SEED
 	var packed: PackedScene = load("res://scenes/main.tscn")
 
 	# --- 08-A: Pure unit rules verification ---
@@ -109,6 +133,23 @@ func _run_all() -> void:
 		if is_instance_valid(rn["node"]):
 			(rn["node"] as Node).queue_free()
 	ctrl.resource_nodes.clear()
+	# Random chunk landmarks can occupy the fixed test pad; this scene does not assert landmarks.
+	ctrl._reset_landmarks_state()
+	for pad_cell in TEST_PAD_CELLS:
+		ctrl.surfaces.erase(pad_cell)
+	var pad_blockers: Array[String] = []
+	for pad_cell in TEST_PAD_CELLS:
+		if not ctrl.is_cell_unlocked(pad_cell):
+			pad_blockers.append("locked@%s" % str(pad_cell))
+		if ctrl.get_terrain_at(pad_cell) == SurfaceRules.TERRAIN_WATER:
+			pad_blockers.append("water@%s" % str(pad_cell))
+		if ctrl.occupancy.has(pad_cell):
+			pad_blockers.append("occ@%s" % str(pad_cell))
+		if ctrl.landmark_cell_index.has(pad_cell):
+			pad_blockers.append("landmark@%s" % str(pad_cell))
+		if not ctrl.surface_at(pad_cell).is_empty():
+			pad_blockers.append("surface@%s" % str(pad_cell))
+	_assert_true("08B_test_pad_clear", pad_blockers.is_empty(), str(pad_blockers))
 	# Set villagers to uniform fixed needs so _tick_happiness target is crystal clear
 	for v in ctrl.villagers:
 		v.hunger = 80.0
@@ -222,6 +263,7 @@ func _run_all() -> void:
 
 	GameData.pending_load_save = false
 	GameData.cached_save_data = {}
+	GameData.force_world_seed = -1
 
 	if _failures.is_empty():
 		print("ALL_08_TESTS_PASSED")

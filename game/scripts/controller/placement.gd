@@ -3,6 +3,7 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const BuildPlanner = preload("res://intelligence/tasks/build_planner.gd")
 
 
 static func can_place_building_terrain_only(scene: TownScene, btype: String, cell: Vector2i) -> bool:
@@ -219,3 +220,194 @@ static func _commit_wall_batch(scene: TownScene, cells: Array[Vector2i]) -> void
 	scene._check_milestones()
 	scene._refresh_hud()
 	scene._refresh_build_bar()
+
+
+static func _cell_adjacent_to_water(scene: TownScene, cell: Vector2i) -> bool:
+	for dr in range(-1, 2):
+		for dc in range(-1, 2):
+			if dc == 0 and dr == 0:
+				continue
+			if scene.get_terrain_at(Vector2i(cell.x + dc, cell.y + dr)) == 1:
+				return true
+	return false
+
+
+static func build_ai_plan_snapshot(scene: TownScene, btype: String) -> Dictionary:
+	var ts: int = maxi(1, int(GameData.TILE_SIZE))
+	var min_x: int = 0
+	var max_x: int = 0
+	var min_y: int = 0
+	var max_y: int = 0
+	var zones: Array = scene.territory_zones if scene.territory_zones is Array else []
+	if zones.is_empty():
+		min_x = -12
+		max_x = 12
+		min_y = -12
+		max_y = 12
+	else:
+		min_x = 999999
+		max_x = -999999
+		min_y = 999999
+		max_y = -999999
+		for z in zones:
+			var pos: Vector2 = z.get("pos", Vector2.ZERO)
+			var rad: float = float(z.get("radius", 385.0))
+			var x0 := int(floor((pos.x - rad) / float(ts))) - 1
+			var x1 := int(ceil((pos.x + rad) / float(ts))) + 1
+			var y0 := int(floor((pos.y - rad) / float(ts))) - 1
+			var y1 := int(ceil((pos.y + rad) / float(ts))) + 1
+			min_x = mini(min_x, x0)
+			max_x = maxi(max_x, x1)
+			min_y = mini(min_y, y0)
+			max_y = maxi(max_y, y1)
+
+	var unlocked_cells: Array = []
+	var river_cells: Dictionary = {}
+	var adjacent_water_cells: Dictionary = {}
+	var forest_cells: Dictionary = {}
+	var occupied_cells: Dictionary = {}
+	var landmark_cells: Dictionary = {}
+	var surface_cells: Dictionary = {}
+
+	for y in range(min_y, max_y + 1):
+		for x in range(min_x, max_x + 1):
+			var c := Vector2i(x, y)
+			if not scene.is_cell_unlocked(c):
+				continue
+			unlocked_cells.append(c)
+			if scene.get_terrain_at(c) == 1:
+				river_cells[c] = true
+			elif _cell_adjacent_to_water(scene, c):
+				adjacent_water_cells[c] = true
+			if scene.landmark_cell_index.has(c):
+				landmark_cells[c] = true
+			if not scene.surface_at(c).is_empty():
+				surface_cells[c] = true
+			if scene.occupancy.has(c):
+				var occ: int = int(scene.occupancy[c])
+				if occ < 0:
+					var rn: Dictionary = scene.resource_nodes.get(-occ, {})
+					if str(rn.get("type", "")) == "wood":
+						forest_cells[c] = true
+					else:
+						occupied_cells[c] = true
+				else:
+					occupied_cells[c] = true
+
+	var bdef: Dictionary = SurfaceRules.get_surface_def(btype) if SurfaceRules.is_valid_surface(btype) else GameData.BUILDINGS.get(btype, {})
+	return {
+		"session_id": int(scene.ai_session_id),
+		"surface_version": int(scene.surface_version),
+		"unlocked_cells": unlocked_cells,
+		"river_cells": river_cells,
+		"adjacent_water_cells": adjacent_water_cells,
+		"forest_cells": forest_cells,
+		"occupied_cells": occupied_cells,
+		"landmark_cells": landmark_cells,
+		"surface_cells": surface_cells,
+		"resources": {
+			"wood": int(scene.resources.get("wood", 0)),
+			"stone": int(scene.resources.get("stone", 0)),
+			"gold": int(scene.resources.get("gold", 0)),
+		},
+		"building_def": bdef.duplicate(true),
+	}
+
+
+static func preview_ai_build_plan(scene: TownScene, natural_prompt: String, model_extract_fn: Callable = Callable()) -> Dictionary:
+	var constraints: Dictionary = BuildPlanner.extract_constraints(natural_prompt, model_extract_fn)
+	var btype: String = str(constraints.get("building_type", "house"))
+	var snapshot: Dictionary = build_ai_plan_snapshot(scene, btype)
+	scene.ai_plan_seq += 1
+	var plan: Dictionary = BuildPlanner.plan_from_snapshot(constraints, snapshot, scene.ai_plan_seq)
+	scene.active_ai_build_plan = plan.duplicate(true)
+	scene.ai_plan_preview_cells.clear()
+	for c in plan.get("planned_cells", []):
+		if c is Vector2i:
+			scene.ai_plan_preview_cells.append(c)
+	if scene.world_renderer != null:
+		scene.world_renderer.queue_redraw()
+	return plan
+
+
+static func cancel_ai_build_plan(scene: TownScene) -> Dictionary:
+	var prev_id: String = str(scene.active_ai_build_plan.get("plan_id", ""))
+	scene.active_ai_build_plan.clear()
+	scene.ai_plan_preview_cells.clear()
+	if scene.world_renderer != null:
+		scene.world_renderer.queue_redraw()
+	return {"ok": true, "cancelled": true, "plan_id": prev_id}
+
+
+static func confirm_ai_build_plan(scene: TownScene, plan_id: String = "") -> Dictionary:
+	if scene.active_ai_build_plan.is_empty():
+		return {"ok": false, "reason": "no_active_plan", "invalidated": true}
+	var plan: Dictionary = scene.active_ai_build_plan
+	if not plan_id.is_empty() and str(plan.get("plan_id", "")) != plan_id:
+		return {"ok": false, "reason": "plan_id_mismatch", "invalidated": false}
+
+	var btype: String = str(plan.get("building_type", "house"))
+	var live_snapshot: Dictionary = build_ai_plan_snapshot(scene, btype)
+	var chk: Dictionary = BuildPlanner.validate_commit(plan, live_snapshot, scene.settled_ai_plan_ids)
+	if not bool(chk.get("ok", false)):
+		plan["invalidated"] = true
+		plan["invalidation_reason"] = str(chk.get("reason", "invalidated"))
+		scene.ai_plan_preview_cells.clear()
+		if scene.world_renderer != null:
+			scene.world_renderer.queue_redraw()
+		return chk
+
+	var planned: Array = plan.get("planned_cells", [])
+	var is_surface_plan: bool = SurfaceRules.is_valid_surface(btype)
+	for c_raw in planned:
+		var cell: Vector2i = c_raw
+		if is_surface_plan:
+			var rchk: Dictionary = SurfaceRules.validate_place(btype, scene.get_terrain_at(cell), scene.is_cell_unlocked(cell), scene.occupancy.has(cell) or scene.landmark_cell_index.has(cell), scene.surface_at(cell))
+			if not bool(rchk.get("ok", false)):
+				plan["invalidated"] = true
+				plan["invalidation_reason"] = "cell_occupied_after_preview"
+				scene.ai_plan_preview_cells.clear()
+				return {"ok": false, "reason": "cell_occupied_after_preview", "conflict_cell": cell, "invalidated": true}
+		else:
+			if not can_place_building_terrain_only(scene, btype, cell):
+				plan["invalidated"] = true
+				plan["invalidation_reason"] = "cell_occupied_after_preview"
+				scene.ai_plan_preview_cells.clear()
+				return {"ok": false, "reason": "cell_occupied_after_preview", "conflict_cell": cell, "invalidated": true}
+
+	var built_ids: Array[int] = []
+	var built_cells: Array[Vector2i] = []
+	if is_surface_plan:
+		var cost: Dictionary = SurfaceRules.quote_cells(btype, planned.size())
+		if not scene.has_enough_resources(cost) or not scene._consume_resources(cost):
+			return {"ok": false, "reason": "insufficient_resources_after_preview", "invalidated": true}
+		for c_raw in planned:
+			var cell: Vector2i = c_raw
+			scene.surfaces[cell] = {"type": btype, "bridge_id": 0}
+			built_cells.append(cell)
+		scene.surface_version += 1
+	else:
+		for c_raw in planned:
+			var cell: Vector2i = c_raw
+			var bid: int = scene._spawn_building(btype, cell, false, 1, true)
+			if bid != -1:
+				built_ids.append(bid)
+				built_cells.append(cell)
+
+	scene.settled_ai_plan_ids[str(plan.get("request_id", ""))] = true
+	plan["confirmed"] = true
+	plan["status"] = "confirmed"
+	scene.ai_plan_preview_cells.clear()
+	scene._recalc_caps()
+	scene._refresh_hud()
+	scene._refresh_build_bar()
+	if scene.world_renderer != null:
+		scene.world_renderer.queue_redraw()
+	return {
+		"ok": true,
+		"plan_id": str(plan.get("plan_id", "")),
+		"building_type": btype,
+		"built_count": built_cells.size(),
+		"built_ids": built_ids,
+		"built_cells": built_cells,
+	}

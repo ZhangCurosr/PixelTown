@@ -3,6 +3,8 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const HistoryApi = preload("res://modules/history/history_api.gd")
+const MuseumOps = preload("res://scripts/controller/museum.gd")
 
 
 # ============================================================================
@@ -89,6 +91,9 @@ static func claim_cave_pending(scene: TownScene) -> Dictionary:
 	var pc: Dictionary = scene.cave_state["pending_claim"]
 	var pres: Dictionary = pc.get("resources", {})
 	var pcol: Dictionary = pc.get("collectibles", {})
+	var run_id_claim: int = int(pc.get("run_id", scene.cave_state.get("last_run_id", 0)))
+	var lm_id_claim: String = str(pc.get("landmark_id", ""))
+	# One transaction: stock, collection, history and pending flag all change before the only write.
 	for rk in pres.keys():
 		var amt: int = int(pres[rk])
 		if amt > 0:
@@ -96,10 +101,12 @@ static func claim_cave_pending(scene: TownScene) -> Dictionary:
 	for ck in pcol.keys():
 		var camt: int = int(pcol[ck])
 		if camt > 0:
-			scene.grant_collectible(str(ck), camt)
+			MuseumOps.grant_collectible(scene, str(ck), camt, true)
+	HistoryApi.record_discovery(scene.history_state, "cave_claim", "%s#%d" % [lm_id_claim, run_id_claim], scene.total_days_survived, "矿洞探险结清：%s" % lm_id_claim)
 	scene.cave_state["pending_claim"] = {}
 	scene._refresh_hud()
-	scene._save_checkpoint()
+	if not scene.is_settling_new_day:
+		scene._save_checkpoint()
 	return {"ok": true, "message": "战利品已一次性全部结清带回小镇！"}
 
 

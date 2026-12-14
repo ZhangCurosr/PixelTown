@@ -3,6 +3,7 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const ResourceSnapshot = preload("res://scripts/controller/resource_snapshot.gd")
 
 
 static func _rebuild_unlocked_res_ids(scene: TownScene) -> void:
@@ -15,6 +16,7 @@ static func _rebuild_unlocked_res_ids(scene: TownScene) -> void:
 
 
 static func find_best_resource_node_id(scene: TownScene, from_pos: Vector2, pref_type: String = "", exclude_ids: Dictionary = {}) -> int:
+	var t0: int = Time.get_ticks_usec() if scene.perf_log_enabled else 0
 	if scene._unlocked_res_dirty:
 		_rebuild_unlocked_res_ids(scene)
 	var best_id := -1
@@ -38,10 +40,14 @@ static func find_best_resource_node_id(scene: TownScene, from_pos: Vector2, pref
 			best_id = rid
 	if has_stale:
 		scene._unlocked_res_ids = scene._unlocked_res_ids.filter(func(x: int) -> bool: return scene.resource_nodes.has(x))
+	if scene.perf_log_enabled:
+		scene.perf_gathering_usec += Time.get_ticks_usec() - t0
+		scene.perf_gathering_calls += 1
 	return best_id
 
 
 static func find_best_reachable_resource_node_id(scene: TownScene, score_origin: Vector2, pref_type: String = "", exclude_ids: Dictionary = {}, path_origin: Vector2 = Vector2.INF) -> int:
+	var t0: int = Time.get_ticks_usec() if scene.perf_log_enabled else 0
 	if scene._unlocked_res_dirty:
 		_rebuild_unlocked_res_ids(scene)
 	var start_pos: Vector2 = score_origin if path_origin == Vector2.INF else path_origin
@@ -72,7 +78,13 @@ static func find_best_reachable_resource_node_id(scene: TownScene, score_origin:
 		checked += 1
 		var gcell: Vector2i = c["cell"]
 		if not HaulRoute.find_route(scene, start_cell, gcell, 600).is_empty():
+			if scene.perf_log_enabled:
+				scene.perf_gathering_usec += Time.get_ticks_usec() - t0
+				scene.perf_gathering_calls += 1
 			return int(c["id"])
+	if scene.perf_log_enabled:
+		scene.perf_gathering_usec += Time.get_ticks_usec() - t0
+		scene.perf_gathering_calls += 1
 	return -1
 
 
@@ -145,7 +157,8 @@ static func _spawn_starter_clusters(scene: TownScene) -> void:
 		var cell: Vector2i = grove_center + (item[1] as Vector2i)
 		var bt := scene.get_terrain_at(cell)
 		if bt != 1 and bt != 3 and not scene.occupancy.has(cell):
-			scene._spawn_resource_node(str(item[0]), cell, int(item[2]))
+			var rid := scene._spawn_resource_node(str(item[0]), cell, int(item[2]))
+			ResourceSnapshot.mark_starter(scene, rid)
 
 	var ore_center := Vector2i(int(round((flank_dir.x * 5.8 + away_dir.x * 2.2))), int(round((flank_dir.y * 5.8 + away_dir.y * 2.2))))
 	var ore_plan: Array = [
@@ -159,7 +172,8 @@ static func _spawn_starter_clusters(scene: TownScene) -> void:
 		var cell: Vector2i = ore_center + (item[1] as Vector2i)
 		var bt := scene.get_terrain_at(cell)
 		if bt != 1 and bt != 3 and not scene.occupancy.has(cell):
-			scene._spawn_resource_node(str(item[0]), cell, int(item[2]))
+			var rid := scene._spawn_resource_node(str(item[0]), cell, int(item[2]))
+			ResourceSnapshot.mark_starter(scene, rid)
 
 
 static func _is_near_natural_water(scene: TownScene, wpos: Vector2, tile_rad: int = 3) -> bool:
@@ -200,17 +214,46 @@ static func _count_buildings(scene: TownScene, btype: String) -> int:
 	return scene.get_buildings_of_type(btype).size()
 
 
+static func _map_randf(scene: TownScene) -> float:
+	if scene.rng_streams != null:
+		return scene.rng_streams.randf_stream("map")
+	return randf()
+
+
+static func _map_randi_range(scene: TownScene, from_val: int, to_val: int) -> int:
+	if scene.rng_streams != null:
+		return scene.rng_streams.randi_range_stream("map", from_val, to_val)
+	return randi_range(from_val, to_val)
+
+
+static func _map_randi_index(scene: TownScene, size: int) -> int:
+	if size <= 0:
+		return 0
+	if scene.rng_streams != null:
+		return scene.rng_streams.randi_range_stream("map", 0, size - 1)
+	return randi() % size
+
+
 static func _respawn_wild_resources(scene: TownScene, max_add: int = 6) -> void:
 	if scene.chunks.is_empty():
 		return
 	var chunk_keys := scene.chunks.keys()
+	# Sort so the same map RNG index picks the same chunk regardless of generation order.
+	chunk_keys.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		if a.x == b.x:
+			return a.y < b.y
+		return a.x < b.x
+	)
 	var added := 0
 	var cs := GameData.CHUNK_SIZE
 	for _i in range(max_add * 10):
 		if added >= max_add:
 			break
-		var cpos: Vector2i = chunk_keys[randi() % chunk_keys.size()]
-		var cell := Vector2i(cpos.x * cs + randi() % cs, cpos.y * cs + randi() % cs)
+		var cpos: Vector2i = chunk_keys[_map_randi_index(scene, chunk_keys.size())]
+		var cell := Vector2i(
+			cpos.x * cs + _map_randi_index(scene, cs),
+			cpos.y * cs + _map_randi_index(scene, cs)
+		)
 		if scene.occupancy.has(cell):
 			continue
 		var btype := scene.get_terrain_at(cell)
@@ -225,7 +268,7 @@ static func _respawn_wild_resources(scene: TownScene, max_add: int = 6) -> void:
 				if scene._is_adjacent_to_water_raw(cell):
 					continue
 				if fn > 0.16:
-					rtype = "wood" if randf() < 0.80 else "berry"
+					rtype = "wood" if _map_randf(scene) < 0.80 else "berry"
 				elif fn > 0.02:
 					rtype = "berry"
 			2:
@@ -245,8 +288,10 @@ static func _respawn_wild_resources(scene: TownScene, max_add: int = 6) -> void:
 			5:
 				var on5 := scene.noise_ore.get_noise_2d(float(cell.x), float(cell.y))
 				if on5 > 0.18:
-					rtype = "ore" if randf() < 0.65 else "gold_ore"
+					rtype = "ore" if _map_randf(scene) < 0.65 else "gold_ore"
 		if rtype.is_empty():
 			continue
-		scene._spawn_resource_node(rtype, cell, randi_range(22, 34))
-		added += 1
+		var rid := scene._spawn_resource_node(rtype, cell, _map_randi_range(scene, 22, 34))
+		if rid != -1:
+			ResourceSnapshot.mark_regrown(scene, rid)
+			added += 1

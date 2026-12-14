@@ -3,6 +3,7 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const PersistenceOps = preload("res://scripts/controller/persistence.gd")
 
 
 static func _build_expedition_modal(scene: TownScene, ui_theme: Theme) -> void:
@@ -139,11 +140,29 @@ static func _build_pause_modal(scene: TownScene, ui_theme: Theme) -> void:
 	UITheme.style_button(save_btn, "gold")
 	save_btn.pressed.connect(func() -> void:
 		SfxManager.play_sfx("click")
-		scene._save_checkpoint()
-		scene.show_alert("拓荒进度已安全保存！", Color(0.45, 0.95, 0.65), 3.0)
-		_toggle_pause_modal(scene)
+		var res: Dictionary = await PersistenceOps._save_and_report_failure(scene)
+		if bool(res.get("ok", false)):
+			scene.show_alert("拓荒进度已安全保存！", Color(0.45, 0.95, 0.65), 3.0)
+			_toggle_pause_modal(scene)
+		# 保存失败时不关闭菜单，保留本局状态，按钮可再次点击重试。
 	)
 	vb.add_child(save_btn)
+
+	var ai_set_btn := Button.new()
+	ai_set_btn.text = "本机模型与离线设置"
+	ai_set_btn.custom_minimum_size = Vector2(0, 42)
+	ai_set_btn.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(ai_set_btn, "compact")
+	ai_set_btn.pressed.connect(func() -> void:
+		SfxManager.play_sfx("click")
+		if scene.ai_settings_modal != null:
+			scene.ai_settings_modal.open()
+	)
+	vb.add_child(ai_set_btn)
+
+	if scene.ai_settings_modal == null:
+		scene.ai_settings_modal = AiSettingsModal.new()
+		scene.ai_settings_modal.build(scene, scene.modal_layer, ui_theme)
 
 	var restart_btn := Button.new()
 	restart_btn.text = "重新开局（新种子）"
@@ -165,7 +184,10 @@ static func _build_pause_modal(scene: TownScene, ui_theme: Theme) -> void:
 	UITheme.style_button(title_btn, "danger")
 	title_btn.pressed.connect(func() -> void:
 		SfxManager.play_sfx("click")
-		scene._save_checkpoint()
+		var res: Dictionary = await PersistenceOps._save_and_report_failure(scene)
+		if not bool(res.get("ok", false)):
+			# 没有写成功就不切场景，避免把上次成功的旧档当成这次的结果。
+			return
 		scene.get_tree().paused = false
 		scene.get_tree().change_scene_to_file("res://scenes/title_screen.tscn")
 	)
@@ -310,6 +332,8 @@ static func _open_expedition_modal(scene: TownScene) -> void:
 
 
 static func _toggle_pause_modal(scene: TownScene) -> void:
+	if scene.ai_settings_modal != null and scene.ai_settings_modal.is_open():
+		scene.ai_settings_modal.close()
 	SfxManager.play_sfx("click")
 	scene.pause_modal.visible = not scene.pause_modal.visible
 	scene.get_tree().paused = scene.pause_modal.visible

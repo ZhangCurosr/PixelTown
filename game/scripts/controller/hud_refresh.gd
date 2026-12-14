@@ -29,7 +29,7 @@ static func _clear_build_selection(scene: TownScene) -> void:
 
 
 static func _refresh_build_bar(scene: TownScene) -> void:
-	if scene.build_grid == null:
+	if scene.is_headless_sim or scene.build_grid == null:
 		return
 	for ch in scene.build_grid.get_children():
 		ch.queue_free()
@@ -251,6 +251,8 @@ static func _refresh_happiness_panel(scene: TownScene) -> void:
 
 
 static func _refresh_hud(scene: TownScene) -> void:
+	if scene.is_headless_sim:
+		return
 	for rkey in scene.res_labels.keys():
 		var lbl: Label = scene.res_labels[rkey]
 		var val: int = int(scene.resources.get(rkey, 0))

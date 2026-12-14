@@ -3,6 +3,7 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const DiplomacyTask = preload("res://intelligence/tasks/diplomacy.gd")
 
 
 # ============================================================================
@@ -208,3 +209,14 @@ static func get_diplomacy_met_factions(scene: TownScene) -> Array[Dictionary]:
 	if scene.diplomacy_state.is_empty():
 		return []
 	return Diplomacy.get_met_factions(scene.diplomacy_state)
+
+
+## Commits an AI-negotiated draft treaty through existing Diplomacy signing rules with request_id dedup.
+static func confirm_ai_negotiated_treaty(scene: TownScene, draft: Dictionary, request_id: String, settled_ids: Dictionary) -> Dictionary:
+	var chk: Dictionary = DiplomacyTask.validate_confirm(draft, scene.diplomacy_state, scene.resources, settled_ids, request_id)
+	if not bool(chk.get("ok", false)):
+		return chk
+	var res: Dictionary = sign_diplomacy_treaty(scene, str(chk["faction_id"]))
+	if bool(res.get("ok", false)) and not request_id.is_empty():
+		settled_ids[request_id] = true
+	return res

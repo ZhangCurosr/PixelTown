@@ -1,0 +1,2803 @@
+{
+	"active_commissions": [
+		{
+			"days_left": 4,
+			"desc": "「最近正在筹备春季储备，能否帮忙筹集 4 份面粉？定有重谢！」",
+			"id": 1,
+			"req_amount": 4,
+			"req_item": "flour",
+			"reward_affinity": 59,
+			"reward_gold": 46,
+			"reward_morale": 7,
+			"title": "急需 4 份面粉",
+			"villager_name": "晴儿"
+		},
+		{
+			"days_left": 5,
+			"desc": "「最近正在筹备春季储备，能否帮忙筹集 2 份面包？定有重谢！」",
+			"id": 2,
+			"req_amount": 2,
+			"req_item": "ration",
+			"reward_affinity": 64,
+			"reward_gold": 36,
+			"reward_morale": 5,
+			"title": "急需 2 份面包",
+			"villager_name": "石头"
+		},
+		{
+			"days_left": 4,
+			"desc": "「最近正在筹备春季储备，能否帮忙筹集 4 份麦酒？定有重谢！」",
+			"id": 3,
+			"req_amount": 4,
+			"req_item": "ale",
+			"reward_affinity": 63,
+			"reward_gold": 46,
+			"reward_morale": 6,
+			"title": "急需 4 份麦酒",
+			"villager_name": "阿木"
+		}
+	],
+	"active_research": {},
+	"buildings": [
+		{
+			"cx": 0,
+			"cy": 0,
+			"hp": 125.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "campfire"
+		},
+		{
+			"cx": -2,
+			"cy": -1,
+			"hp": 155.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "warehouse"
+		},
+		{
+			"cx": 2,
+			"cy": 0,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "notice_board"
+		},
+		{
+			"cx": -1,
+			"cy": -1,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -1,
+			"cy": 0,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -1,
+			"cy": 1,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 0,
+			"cy": -1,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 0,
+			"cy": 1,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 1,
+			"cy": -1,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 1,
+			"cy": 0,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 1,
+			"cy": 1,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -2,
+			"cy": -2,
+			"hp": 95.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "lumber_camp"
+		},
+		{
+			"cx": -2,
+			"cy": 0,
+			"hp": 95.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "lumber_camp"
+		},
+		{
+			"cx": -2,
+			"cy": 1,
+			"hp": 95.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "lumber_camp"
+		},
+		{
+			"cx": -2,
+			"cy": 2,
+			"hp": 95.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "lumber_camp"
+		},
+		{
+			"cx": -1,
+			"cy": -2,
+			"hp": 95.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "lumber_camp"
+		},
+		{
+			"cx": -1,
+			"cy": 2,
+			"hp": 95.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "lumber_camp"
+		},
+		{
+			"cx": 0,
+			"cy": -2,
+			"hp": 95.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "lumber_camp"
+		},
+		{
+			"cx": 0,
+			"cy": 2,
+			"hp": 95.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "lumber_camp"
+		},
+		{
+			"cx": 1,
+			"cy": -2,
+			"hp": 95.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "lumber_camp"
+		},
+		{
+			"cx": 1,
+			"cy": 2,
+			"hp": 95.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "lumber_camp"
+		},
+		{
+			"cx": 2,
+			"cy": -2,
+			"hp": 95.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "lumber_camp"
+		},
+		{
+			"cx": 2,
+			"cy": -1,
+			"hp": 95.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "lumber_camp"
+		},
+		{
+			"cx": 2,
+			"cy": 1,
+			"hp": 95.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "lumber_camp"
+		},
+		{
+			"cx": 2,
+			"cy": 2,
+			"hp": 95.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "lumber_camp"
+		},
+		{
+			"cx": -3,
+			"cy": -3,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": -3,
+			"cy": -2,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": -3,
+			"cy": -1,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": -3,
+			"cy": 0,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": -3,
+			"cy": 1,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": -3,
+			"cy": 2,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": -3,
+			"cy": 3,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": -2,
+			"cy": -3,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": -2,
+			"cy": 3,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": -1,
+			"cy": -3,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": -1,
+			"cy": 3,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": 0,
+			"cy": -3,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": 0,
+			"cy": 3,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": 1,
+			"cy": -3,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": 1,
+			"cy": 3,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": 2,
+			"cy": -3,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": 2,
+			"cy": 3,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": 3,
+			"cy": -3,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": 3,
+			"cy": -2,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": 3,
+			"cy": -1,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": 3,
+			"cy": 0,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": 3,
+			"cy": 1,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": 3,
+			"cy": 2,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": 3,
+			"cy": 3,
+			"hp": 120.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "bakery"
+		},
+		{
+			"cx": -4,
+			"cy": -4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -4,
+			"cy": -3,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -4,
+			"cy": -1,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -4,
+			"cy": 0,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -4,
+			"cy": 1,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -4,
+			"cy": 2,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -3,
+			"cy": -4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -2,
+			"cy": -4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -1,
+			"cy": -4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -1,
+			"cy": 4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 0,
+			"cy": -4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 0,
+			"cy": 4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 1,
+			"cy": -4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 1,
+			"cy": 4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 2,
+			"cy": -4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 2,
+			"cy": 4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 3,
+			"cy": -4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 3,
+			"cy": 4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 4,
+			"cy": -4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 4,
+			"cy": -2,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 4,
+			"cy": -1,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 4,
+			"cy": 0,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 4,
+			"cy": 1,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 4,
+			"cy": 2,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 4,
+			"cy": 3,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 4,
+			"cy": 4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -5,
+			"cy": -5,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -5,
+			"cy": -4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -5,
+			"cy": -2,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -5,
+			"cy": -1,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -5,
+			"cy": 0,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -5,
+			"cy": 1,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -5,
+			"cy": 2,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -5,
+			"cy": 4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -4,
+			"cy": -5,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -4,
+			"cy": 5,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -3,
+			"cy": -5,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -1,
+			"cy": -5,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": -1,
+			"cy": 5,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 0,
+			"cy": -5,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 0,
+			"cy": 5,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 1,
+			"cy": -5,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 2,
+			"cy": -5,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 2,
+			"cy": 5,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 3,
+			"cy": -5,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 4,
+			"cy": -5,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 4,
+			"cy": 5,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 5,
+			"cy": -5,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 5,
+			"cy": -4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 5,
+			"cy": -3,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 5,
+			"cy": -2,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 5,
+			"cy": -1,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 5,
+			"cy": 1,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 5,
+			"cy": 2,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 5,
+			"cy": 3,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"cx": 5,
+			"cy": 4,
+			"hp": 105.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "house"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": -6,
+			"cy": -5,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": -6,
+			"cy": -4,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": -6,
+			"cy": -3,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": -6,
+			"cy": -2,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": -6,
+			"cy": -1,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": -6,
+			"cy": 0,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": -6,
+			"cy": 1,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": -6,
+			"cy": 2,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": -6,
+			"cy": 3,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": -6,
+			"cy": 4,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": -6,
+			"cy": 5,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": -5,
+			"cy": -6,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": -5,
+			"cy": 6,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": -3,
+			"cy": -6,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": -3,
+			"cy": 6,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": -1,
+			"cy": -6,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": 0,
+			"cy": -6,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		},
+		{
+			"auto_crop": true,
+			"crop_id": "golden_wheat",
+			"cx": 0,
+			"cy": 6,
+			"hp": 85.0,
+			"level": 1,
+			"target_mode": 0,
+			"type": "farm"
+		}
+	],
+	"caravan_active": false,
+	"caravan_orders": [],
+	"caravan_timer": 14.0,
+	"caravan_visit_count": 0,
+	"completed_milestones": {},
+	"day_in_season": 1,
+	"difficulty": 1,
+	"earned_prestige": 0,
+	"expeditions_completed": 0,
+	"extensions": {
+		"cave": {
+			"active_run": {},
+			"entered_day_by_landmark": {},
+			"last_run_id": 0,
+			"pending_claim": {}
+		},
+		"collection": {
+			"bag": {},
+			"claimed_sets": {},
+			"discovered_day": {},
+			"donated": {},
+			"harvest_progress": {},
+			"migrated_landmarks": {}
+		},
+		"diplomacy": {
+			"active_treaty": {},
+			"delivered_letter_keys": {},
+			"factions": {
+				"grove": {
+					"history": [],
+					"last_aid_day": 0,
+					"met": false,
+					"met_day": 0,
+					"relation": 0
+				},
+				"ridge": {
+					"history": [],
+					"last_aid_day": 0,
+					"met": false,
+					"met_day": 0,
+					"relation": 0
+				}
+			},
+			"next_treaty_id": 1,
+			"queued_letters": []
+		},
+		"director": {
+			"daily_loss_deltas": {},
+			"last_by_type": {},
+			"last_evaluated_day": 1,
+			"last_loss_day": 1,
+			"last_regular_day": 0,
+			"prev_lost_total": 0,
+			"reasons": []
+		},
+		"events": {
+			"history": [],
+			"last_day": 1,
+			"next_periodic_day": 5,
+			"next_seq": 1,
+			"pending": [],
+			"pending_rewards": {},
+			"scheduled": []
+		},
+		"families": {
+			"adult_logged": {},
+			"asked_child_pairs": {},
+			"asked_partner_pairs": {},
+			"birth_days": {},
+			"bonds": {},
+			"children": {},
+			"grief_until": {},
+			"had_child_pairs": {},
+			"last_dinner_day": 0,
+			"memories": {},
+			"names": {
+				"1": "阿木",
+				"10": "镇民10",
+				"100": "镇民100",
+				"11": "镇民11",
+				"12": "镇民12",
+				"13": "镇民13",
+				"14": "镇民14",
+				"15": "镇民15",
+				"16": "镇民16",
+				"17": "镇民17",
+				"18": "镇民18",
+				"19": "镇民19",
+				"2": "小禾",
+				"20": "镇民20",
+				"21": "镇民21",
+				"22": "镇民22",
+				"23": "镇民23",
+				"24": "镇民24",
+				"25": "镇民25",
+				"26": "镇民26",
+				"27": "镇民27",
+				"28": "镇民28",
+				"29": "镇民29",
+				"3": "石头",
+				"30": "镇民30",
+				"31": "镇民31",
+				"32": "镇民32",
+				"33": "镇民33",
+				"34": "镇民34",
+				"35": "镇民35",
+				"36": "镇民36",
+				"37": "镇民37",
+				"38": "镇民38",
+				"39": "镇民39",
+				"4": "晴儿",
+				"40": "镇民40",
+				"41": "镇民41",
+				"42": "镇民42",
+				"43": "镇民43",
+				"44": "镇民44",
+				"45": "镇民45",
+				"46": "镇民46",
+				"47": "镇民47",
+				"48": "镇民48",
+				"49": "镇民49",
+				"5": "镇民5",
+				"50": "镇民50",
+				"51": "镇民51",
+				"52": "镇民52",
+				"53": "镇民53",
+				"54": "镇民54",
+				"55": "镇民55",
+				"56": "镇民56",
+				"57": "镇民57",
+				"58": "镇民58",
+				"59": "镇民59",
+				"6": "镇民6",
+				"60": "镇民60",
+				"61": "镇民61",
+				"62": "镇民62",
+				"63": "镇民63",
+				"64": "镇民64",
+				"65": "镇民65",
+				"66": "镇民66",
+				"67": "镇民67",
+				"68": "镇民68",
+				"69": "镇民69",
+				"7": "镇民7",
+				"70": "镇民70",
+				"71": "镇民71",
+				"72": "镇民72",
+				"73": "镇民73",
+				"74": "镇民74",
+				"75": "镇民75",
+				"76": "镇民76",
+				"77": "镇民77",
+				"78": "镇民78",
+				"79": "镇民79",
+				"8": "镇民8",
+				"80": "镇民80",
+				"81": "镇民81",
+				"82": "镇民82",
+				"83": "镇民83",
+				"84": "镇民84",
+				"85": "镇民85",
+				"86": "镇民86",
+				"87": "镇民87",
+				"88": "镇民88",
+				"89": "镇民89",
+				"9": "镇民9",
+				"90": "镇民90",
+				"91": "镇民91",
+				"92": "镇民92",
+				"93": "镇民93",
+				"94": "镇民94",
+				"95": "镇民95",
+				"96": "镇民96",
+				"97": "镇民97",
+				"98": "镇民98",
+				"99": "镇民99"
+			},
+			"parents": {},
+			"partner_days": {},
+			"partners": {}
+		},
+		"festivals": {
+			"last_settled_key": "",
+			"prepared": false,
+			"result": "",
+			"season_key": "Y1:S0"
+		},
+		"landmarks": {
+			"first_village": {
+				"cx": 8,
+				"cy": -7,
+				"id": "0,-1:8,-7"
+			},
+			"records": [
+				{
+					"chunk_x": 0,
+					"chunk_y": -1,
+					"cx": 8,
+					"cy": -7,
+					"discovered": false,
+					"id": "0,-1:8,-7",
+					"is_first_village": true,
+					"outcome": "",
+					"surveyed": false,
+					"type": "old_village"
+				}
+			]
+		},
+		"outpost": {
+			"exists": false,
+			"founded_day": 0,
+			"last_daily_note": "",
+			"last_settled_day": 0,
+			"ledger": [],
+			"name": "",
+			"next_shipment_id": 1,
+			"outpost_id": 1,
+			"residents": [],
+			"route": "",
+			"shipments": [],
+			"stock": {
+				"food": 0,
+				"ore": 0,
+				"stone": 0,
+				"water": 0,
+				"wood": 0
+			}
+		},
+		"people": {
+			"assignments": [],
+			"next_id": 101
+		},
+		"pet": {
+			"adopted": false,
+			"companion_rid": 0,
+			"exists": true,
+			"feed_count": 0,
+			"home_cx": -2,
+			"home_cy": -2,
+			"home_house_cx": -1,
+			"home_house_cy": -1,
+			"home_is_campfire": false,
+			"last_fed_day": 0,
+			"name": ""
+		},
+		"policy": {
+			"chosen_day": 0,
+			"last_switch_day": 0,
+			"projects": [],
+			"route_id": ""
+		},
+		"surfaces": {
+			"bridges": [],
+			"items": [],
+			"next_bridge_id": 1
+		}
+	},
+	"garrison_level": 1,
+	"garrison_xp": 0,
+	"guard_gear_tier": 0,
+	"hero_armor_tier": 0,
+	"hero_level": 1,
+	"hero_weapon_tier": 0,
+	"hero_xp": 0,
+	"market_price_mults": {
+		"ale": 0.94,
+		"blueprint": 0.9,
+		"clothes": 0.91,
+		"flour": 1.1,
+		"food": 0.98,
+		"fruit": 1.07,
+		"iron": 0.99,
+		"ore": 0.97,
+		"ration": 0.95,
+		"stone": 1.09,
+		"tools": 1.12,
+		"water": 0.88,
+		"wood": 1.04,
+		"wool": 0.92
+	},
+	"market_price_trends": {
+		"ale": 0,
+		"blueprint": 0,
+		"clothes": 0,
+		"flour": 0,
+		"food": 0,
+		"fruit": 0,
+		"iron": 0,
+		"ore": 0,
+		"ration": 0,
+		"stone": 0,
+		"tools": 0,
+		"water": -1,
+		"wood": 0,
+		"wool": 0
+	},
+	"market_supply_shift": {},
+	"morale": 80.0,
+	"next_caravan_order_id": 1,
+	"next_commission_id": 4,
+	"noble_rank_index": 0,
+	"raids_repelled": 0,
+	"researched_techs": {},
+	"resources": {
+		"ale": 2,
+		"blueprint": 1,
+		"cloth": 0,
+		"clothes": 400,
+		"flour": 0,
+		"food": 1200,
+		"fruit": 0,
+		"gold": 500,
+		"iron": 0,
+		"ore": 12,
+		"ration": 800,
+		"stone": 400,
+		"tools": 0,
+		"water": 1400,
+		"wood": 600,
+		"wool": 0
+	},
+	"schemaVersion": 8,
+	"season_index": 0,
+	"specialty_crops": {
+		"amber_pumpkin": 0,
+		"dewberry": 2,
+		"frost_radish": 0,
+		"frostleaf_yam": 0,
+		"golden_wheat": 4,
+		"sun_melon": 0
+	},
+	"tax_rate_index": 1,
+	"total_days_survived": 1,
+	"villager_count": 100,
+	"villagers_data": [
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "阿木",
+			"resident_id": 1,
+			"talent_id": "ore_sense",
+			"trait_id": "industrious"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "小禾",
+			"resident_id": 2,
+			"talent_id": "green_thumb",
+			"trait_id": "sweet_tooth"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "石头",
+			"resident_id": 3,
+			"talent_id": "green_thumb",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "晴儿",
+			"resident_id": 4,
+			"talent_id": "ore_sense",
+			"trait_id": "artisan"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民5",
+			"resident_id": 5,
+			"talent_id": "artisan",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民6",
+			"resident_id": 6,
+			"talent_id": "green_thumb",
+			"trait_id": "artisan"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民7",
+			"resident_id": 7,
+			"talent_id": "green_thumb",
+			"trait_id": "scholar"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民8",
+			"resident_id": 8,
+			"talent_id": "green_thumb",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民9",
+			"resident_id": 9,
+			"talent_id": "green_thumb",
+			"trait_id": "industrious"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民10",
+			"resident_id": 10,
+			"talent_id": "green_thumb",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民11",
+			"resident_id": 11,
+			"talent_id": "green_thumb",
+			"trait_id": "artisan"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民12",
+			"resident_id": 12,
+			"talent_id": "artisan",
+			"trait_id": "scholar"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民13",
+			"resident_id": 13,
+			"talent_id": "artisan",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民14",
+			"resident_id": 14,
+			"talent_id": "artisan",
+			"trait_id": "industrious"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民15",
+			"resident_id": 15,
+			"talent_id": "ore_sense",
+			"trait_id": "sweet_tooth"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民16",
+			"resident_id": 16,
+			"talent_id": "ore_sense",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民17",
+			"resident_id": 17,
+			"talent_id": "green_thumb",
+			"trait_id": "artisan"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民18",
+			"resident_id": 18,
+			"talent_id": "green_thumb",
+			"trait_id": "scholar"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民19",
+			"resident_id": 19,
+			"talent_id": "artisan",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民20",
+			"resident_id": 20,
+			"talent_id": "green_thumb",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民21",
+			"resident_id": 21,
+			"talent_id": "ore_sense",
+			"trait_id": "industrious"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民22",
+			"resident_id": 22,
+			"talent_id": "ore_sense",
+			"trait_id": "sweet_tooth"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民23",
+			"resident_id": 23,
+			"talent_id": "ore_sense",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民24",
+			"resident_id": 24,
+			"talent_id": "ore_sense",
+			"trait_id": "artisan"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民25",
+			"resident_id": 25,
+			"talent_id": "artisan",
+			"trait_id": "scholar"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民26",
+			"resident_id": 26,
+			"talent_id": "green_thumb",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民27",
+			"resident_id": 27,
+			"talent_id": "ore_sense",
+			"trait_id": "industrious"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民28",
+			"resident_id": 28,
+			"talent_id": "green_thumb",
+			"trait_id": "sweet_tooth"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民29",
+			"resident_id": 29,
+			"talent_id": "artisan",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民30",
+			"resident_id": 30,
+			"talent_id": "artisan",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民31",
+			"resident_id": 31,
+			"talent_id": "green_thumb",
+			"trait_id": "artisan"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民32",
+			"resident_id": 32,
+			"talent_id": "artisan",
+			"trait_id": "scholar"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民33",
+			"resident_id": 33,
+			"talent_id": "ore_sense",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民34",
+			"resident_id": 34,
+			"talent_id": "green_thumb",
+			"trait_id": "industrious"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民35",
+			"resident_id": 35,
+			"talent_id": "green_thumb",
+			"trait_id": "sweet_tooth"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民36",
+			"resident_id": 36,
+			"talent_id": "ore_sense",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民37",
+			"resident_id": 37,
+			"talent_id": "artisan",
+			"trait_id": "artisan"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民38",
+			"resident_id": 38,
+			"talent_id": "ore_sense",
+			"trait_id": "scholar"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民39",
+			"resident_id": 39,
+			"talent_id": "green_thumb",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民40",
+			"resident_id": 40,
+			"talent_id": "ore_sense",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民41",
+			"resident_id": 41,
+			"talent_id": "artisan",
+			"trait_id": "industrious"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民42",
+			"resident_id": 42,
+			"talent_id": "artisan",
+			"trait_id": "sweet_tooth"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民43",
+			"resident_id": 43,
+			"talent_id": "artisan",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民44",
+			"resident_id": 44,
+			"talent_id": "ore_sense",
+			"trait_id": "artisan"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民45",
+			"resident_id": 45,
+			"talent_id": "ore_sense",
+			"trait_id": "scholar"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民46",
+			"resident_id": 46,
+			"talent_id": "ore_sense",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民47",
+			"resident_id": 47,
+			"talent_id": "artisan",
+			"trait_id": "industrious"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民48",
+			"resident_id": 48,
+			"talent_id": "ore_sense",
+			"trait_id": "sweet_tooth"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民49",
+			"resident_id": 49,
+			"talent_id": "ore_sense",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民50",
+			"resident_id": 50,
+			"talent_id": "green_thumb",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民51",
+			"resident_id": 51,
+			"talent_id": "green_thumb",
+			"trait_id": "artisan"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民52",
+			"resident_id": 52,
+			"talent_id": "green_thumb",
+			"trait_id": "scholar"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民53",
+			"resident_id": 53,
+			"talent_id": "artisan",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民54",
+			"resident_id": 54,
+			"talent_id": "artisan",
+			"trait_id": "industrious"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民55",
+			"resident_id": 55,
+			"talent_id": "green_thumb",
+			"trait_id": "sweet_tooth"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民56",
+			"resident_id": 56,
+			"talent_id": "ore_sense",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民57",
+			"resident_id": 57,
+			"talent_id": "artisan",
+			"trait_id": "artisan"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民58",
+			"resident_id": 58,
+			"talent_id": "artisan",
+			"trait_id": "scholar"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民59",
+			"resident_id": 59,
+			"talent_id": "ore_sense",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民60",
+			"resident_id": 60,
+			"talent_id": "green_thumb",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民61",
+			"resident_id": 61,
+			"talent_id": "artisan",
+			"trait_id": "industrious"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民62",
+			"resident_id": 62,
+			"talent_id": "ore_sense",
+			"trait_id": "sweet_tooth"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民63",
+			"resident_id": 63,
+			"talent_id": "green_thumb",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民64",
+			"resident_id": 64,
+			"talent_id": "artisan",
+			"trait_id": "artisan"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民65",
+			"resident_id": 65,
+			"talent_id": "ore_sense",
+			"trait_id": "scholar"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民66",
+			"resident_id": 66,
+			"talent_id": "artisan",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民67",
+			"resident_id": 67,
+			"talent_id": "artisan",
+			"trait_id": "industrious"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民68",
+			"resident_id": 68,
+			"talent_id": "artisan",
+			"trait_id": "sweet_tooth"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民69",
+			"resident_id": 69,
+			"talent_id": "artisan",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民70",
+			"resident_id": 70,
+			"talent_id": "green_thumb",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民71",
+			"resident_id": 71,
+			"talent_id": "green_thumb",
+			"trait_id": "artisan"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民72",
+			"resident_id": 72,
+			"talent_id": "artisan",
+			"trait_id": "scholar"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民73",
+			"resident_id": 73,
+			"talent_id": "artisan",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民74",
+			"resident_id": 74,
+			"talent_id": "ore_sense",
+			"trait_id": "industrious"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民75",
+			"resident_id": 75,
+			"talent_id": "green_thumb",
+			"trait_id": "sweet_tooth"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民76",
+			"resident_id": 76,
+			"talent_id": "green_thumb",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民77",
+			"resident_id": 77,
+			"talent_id": "ore_sense",
+			"trait_id": "artisan"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民78",
+			"resident_id": 78,
+			"talent_id": "green_thumb",
+			"trait_id": "scholar"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民79",
+			"resident_id": 79,
+			"talent_id": "artisan",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民80",
+			"resident_id": 80,
+			"talent_id": "ore_sense",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民81",
+			"resident_id": 81,
+			"talent_id": "ore_sense",
+			"trait_id": "industrious"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民82",
+			"resident_id": 82,
+			"talent_id": "green_thumb",
+			"trait_id": "sweet_tooth"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民83",
+			"resident_id": 83,
+			"talent_id": "artisan",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民84",
+			"resident_id": 84,
+			"talent_id": "ore_sense",
+			"trait_id": "artisan"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民85",
+			"resident_id": 85,
+			"talent_id": "artisan",
+			"trait_id": "scholar"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民86",
+			"resident_id": 86,
+			"talent_id": "ore_sense",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民87",
+			"resident_id": 87,
+			"talent_id": "green_thumb",
+			"trait_id": "industrious"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民88",
+			"resident_id": 88,
+			"talent_id": "ore_sense",
+			"trait_id": "sweet_tooth"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民89",
+			"resident_id": 89,
+			"talent_id": "artisan",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民90",
+			"resident_id": 90,
+			"talent_id": "green_thumb",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民91",
+			"resident_id": 91,
+			"talent_id": "green_thumb",
+			"trait_id": "artisan"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民92",
+			"resident_id": 92,
+			"talent_id": "artisan",
+			"trait_id": "scholar"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民93",
+			"resident_id": 93,
+			"talent_id": "ore_sense",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民94",
+			"resident_id": 94,
+			"talent_id": "artisan",
+			"trait_id": "industrious"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民95",
+			"resident_id": 95,
+			"talent_id": "ore_sense",
+			"trait_id": "sweet_tooth"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民96",
+			"resident_id": 96,
+			"talent_id": "ore_sense",
+			"trait_id": "gourmet"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民97",
+			"resident_id": 97,
+			"talent_id": "ore_sense",
+			"trait_id": "artisan"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民98",
+			"resident_id": 98,
+			"talent_id": "artisan",
+			"trait_id": "scholar"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民99",
+			"resident_id": 99,
+			"talent_id": "ore_sense",
+			"trait_id": "guardian"
+		},
+		{
+			"affinity": 0,
+			"birth_day": -1,
+			"gifts_today": 0,
+			"job_xp": {
+				"bakery": 0,
+				"farm": 0,
+				"iron_mine": 0
+			},
+			"name": "镇民100",
+			"resident_id": 100,
+			"talent_id": "ore_sense",
+			"trait_id": "scholar"
+		}
+	],
+	"villagers_lost": 0,
+	"wave_number": 0,
+	"world_seed": 20261214,
+	"year": 1
+}

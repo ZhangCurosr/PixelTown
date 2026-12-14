@@ -6,6 +6,8 @@
 class_name ShipmentRules
 extends RefCounted
 
+const InventoryApi = preload("res://modules/inventory/inventory_api.gd")
+
 const ALLOWED_ITEMS: Array[String] = ["wood", "stone", "food", "water", "ore"]
 const MIN_QTY: int = 1
 const MAX_QTY: int = 20
@@ -41,15 +43,13 @@ static func create_shipment(outpost_state: Dictionary, dir: String, item_id: Str
 
 	var ostock: Dictionary = outpost_state.get("stock", {})
 	if dir == "to_outpost":
-		var have_m: int = int(main_resources.get(item_id, 0))
-		if have_m < qty:
-			return {"ok": false, "reason": "主镇库存不足（需要 %d，现有 %d）" % [qty, have_m]}
-		main_resources[item_id] = have_m - qty
+		var deb_m: Dictionary = InventoryApi.debit(main_resources, {item_id: qty})
+		if not bool(deb_m.get("ok", false)):
+			return {"ok": false, "reason": "主镇库存不足（需要 %d，现有 %d）" % [qty, int(main_resources.get(item_id, 0))]}
 	else:
-		var have_o: int = int(ostock.get(item_id, 0))
-		if have_o < qty:
-			return {"ok": false, "reason": "分镇库存不足（需要 %d，现有 %d）" % [qty, have_o]}
-		ostock[item_id] = have_o - qty
+		var deb_o: Dictionary = InventoryApi.debit(ostock, {item_id: qty})
+		if not bool(deb_o.get("ok", false)):
+			return {"ok": false, "reason": "分镇库存不足（需要 %d，现有 %d）" % [qty, int(ostock.get(item_id, 0))]}
 		outpost_state["stock"] = ostock
 
 	var sid: int = int(outpost_state.get("next_shipment_id", 1))
@@ -119,18 +119,17 @@ static func process_arrivals(outpost_state: Dictionary, main_resources: Dictiona
 		var item_id: String = str(b.get("item", ""))
 		var qty: int = int(b.get("qty", 0))
 		if dir == "to_main":
-			var have_m: int = int(main_resources.get(item_id, 0))
-			if have_m + qty <= main_cap:
-				main_resources[item_id] = have_m + qty
+			# can_deposit guarantees the whole batch fits, so a waiting batch is never split.
+			if InventoryApi.can_deposit(main_resources, item_id, qty, main_cap):
+				InventoryApi.deposit(main_resources, item_id, qty, main_cap)
 				settled.append(b.duplicate())
 			else:
 				b["status"] = "waiting_unload"
 				remaining.append(b)
 				waiting.append(b.duplicate())
 		else:
-			var have_o: int = int(ostock.get(item_id, 0))
-			if have_o + qty <= OUTPOST_ITEM_CAP:
-				ostock[item_id] = have_o + qty
+			if InventoryApi.can_deposit(ostock, item_id, qty, OUTPOST_ITEM_CAP):
+				InventoryApi.deposit(ostock, item_id, qty, OUTPOST_ITEM_CAP)
 				settled.append(b.duplicate())
 			else:
 				b["status"] = "waiting_unload"

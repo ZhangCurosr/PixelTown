@@ -3,6 +3,28 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const EcologyApi = preload("res://modules/ecology/ecology_api.gd")
+
+const SEASON_DAILY_WEATHER_POOLS: Array = [
+	["晴暖花风", "微风细雨", "花瓣纷飞", "晨雾清露"],
+	["烈日晴空", "夏风暖阳", "午后阵雨", "萤火微凉"],
+	["秋高气爽", "落叶轻风", "金秋薄雾", "凉夜霜露"],
+	["冬日晴雪", "寒风飞雪", "静雪微晴", "严冬凛风"],
+]
+
+
+## Rolls the deterministic daily weather using only the isolated "weather" RNG stream.
+static func roll_daily_weather(scene: TownScene, season_idx: int) -> String:
+	var s_idx: int = clampi(season_idx, 0, SEASON_DAILY_WEATHER_POOLS.size() - 1)
+	var pool: Array = SEASON_DAILY_WEATHER_POOLS[s_idx]
+	var roll: float = scene.rng_streams.randf_stream("weather") if scene.rng_streams != null else 0.0
+	var pick_idx: int = clampi(int(floor(roll * float(pool.size()))), 0, pool.size() - 1)
+	var picked: String = str(pool[pick_idx])
+	scene.daily_weather_id = picked
+	scene.weather_history.append(picked)
+	while scene.weather_history.size() > 64:
+		scene.weather_history.pop_front()
+	return picked
 
 
 # --- Weather Particles (Camera-relative for infinite world) ---
@@ -15,22 +37,39 @@ static func _init_weather_particles(scene: TownScene) -> void:
 		Color(0.86, 0.24, 0.14, 0.88),
 		Color(0.76, 0.36, 0.14, 0.86),
 	]
+	var fx_rng := RandomNumberGenerator.new()
+	fx_rng.seed = hash(Vector2i(scene.world_seed, 8887))
 	for i in range(96):
-		var depth := randf_range(0.55, 1.35)
+		var depth := fx_rng.randf_range(0.55, 1.35)
 		scene.weather_particles.append({
-			"pos": scene.camera.position + Vector2(randf_range(-740, 740), randf_range(-440, 440)),
-			"vel": Vector2(randf_range(-18, 24), randf_range(26, 56)),
-			"size": randf_range(2.6, 5.4) * depth,
+			"pos": scene.camera.position + Vector2(fx_rng.randf_range(-740, 740), fx_rng.randf_range(-440, 440)),
+			"vel": Vector2(fx_rng.randf_range(-18, 24), fx_rng.randf_range(26, 56)),
+			"size": fx_rng.randf_range(2.6, 5.4) * depth,
 			"depth": depth,
-			"phase": randf_range(0.0, TAU),
-			"sway": randf_range(12.0, 28.0),
+			"phase": fx_rng.randf_range(0.0, TAU),
+			"sway": fx_rng.randf_range(12.0, 28.0),
 			"leaf_col": autumn_palette[i % autumn_palette.size()],
 			"col": Color(1.0, 0.85, 0.90, 0.72),
 		})
 
 
+static func get_weather_snapshot(scene: TownScene) -> Dictionary:
+	var wtype: String = str(GameData.SEASONS[scene.season_index]["weather"])
+	return EcologyApi.make_weather_snapshot(
+		scene.season_index,
+		wtype,
+		scene.daily_weather_id,
+		scene.weather_fade_alpha,
+		scene.drought_timer,
+		scene.blizzard_timer,
+		scene.weather_particles_enabled
+	)
+
+
 static func _tick_weather(scene: TownScene, dt: float) -> void:
 	scene.weather_fade_alpha = minf(1.0, scene.weather_fade_alpha + dt * 0.65)
+	if not scene.weather_particles_enabled:
+		return
 	var cpos := scene.camera.position
 	var hw := 780.0 / maxf(0.45, scene.camera.zoom.x)
 	var hh := 470.0 / maxf(0.45, scene.camera.zoom.y)

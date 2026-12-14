@@ -91,9 +91,8 @@ static func villager_repair_building(scene: TownScene, bid: int) -> bool:
 	var b: Dictionary = scene.buildings[bid]
 	if float(b["hp"]) >= float(b["max_hp"]) * 0.99:
 		return false
-	if int(scene.resources.get("wood", 0)) < 2:
+	if not scene._consume_resources({"wood": 2}):
 		return false
-	scene.resources["wood"] -= 2
 	b["hp"] = minf(float(b["max_hp"]), float(b["hp"]) + 28.0)
 	scene._update_building_hp_visual(b)
 	scene._spawn_floating_text("+28 耐久", (b["world_pos"] as Vector2) + Vector2(0, -24), Color(0.65, 1.0, 0.65))
@@ -145,7 +144,7 @@ static func _cycle_selected_turret_target(scene: TownScene) -> void:
 
 
 static func _refresh_inspector(scene: TownScene) -> void:
-	if scene.inspector_panel == null:
+	if scene.is_headless_sim or scene.inspector_panel == null:
 		return
 	if scene.selected_building_id == -1 or not scene.buildings.has(scene.selected_building_id):
 		scene.inspector_panel.visible = false
@@ -261,8 +260,7 @@ static func _on_inspector_action(scene: TownScene) -> void:
 		return
 	var b: Dictionary = scene.buildings[scene.selected_building_id]
 	if bool(b["on_fire"]):
-		if int(scene.resources["water"]) >= 5:
-			scene.resources["water"] -= 5
+		if scene._consume_resources({"water": 5}):
 			scene.extinguish_building(scene.selected_building_id, false)
 		else:
 			scene.show_alert("水源不足（需要 5 水源）！", Color(1.0, 0.45, 0.3), 2.5)

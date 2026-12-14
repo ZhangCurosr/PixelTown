@@ -11,6 +11,9 @@ const DUCK_SPEED: float = 28.0
 const CAT_HEIGHT_PX: float = 26.0
 const DUCK_HEIGHT_PX: float = 22.0
 const COMPANION_STOP_RADIUS: float = 76.0 # ~1.58 tiles (within 1-2 tiles)
+const COMPANION_MIN_RADIUS: float = 48.0 # exactly 1 tile at 48 px; never stop inside one tile
+const HOME_RADIUS_TILES: float = 3.0 # 144 px at 48 px/tile; excludes diagonal (3,1) = sqrt(10)
+const UNREACHABLE_CELL := Vector2i(999999, 999999)
 
 var controller: Node = null
 var species: String = "cat" # "cat" or "duck"
@@ -191,7 +194,7 @@ func _tick_cat(sim_dt: float) -> void:
 
 	var my_cell: Vector2i = controller._world_to_cell(position)
 	# If adopted cat is far from home (e.g. owner just went on expedition), route home first
-	if adopted and companion_rid > 0 and my_cell != home_cell and Vector2(my_cell - home_cell).length() > 3.2:
+	if adopted and companion_rid > 0 and my_cell != home_cell and Vector2(my_cell - home_cell).length() > HOME_RADIUS_TILES:
 		if _try_route_to_cell(home_cell):
 			return
 
@@ -218,8 +221,21 @@ func _resolve_active_companion() -> Node2D:
 func _tick_cat_follow(sim_dt: float, companion: Node2D) -> void:
 	var dist_to_owner: float = position.distance_to(companion.position)
 	if dist_to_owner <= COMPANION_STOP_RADIUS:
-		path_cells.clear()
-		path_index = 0
+		if path_index < path_cells.size():
+			_follow_active_path(sim_dt, CAT_FOLLOW_SPEED)
+			return
+		if dist_to_owner >= COMPANION_MIN_RADIUS:
+			path_cells.clear()
+			path_index = 0
+			is_moving = false
+			return
+		# Too close (often the owner walked onto the cat): step back to a 1-2 tile cell.
+		var back_cell: Vector2i = _find_adjacent_walkable_cell(
+			controller._world_to_cell(companion.position),
+			controller._world_to_cell(position)
+		)
+		if back_cell != UNREACHABLE_CELL and _try_route_to_cell(back_cell):
+			return
 		is_moving = false
 		return
 
@@ -233,7 +249,7 @@ func _tick_cat_follow(sim_dt: float, companion: Node2D) -> void:
 	var my_cell: Vector2i = controller._world_to_cell(position)
 	var owner_cell_now: Vector2i = controller._world_to_cell(companion.position)
 	var target_cell: Vector2i = _find_adjacent_walkable_cell(owner_cell_now)
-	if target_cell == Vector2i(999999, 999999) or not _try_route_to_cell(target_cell):
+	if target_cell == UNREACHABLE_CELL or not _try_route_to_cell(target_cell):
 		_blocked_surf_ver = int(controller.surface_version)
 		_blocked_retry_timer = 1.5
 		if my_cell != home_cell:
@@ -288,7 +304,7 @@ func _pick_home_wander_target(my_cell: Vector2i) -> void:
 			var c: Vector2i = home_cell + Vector2i(dx, dy)
 			if c == my_cell:
 				continue
-			if Vector2(float(dx), float(dy)).length() > 3.2:
+			if Vector2(float(dx), float(dy)).length() > HOME_RADIUS_TILES:
 				continue
 			if _is_cat_cell_walkable(c):
 				candidates.append(c)
@@ -307,17 +323,19 @@ func _pick_home_wander_target(my_cell: Vector2i) -> void:
 	_blocked_retry_timer = 2.0
 
 
-func _find_adjacent_walkable_cell(center: Vector2i) -> Vector2i:
+func _find_adjacent_walkable_cell(center: Vector2i, exclude: Vector2i = UNREACHABLE_CELL) -> Vector2i:
 	var offsets: Array[Vector2i] = [
 		Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
 		Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1),
-		Vector2i(0, 0),
+		Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2),
 	]
 	for off in offsets:
 		var c: Vector2i = center + off
+		if c == exclude:
+			continue
 		if _is_cat_cell_walkable(c):
 			return c
-	return Vector2i(999999, 999999)
+	return UNREACHABLE_CELL
 
 
 func _is_cat_cell_walkable(cell: Vector2i) -> bool:

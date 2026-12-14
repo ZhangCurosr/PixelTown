@@ -1,5 +1,9 @@
-## Godot 4.5+ · res://scenes/main.tscn
-## Autoload: expose content constants, cached icons and pending save selection.
+## Godot 4.5+ · res://scripts/game_data.gd
+## Autoload: expose content constants, cached icons, pending save selection, and the
+## runtime content-pack registry loaded from res://content_packs/ and user://content_packs/.
+## Reads pack JSON at startup, validates it through content/pack_loader.gd, and keeps the
+## base catalog when a pack is rejected so an existing save is never overwritten by a
+## partial registry. Never writes saves or pack files.
 extends Node
 
 const TownCatalog = preload("res://content/town.gd")
@@ -12,6 +16,8 @@ const GarrisonCatalog = preload("res://content/garrison.gd")
 const IconsCatalog = preload("res://content/icons.gd")
 const CropsCatalog = preload("res://content/crops.gd")
 const RanksCatalog = preload("res://content/ranks.gd")
+const ContentRegistry = preload("res://content/content_registry.gd")
+const PackLoader = preload("res://content/pack_loader.gd")
 
 const TILE_SIZE: int = 48
 const CHUNK_SIZE: int = 12 # 12x12 tiles = 576x576 px per procedural chunk
@@ -22,6 +28,18 @@ const BEST_KEY: String = "frontier_town_best_v2"
 var pending_load_save: bool = false
 var cached_save_data: Dictionary = {}
 var selected_difficulty: int = 1 # 0=休闲, 1=标准生存(默认), 2=严酷荒野
+var force_world_seed: int = -1
+
+signal content_pack_load_failed(result: Dictionary)
+signal content_pack_load_succeeded(result: Dictionary)
+
+const CONTENT_PACK_DIRS: Array[String] = ["res://content_packs", "user://content_packs"]
+const CONTENT_PACK_EXTENSION: String = ".json"
+
+var last_content_pack_load: Dictionary = {}
+var content_pack_notice: String = ""
+var _content_pack_banner: CanvasLayer = null
+var _content_pack_label: Label = null
 
 const DIFFICULTIES: Array[Dictionary] = TownCatalog.DIFFICULTIES
 
@@ -185,11 +203,311 @@ func check_has_save() -> bool:
 	return false
 
 
-# --- Pastoral Feature 1: Seasonal Specialty Crops ---
+# --- Pastoral Feature 1: Seasonal Specialty Crops & Content Packs ---
 
-const SEASONAL_CROP_ORDER: Array[String] = CropsCatalog.SEASONAL_CROP_ORDER
+var SEASONAL_CROP_ORDER: Array[String] = CropsCatalog.SEASONAL_CROP_ORDER.duplicate()
 
-const SEASONAL_CROPS: Dictionary = CropsCatalog.SEASONAL_CROPS
+var SEASONAL_CROPS: Dictionary = CropsCatalog.SEASONAL_CROPS.duplicate(true)
+var active_content_packs: Array[Dictionary] = []
+var active_content_items: Dictionary = {}
+
+
+func _ready() -> void:
+	reload_content_packs()
+
+
+## Loads every pure-data pack from res://content_packs/ and user://content_packs/.
+## Returns {ok, error, errors, files, loaded_ids, load_order}. On failure the base
+## catalog stays active, a notice is shown, and no save or pack file is touched.
+func reload_content_packs(dirs: Array = []) -> Dictionary:
+	var scan: Dictionary = _scan_content_pack_files(dirs)
+	if not bool(scan.get("ok", false)):
+		return _fail_content_pack_load(scan.get("errors", []), scan.get("files", []))
+	var val: Dictionary = register_content_packs(scan.get("packs", []))
+	if not bool(val.get("ok", false)):
+		return _fail_content_pack_load(val.get("errors", []), scan.get("files", []))
+	var loaded_ids: Array[String] = []
+	for p in active_content_packs:
+		loaded_ids.append(str(p.get("id", "")))
+	var result: Dictionary = {
+		"ok": true,
+		"error": "",
+		"errors": [],
+		"files": scan.get("files", []).duplicate(),
+		"loaded_ids": loaded_ids,
+		"load_order": (val.get("load_order", []) as Array).duplicate(),
+	}
+	last_content_pack_load = result.duplicate(true)
+	content_pack_notice = ""
+	_hide_content_pack_notice()
+	content_pack_load_succeeded.emit(result.duplicate(true))
+	return result
+
+
+func _scan_content_pack_files(dirs: Array) -> Dictionary:
+	var scan: Dictionary = {"ok": true, "packs": [], "files": [], "errors": []}
+	var search_dirs: Array = CONTENT_PACK_DIRS if dirs.is_empty() else dirs
+	var paths: Array[String] = []
+	var seen: Dictionary = {}
+	for dir_v in search_dirs:
+		var dir_path: String = str(dir_v)
+		var dir: DirAccess = DirAccess.open(dir_path)
+		if dir == null:
+			continue
+		dir.list_dir_begin()
+		var fname: String = dir.get_next()
+		while fname != "":
+			if not dir.current_is_dir() and not fname.begins_with(".") and fname.to_lower().ends_with(CONTENT_PACK_EXTENSION):
+				var full_path: String = dir_path.path_join(fname)
+				if not seen.has(full_path):
+					seen[full_path] = true
+					paths.append(full_path)
+			fname = dir.get_next()
+		dir.list_dir_end()
+	paths.sort()
+	for path in paths:
+		var parsed: Dictionary = _read_content_pack_file(path)
+		scan["files"].append(path)
+		if bool(parsed.get("ok", false)):
+			scan["packs"].append(parsed["pack"])
+		else:
+			scan["ok"] = false
+			scan["errors"].append(parsed["error"])
+	return scan
+
+
+func _read_content_pack_file(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {"ok": false, "error": {"file": path, "field": "manifest", "code": "unreadable_pack_file", "message": "内容包文件无法读取"}}
+	var text: String = FileAccess.get_file_as_string(path)
+	var json: JSON = JSON.new()
+	var parse_err: int = json.parse(text)
+	if parse_err != OK:
+		return {
+			"ok": false,
+			"error": {
+				"file": path,
+				"field": "manifest",
+				"code": "invalid_json",
+				"line": json.get_error_line(),
+				"message": "JSON 解析失败（第 %d 行）：%s" % [json.get_error_line(), json.get_error_message()],
+			},
+		}
+	if not (json.data is Dictionary):
+		return {"ok": false, "error": {"file": path, "field": "manifest", "code": "invalid_manifest", "message": "内容包根节点必须是对象"}}
+	var pack: Dictionary = json.data as Dictionary
+	pack["_source_file"] = path
+	return {"ok": true, "pack": pack}
+
+
+func _fail_content_pack_load(errors: Array, files: Array) -> Dictionary:
+	_activate_base_content()
+	var lines: Array[String] = []
+	for err_v in errors:
+		if err_v is Dictionary:
+			lines.append(_format_content_pack_error(err_v as Dictionary))
+	if lines.is_empty():
+		lines.append("- 未知内容包错误")
+	var detail: String = "\n".join(lines)
+	var notice: String = "内容包加载失败，已保留基础内容与原档：\n%s" % detail
+	var result: Dictionary = {
+		"ok": false,
+		"error": notice,
+		"errors": errors.duplicate(true),
+		"files": files.duplicate(),
+		"loaded_ids": ["base"],
+		"load_order": ["base"],
+	}
+	last_content_pack_load = result.duplicate(true)
+	content_pack_notice = notice
+	_show_content_pack_notice(notice)
+	push_warning("CONTENT_PACK_LOAD_FAILED | %s" % detail.replace("\n", " | "))
+	content_pack_load_failed.emit(result.duplicate(true))
+	return result
+
+
+func _format_content_pack_error(err: Dictionary) -> String:
+	var source: String = str(err.get("file", err.get("source", err.get("pack_id", "?"))))
+	return "- %s [%s] %s（%s）" % [source, str(err.get("field", "")), str(err.get("message", "")), str(err.get("code", ""))]
+
+
+func _activate_base_content() -> void:
+	reset_custom_crops()
+	active_content_packs.append(PackLoader.make_base_manifest())
+
+
+func get_content_pack_status() -> Dictionary:
+	return last_content_pack_load.duplicate(true)
+
+
+func get_content_pack_notice() -> String:
+	return content_pack_notice
+
+
+func has_content_pack_notice() -> bool:
+	return not content_pack_notice.is_empty()
+
+
+func is_content_pack_notice_visible() -> bool:
+	return _content_pack_banner != null and is_instance_valid(_content_pack_banner) and _content_pack_banner.visible
+
+
+func dismiss_content_pack_notice() -> void:
+	_hide_content_pack_notice()
+	content_pack_notice = ""
+
+
+func _show_content_pack_notice(text: String) -> void:
+	if text.is_empty():
+		return
+	if _content_pack_banner != null and is_instance_valid(_content_pack_banner):
+		if _content_pack_label != null and is_instance_valid(_content_pack_label):
+			_content_pack_label.text = text
+		_content_pack_banner.visible = true
+		return
+	var layer := CanvasLayer.new()
+	layer.name = "ContentPackNotice"
+	layer.layer = 128
+	var panel := PanelContainer.new()
+	panel.theme = create_ui_theme()
+	panel.position = Vector2(16.0, 16.0)
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 12)
+	margin.add_theme_constant_override("margin_right", 12)
+	margin.add_theme_constant_override("margin_top", 10)
+	margin.add_theme_constant_override("margin_bottom", 10)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	var label := Label.new()
+	label.text = text
+	label.custom_minimum_size = Vector2(820.0, 0.0)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.60))
+	var dismiss := Button.new()
+	dismiss.text = "知道了"
+	dismiss.pressed.connect(dismiss_content_pack_notice)
+	row.add_child(label)
+	row.add_child(dismiss)
+	margin.add_child(row)
+	panel.add_child(margin)
+	layer.add_child(panel)
+	add_child(layer)
+	_content_pack_banner = layer
+	_content_pack_label = label
+
+
+func _hide_content_pack_notice() -> void:
+	if _content_pack_banner != null and is_instance_valid(_content_pack_banner):
+		_content_pack_banner.visible = false
+
+
+## Registers a validated crop definition into the runtime registry without adding special production branches.
+func register_crop_def(crop_def: Dictionary, source_file: String = "test_pack") -> Dictionary:
+	var cid: String = str(crop_def.get("id", "")).strip_edges()
+	if SEASONAL_CROPS.has(cid):
+		return {"ok": false, "errors": [{"file": source_file, "field": "id", "id": cid, "code": "duplicate_id", "message": "作物编号重复: %s" % cid}]}
+	var val: Dictionary = ContentRegistry.validate_crop(crop_def, source_file)
+	if not bool(val.get("ok", false)):
+		return val
+	var normalized: Dictionary = _normalize_crop_def(crop_def, source_file)
+	SEASONAL_CROPS[cid] = normalized
+	if not SEASONAL_CROP_ORDER.has(cid):
+		SEASONAL_CROP_ORDER.append(cid)
+	_icon_cache.erase(cid)
+	return {"ok": true, "errors": [], "id": cid}
+
+
+func _normalize_crop_def(crop_def: Dictionary, source_file: String) -> Dictionary:
+	var normalized: Dictionary = crop_def.duplicate(true)
+	var cid: String = str(normalized.get("id", "")).strip_edges()
+	normalized["id"] = cid
+	var seasons_in: Array = normalized.get("seasons", [])
+	var seasons_out: Array = []
+	for s_v in seasons_in:
+		seasons_out.append(clampi(int(s_v), 0, 3))
+	normalized["seasons"] = seasons_out
+	if not normalized.has("season_label"):
+		var first_s: int = int(seasons_out[0]) if not seasons_out.is_empty() else 0
+		normalized["season_label"] = str(SEASONS[first_s]["name"])
+	if not normalized.has("sell_gold"):
+		normalized["sell_gold"] = maxi(1, int(normalized.get("gold_price", 5)))
+	if not normalized.has("crop_yield"):
+		normalized["crop_yield"] = 3
+	if not normalized.has("food_mult"):
+		normalized["food_mult"] = 1.1
+	if not normalized.has("color"):
+		normalized["color"] = Color(0.75, 0.90, 0.45, 1.0)
+	if not normalized.has("bonus_res"):
+		normalized["bonus_res"] = ""
+	if not normalized.has("bonus_amt"):
+		normalized["bonus_amt"] = 0
+	if not normalized.has("desc"):
+		normalized["desc"] = str(normalized.get("name", cid))
+	normalized["_source_file"] = source_file
+	return normalized
+
+
+## Resets runtime crops, items and loaded optional content packs back to base catalog.
+func reset_custom_crops() -> void:
+	SEASONAL_CROP_ORDER = CropsCatalog.SEASONAL_CROP_ORDER.duplicate()
+	SEASONAL_CROPS = CropsCatalog.SEASONAL_CROPS.duplicate(true)
+	active_content_items.clear()
+	active_content_packs.clear()
+	_icon_cache.clear()
+
+
+## Registers a validated pure-data content pack set atomically. Base is always included.
+## On any error the previous crop/item/pack registry is left untouched.
+func register_content_packs(packs: Array) -> Dictionary:
+	var ordered: Array = []
+	var has_base: bool = false
+	for p_v in packs:
+		if p_v is Dictionary and str((p_v as Dictionary).get("id", "")) == PackLoader.BASE_PACK_ID:
+			has_base = true
+	if has_base:
+		for p_v in packs:
+			if p_v is Dictionary and str((p_v as Dictionary).get("id", "")) == PackLoader.BASE_PACK_ID:
+				ordered.append(p_v)
+		for p_v in packs:
+			if not (p_v is Dictionary) or str((p_v as Dictionary).get("id", "")) != PackLoader.BASE_PACK_ID:
+				ordered.append(p_v)
+	else:
+		ordered.append(PackLoader.make_base_manifest())
+		for p_v in packs:
+			ordered.append(p_v)
+	var val: Dictionary = PackLoader.validate_pack_set(ordered)
+	if not bool(val.get("ok", false)):
+		return val
+	var new_crops: Dictionary = CropsCatalog.SEASONAL_CROPS.duplicate(true)
+	var new_order: Array[String] = CropsCatalog.SEASONAL_CROP_ORDER.duplicate()
+	var new_items: Dictionary = {}
+	var new_active: Array[Dictionary] = []
+	for pid in val.get("load_order", []):
+		var p: Dictionary = (val["packs_by_id"] as Dictionary)[pid]
+		new_active.append(p.duplicate(true))
+		var data_d: Dictionary = p.get("data", {}) if p.get("data") is Dictionary else {}
+		if data_d.get("crops") is Array:
+			for c_v in data_d["crops"] as Array:
+				if c_v is Dictionary:
+					var cid: String = str((c_v as Dictionary).get("id", "")).strip_edges()
+					if cid.is_empty():
+						continue
+					new_crops[cid] = _normalize_crop_def(c_v as Dictionary, pid)
+					if not new_order.has(cid):
+						new_order.append(cid)
+		if data_d.get("items") is Array:
+			for i_v in data_d["items"] as Array:
+				if i_v is Dictionary:
+					var iid: String = str((i_v as Dictionary).get("id", "")).strip_edges()
+					if not iid.is_empty():
+						new_items[iid] = (i_v as Dictionary).duplicate(true)
+	SEASONAL_CROPS = new_crops
+	SEASONAL_CROP_ORDER = new_order
+	active_content_items = new_items
+	active_content_packs = new_active
+	_icon_cache.clear()
+	return val
 
 
 func get_default_crop_for_season(s_idx: int) -> String:
@@ -212,6 +530,8 @@ func is_crop_suited_for_season(crop_id: String, s_idx: int) -> bool:
 func get_item_name(item_id: String) -> String:
 	if SEASONAL_CROPS.has(item_id):
 		return str(SEASONAL_CROPS[item_id]["name"])
+	if active_content_items.has(item_id):
+		return str((active_content_items[item_id] as Dictionary).get("name", item_id))
 	return get_resource_name(item_id)
 
 
@@ -222,6 +542,12 @@ func get_item_icon(item_id: String) -> Texture2D:
 		var tex: Texture2D = load(str(SEASONAL_CROPS[item_id]["icon"]))
 		_icon_cache[item_id] = tex
 		return tex
+	if active_content_items.has(item_id):
+		var icon_path: String = str((active_content_items[item_id] as Dictionary).get("icon", ""))
+		if not icon_path.is_empty():
+			var pack_tex: Texture2D = load(icon_path)
+			_icon_cache[item_id] = pack_tex
+			return pack_tex
 	return get_resource_icon(item_id)
 
 

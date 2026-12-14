@@ -47,6 +47,9 @@ const DirectorOps = preload("res://scripts/controller/director.gd")
 const DiplomacyOps = preload("res://scripts/controller/diplomacy.gd")
 const CaveOps = preload("res://scripts/controller/cave.gd")
 const OutpostOps = preload("res://scripts/controller/outpost.gd")
+const SimClock = preload("res://core/clock/sim_clock.gd")
+const WorldScheduler = preload("res://core/scheduler/world_scheduler.gd")
+const AiRuntime = preload("res://app/ai_runtime.gd")
 
 
 func _ready() -> void:
@@ -54,8 +57,14 @@ func _ready() -> void:
 		PillowfortGamepad.clear_controls()
 	world_renderer.controller = self
 	fx_root.controller = self
+	_init_world_scheduler()
 
-	_build_hud()
+	# Fast-forward callers set is_headless_sim before add_child(): keep only an empty
+	# HUD layer so existing hide calls work, and skip building the full control tree.
+	if is_headless_sim:
+		_init_headless_hud_layer()
+	else:
+		_build_hud()
 
 	if GameData.pending_load_save and not GameData.cached_save_data.is_empty():
 		_hydrate_from_save(GameData.cached_save_data)
@@ -66,9 +75,10 @@ func _ready() -> void:
 	_prepare_upcoming_wave_preview()
 	_init_weather_particles()
 	_setup_auto_save()
-	_refresh_hud()
-	_refresh_build_bar()
-	_update_milestone_ui()
+	if not is_headless_sim:
+		_refresh_hud()
+		_refresh_build_bar()
+		_update_milestone_ui()
 
 	camera.position = get_town_center_pos()
 	camera.zoom = Vector2(1.0, 1.0)
@@ -77,9 +87,55 @@ func _ready() -> void:
 	_sync_visible_resource_chunks(true)
 
 
+## Headless fast-forward keeps no HUD controls. The empty layer preserves the node
+## contract used by perf/fast_sim.gd and tests that hide the HUD.
+func _init_headless_hud_layer() -> void:
+	hud_layer = CanvasLayer.new()
+	hud_layer.name = "HeadlessHudLayer"
+	hud_layer.layer = 10
+	hud_layer.visible = false
+	add_child(hud_layer)
+
+
 func _exit_tree() -> void:
+	if pastoral_modal != null:
+		AiRuntime.release_dialogue(pastoral_modal.dialogue_task)
 	if _unsub_auto_save.is_valid():
 		_unsub_auto_save.call()
+	PolicyOps.clear_policy_listeners(self)
+	if world_scheduler != null:
+		(world_scheduler as WorldScheduler).reset()
+
+
+func _init_world_scheduler() -> void:
+	if world_scheduler == null or not (world_scheduler is WorldScheduler):
+		world_scheduler = WorldScheduler.new()
+	var ws := world_scheduler as WorldScheduler
+	ws.reset()
+	ws.register_phase("calendar", func(s_dt: float) -> void: _tick_time_and_seasons(s_dt))
+	ws.register_phase("welfare", func(s_dt: float) -> void: _tick_happiness(s_dt))
+	ws.register_phase("taxes", func(s_dt: float) -> void: _tick_taxes(s_dt))
+	ws.register_phase("buildings", func(s_dt: float) -> void: _tick_buildings(s_dt))
+	ws.register_phase("residents", func(s_dt: float) -> void: _tick_residents(s_dt))
+	ws.register_phase("research", func(s_dt: float) -> void: _tick_research(s_dt))
+	ws.register_phase("hero", func(s_dt: float) -> void: _tick_hero_and_abilities(s_dt))
+	ws.register_phase("projectiles", func(s_dt: float) -> void: _tick_projectiles(s_dt))
+	ws.register_phase("vfx", func(s_dt: float) -> void: _tick_vfx(s_dt))
+	ws.register_phase("expedition", func(s_dt: float) -> void: _tick_expedition(s_dt))
+	ws.register_phase("caravan", func(s_dt: float) -> void: _tick_caravan(s_dt))
+	ws.register_phase("events", func(s_dt: float) -> void: _tick_events(s_dt))
+	ws.register_phase("weather", func(s_dt: float) -> void: _tick_weather(s_dt))
+	ws.register_phase("animals", func(s_dt: float) -> void: _tick_town_animals(s_dt))
+
+
+func step_world_simulation(sim_dt: float, measure_perf: bool = false) -> Dictionary:
+	if world_scheduler == null or not (world_scheduler is WorldScheduler):
+		_init_world_scheduler()
+	return (world_scheduler as WorldScheduler).run_step(sim_dt, measure_perf)
+
+
+func _tick_residents(sim_dt: float) -> void:
+	ResidentsOps.tick_residents(self, sim_dt)
 
 
 func get_town_center_pos() -> Vector2:
@@ -167,8 +223,12 @@ func _get_cached_tex(cache: Dictionary, path: String) -> Texture2D:
 
 
 func _start_fresh_settlement() -> void:
-	randomize()
-	_init_noise(randi_range(10000, 999999))
+	if GameData.force_world_seed > 0:
+		seed(GameData.force_world_seed)
+		_init_noise(GameData.force_world_seed)
+	else:
+		randomize()
+		_init_noise(randi_range(10000, 999999))
 	_reset_landmarks_state()
 	_reset_pet_state()
 	_reset_neighborhood_cache()
@@ -221,14 +281,25 @@ func _start_fresh_settlement() -> void:
 	_spawn_building("notice_board", Vector2i(2, 0), true)
 
 	people_state = {"next_id": 1, "assignments": []}
+	id_state = {"next_pet_id": 1}
+	runtime_id_state = {"next_runtime_node_id": 1}
+	daily_weather_id = "clear"
+	weather_history.clear()
 	festival_state = Festivals.make_season_state(year, season_index, day_in_season)
-	policy_state = TownPolicy.make_default_state()
+	PolicyOps.init_fresh_policy(self)
+	ai_session_id += 1
+	active_ai_build_plan.clear()
+	ai_plan_preview_cells.clear()
+	settled_ai_plan_ids.clear()
 	family_state = Households.make_default_state()
 	collection_state = CollectionCatalog.make_default_state()
 	director_state = EventDirector.make_default_state(villagers_lost, total_days_survived)
 	diplomacy_state = Diplomacy.make_default_state()
 	cave_state = CaveRun.make_default_state()
 	outpost_state = Outpost.make_default_state()
+	history_state.clear()
+	ai_memory_state = {"recent_by_rid": {}, "important_by_rid": {}, "adopted_goals_by_rid": {}, "seen_keys": {}}
+	ai_press_state = {"issues": {}, "issue_order": [], "biographies": {}, "chronicles": []}
 	surfaces.clear()
 	bridges.clear()
 	next_bridge_id = 1
@@ -263,6 +334,9 @@ func _start_fresh_settlement() -> void:
 	_sync_rank_territory_radius()
 	_recalc_caps()
 	market_supply_shift.clear()
+	trade_records.clear()
+	finance_ledger = {"next_tx_num": 1, "committed": [], "dedup_ids": []}
+	market_quote_version = 1
 	_refresh_market_prices(false)
 	caravan_active = false
 	caravan_timer = 14.0
@@ -270,6 +344,7 @@ func _start_fresh_settlement() -> void:
 	caravan_orders.clear()
 	_sync_caravan_visual()
 	loaded_schema_version = 8
+	save_overwrite_blocked = false
 	save_extensions.clear()
 	event_state = _make_default_event_state(total_days_survived, false)
 
@@ -280,8 +355,8 @@ func _start_fresh_settlement() -> void:
 	show_alert("欢迎来到无尽边境！【%s】模式：种植四季作物、完成流浪商队订单积累声望晋升爵位 [R]，与队长「%s」共建繁荣小镇！" % [str(diff_cfg["name"]), GameData.HERO_NAME], Color(0.42, 0.92, 0.62), 8.0)
 
 
-func _spawn_villager(vname: String, pos: Vector2, trait_id: String = "", init_affinity: int = 0, p_resident_id: int = 0, p_talent_id: String = "", p_job_xp: Dictionary = {}, p_birth_day: int = -1) -> Node2D:
-	return ResidentsOps._spawn_villager(self, vname, pos, trait_id, init_affinity, p_resident_id, p_talent_id, p_job_xp, p_birth_day)
+func _spawn_villager(vname: String, pos: Vector2, trait_id: String = "", init_affinity: int = 0, p_resident_id: int = 0, p_talent_id: String = "", p_job_xp: Dictionary = {}, p_birth_day: int = -1, p_roll_needs: bool = true) -> Node2D:
+	return ResidentsOps._spawn_villager(self, vname, pos, trait_id, init_affinity, p_resident_id, p_talent_id, p_job_xp, p_birth_day, p_roll_needs)
 
 
 func _spawn_hero(pos: Vector2) -> Node2D:
@@ -448,6 +523,18 @@ func _update_wall_drag_tooltip() -> void:
 	PlacementOps._update_wall_drag_tooltip(self)
 
 
+func preview_ai_build_plan(natural_prompt: String, model_extract_fn: Callable = Callable()) -> Dictionary:
+	return PlacementOps.preview_ai_build_plan(self, natural_prompt, model_extract_fn)
+
+
+func cancel_ai_build_plan() -> Dictionary:
+	return PlacementOps.cancel_ai_build_plan(self)
+
+
+func confirm_ai_build_plan(plan_id: String = "") -> Dictionary:
+	return PlacementOps.confirm_ai_build_plan(self, plan_id)
+
+
 func _commit_wall_batch(cells: Array[Vector2i]) -> void:
 	PlacementOps._commit_wall_batch(self, cells)
 
@@ -468,45 +555,66 @@ func _process(delta: float) -> void:
 	if is_game_over:
 		return
 
-	_handle_camera_keyboard(delta)
+	var perf_on: bool = perf_log_enabled
+	var t0: int = Time.get_ticks_usec() if perf_on else 0
+	if perf_on:
+		perf_gathering_usec = 0
+		perf_gathering_calls = 0
 
-	_chunk_check_timer += delta
-	if _chunk_check_timer >= 0.18:
-		_chunk_check_timer = 0.0
-		_ensure_chunks_around(camera.position, 2, 2)
-		_sync_visible_resource_chunks(false)
-	_process_pending_chunks(2)
+	var chunks_us: int = 0
+	if not is_headless_sim:
+		_handle_camera_keyboard(delta)
 
-	if _alert_hide_timer > 0.0:
-		_alert_hide_timer -= delta
-		if _alert_hide_timer <= 0.0 and alert_panel != null:
-			alert_panel.visible = false
-	if _inbox_flash_timer > 0.0:
-		_inbox_flash_timer = maxf(0.0, _inbox_flash_timer - delta)
+		var t_chunks0: int = Time.get_ticks_usec() if perf_on else 0
+		_chunk_check_timer += delta
+		if _chunk_check_timer >= 0.18:
+			_chunk_check_timer = 0.0
+			_ensure_chunks_around(camera.position, 2, 2)
+			_sync_visible_resource_chunks(false)
+		_process_pending_chunks(2)
+		chunks_us = (Time.get_ticks_usec() - t_chunks0) if perf_on else 0
 
-	var sim_dt := delta * time_scale
+		if _alert_hide_timer > 0.0:
+			_alert_hide_timer -= delta
+			if _alert_hide_timer <= 0.0 and alert_panel != null:
+				alert_panel.visible = false
+		if _inbox_flash_timer > 0.0:
+			_inbox_flash_timer = maxf(0.0, _inbox_flash_timer - delta)
+
+	var cal_us: int = 0
+	var wel_us: int = 0
+	var prod_us: int = 0
+	var resident_us: int = 0
+	var evt_us: int = 0
+	var other_us: int = 0
+	var sim_dt: float = SimClock.compute_sim_dt(delta, time_scale)
 	if sim_dt > 0.0:
-		_tick_time_and_seasons(sim_dt)
-		_tick_happiness(sim_dt)
-		_tick_taxes(sim_dt)
-		_tick_buildings(sim_dt)
-		_tick_research(sim_dt)
-		_tick_hero_and_abilities(sim_dt)
-		_tick_projectiles(sim_dt)
-		_tick_vfx(sim_dt)
-		_tick_expedition(sim_dt)
-		_tick_caravan(sim_dt)
-		_tick_events(sim_dt)
-		_tick_weather(sim_dt)
-		_tick_town_animals(sim_dt)
+		var step_res: Dictionary = step_world_simulation(sim_dt, perf_on)
+		if perf_on:
+			var tmap: Dictionary = step_res.get("timings_us", {})
+			cal_us = int(tmap.get("calendar", 0))
+			wel_us = int(tmap.get("welfare", 0)) + int(tmap.get("taxes", 0))
+			prod_us = int(tmap.get("buildings", 0))
+			resident_us = int(tmap.get("residents", 0))
+			evt_us = int(tmap.get("events", 0))
+			other_us = (
+				int(tmap.get("research", 0)) + int(tmap.get("hero", 0))
+				+ int(tmap.get("projectiles", 0)) + int(tmap.get("vfx", 0))
+				+ int(tmap.get("expedition", 0)) + int(tmap.get("caravan", 0))
+				+ int(tmap.get("weather", 0)) + int(tmap.get("animals", 0))
+			)
+	if is_headless_sim:
+		return
 
 	if caravan_active and caravan_node != null and is_instance_valid(caravan_node):
 		caravan_node.position = caravan_world_pos + Vector2(0.0, sin(Time.get_ticks_msec() * 0.005) * 2.5)
 		if caravan_label != null:
 			caravan_label.text = "流浪商队 · 剩%ds" % int(ceil(maxf(0.0, caravan_timer)))
 
+	var hud_us: int = 0
 	_hud_refresh_timer += delta
 	if _hud_refresh_timer >= 0.2:
+		var t_hud: int = Time.get_ticks_usec() if perf_on else 0
 		_hud_refresh_timer = 0.0
 		_refresh_hud()
 		if selected_building_id != -1:
@@ -519,6 +627,21 @@ func _process(delta: float) -> void:
 			noble_rank_modal.refresh()
 		if caravan_market_modal != null and caravan_market_modal.is_open():
 			caravan_market_modal.refresh()
+		if perf_on:
+			hud_us = Time.get_ticks_usec() - t_hud
+
+	if perf_on:
+		perf_frame_stats["ctrl_total_us"] = Time.get_ticks_usec() - t0
+		perf_frame_stats["chunks_us"] = chunks_us
+		perf_frame_stats["calendar_us"] = cal_us
+		perf_frame_stats["welfare_us"] = wel_us
+		perf_frame_stats["production_us"] = prod_us
+		perf_frame_stats["residents_us"] = resident_us
+		perf_frame_stats["events_us"] = evt_us
+		perf_frame_stats["other_ticks_us"] = other_us
+		perf_frame_stats["hud_us"] = hud_us
+		perf_frame_stats["gathering_us"] = perf_gathering_usec
+		perf_frame_stats["gathering_calls"] = perf_gathering_calls
 
 
 func _handle_camera_keyboard(delta: float) -> void:
@@ -977,12 +1100,19 @@ func get_market_quote(item_id: String) -> Dictionary:
 	return MarketOps.get_market_quote(self, item_id)
 
 
-func market_buy_item(item_id: String) -> bool:
-	return MarketOps.market_buy_item(self, item_id)
+## Execute the exact quote displayed by the market panel through the current session.
+func submit_market_quote(item_id: String, request_id: String, quote: Dictionary, buying: bool) -> Dictionary:
+	if buying:
+		return MarketOps.try_market_buy(self, item_id, request_id, quote)
+	return MarketOps.try_market_sell(self, item_id, request_id, quote)
 
 
-func market_sell_item(item_id: String) -> bool:
-	return MarketOps.market_sell_item(self, item_id)
+func market_buy_item(item_id: String, request_id: String = "") -> bool:
+	return MarketOps.market_buy_item(self, item_id, request_id)
+
+
+func market_sell_item(item_id: String, request_id: String = "") -> bool:
+	return MarketOps.market_sell_item(self, item_id, request_id)
 
 
 func _get_caravan_dock_pos() -> Vector2:
@@ -1017,8 +1147,8 @@ func count_ready_caravan_orders() -> int:
 	return MarketOps.count_ready_caravan_orders(self)
 
 
-func complete_caravan_order(order_id: int) -> bool:
-	return MarketOps.complete_caravan_order(self, order_id)
+func complete_caravan_order(order_id: int, request_id: String = "") -> bool:
+	return MarketOps.complete_caravan_order(self, order_id, request_id)
 
 
 func _open_caravan_market_modal(tab_idx: int = -1) -> void:
@@ -1057,16 +1187,28 @@ func _tick_weather(dt: float) -> void:
 	WeatherOps._tick_weather(self, dt)
 
 
+func get_weather_snapshot() -> Dictionary:
+	return WeatherOps.get_weather_snapshot(self)
+
+
 func _build_save_dict() -> Dictionary:
 	return PersistenceOps._build_save_dict(self)
+
+
+func load_ai_config(path: String = "user://ai_config.json") -> Dictionary:
+	return PersistenceOps.load_ai_config(path)
+
+
+func save_ai_config(cfg: Dictionary, path: String = "user://ai_config.json") -> Dictionary:
+	return PersistenceOps.save_ai_config(cfg, path)
 
 
 func _setup_auto_save() -> void:
 	PersistenceOps._setup_auto_save(self)
 
 
-func _save_checkpoint() -> void:
-	PersistenceOps._save_checkpoint(self)
+func _save_checkpoint() -> Dictionary:
+	return await PersistenceOps._save_checkpoint(self)
 
 
 func _hydrate_from_save(data: Dictionary) -> void:
@@ -1246,6 +1388,10 @@ func _on_modal_closed() -> void:
 
 
 func _is_any_blocking_modal_open() -> bool:
+	if ai_settings_modal != null and ai_settings_modal.is_open():
+		return true
+	if has_meta("town_journal_modal") and get_meta("town_journal_modal").is_open():
+		return true
 	return EventsOps._is_any_blocking_modal_open(self)
 
 
@@ -1557,6 +1703,10 @@ func _hydrate_policy_from_data(data: Dictionary) -> void:
 	PolicyOps._hydrate_policy_from_data(self, data)
 
 
+func _build_policy_save_dict() -> Dictionary:
+	return PolicyOps._build_policy_save_dict(self)
+
+
 func get_policy_prod_mult(btype: String) -> float:
 	return PolicyOps.get_policy_prod_mult(self, btype)
 
@@ -1577,8 +1727,20 @@ func choose_town_policy(route_id: String) -> Dictionary:
 	return PolicyOps.choose_town_policy(self, route_id)
 
 
+func dispatch_choose_policy(actor: String, request_id: String, route_id: String, step: String = "commit") -> Dictionary:
+	return PolicyOps.dispatch_choose_policy(self, actor, request_id, route_id, step)
+
+
+func query_policy_snapshot() -> Dictionary:
+	return PolicyOps.query_policy_snapshot(self)
+
+
 func build_policy_project(route_id: String) -> Dictionary:
 	return PolicyOps.build_policy_project(self, route_id)
+
+
+func subscribe_policy_changed(cb: Callable) -> Callable:
+	return PolicyOps.subscribe_policy_changed(self, cb)
 
 
 func _hydrate_families_from_data(data: Dictionary) -> void:
@@ -1665,6 +1827,14 @@ func _build_director_snapshot(cur_day: int, has_followup_today: bool) -> Diction
 	return DirectorOps._build_director_snapshot(self, cur_day, has_followup_today)
 
 
+func build_ai_story_pools(plants_catalog: Array = [], reward_pool: Dictionary = {"blueprint": 1}) -> Dictionary:
+	return DirectorOps.build_ai_story_pools(self, plants_catalog, reward_pool)
+
+
+func propose_and_enqueue_ai_story(pools: Dictionary, candidate_spec: Dictionary, source_key: String, ignore_cooldown: bool = false) -> Dictionary:
+	return DirectorOps.propose_and_enqueue_ai_story(self, pools, candidate_spec, source_key, ignore_cooldown)
+
+
 func _hydrate_diplomacy_from_data(data: Dictionary) -> void:
 	DiplomacyOps._hydrate_diplomacy_from_data(self, data)
 
@@ -1683,6 +1853,10 @@ func aid_diplomacy_faction(faction_id: String) -> Dictionary:
 
 func sign_diplomacy_treaty(faction_id: String) -> Dictionary:
 	return DiplomacyOps.sign_diplomacy_treaty(self, faction_id)
+
+
+func confirm_ai_negotiated_treaty(draft: Dictionary, request_id: String, settled_ids: Dictionary) -> Dictionary:
+	return DiplomacyOps.confirm_ai_negotiated_treaty(self, draft, request_id, settled_ids)
 
 
 func _settle_daily_diplomacy_treaty(cur_day: int) -> bool:

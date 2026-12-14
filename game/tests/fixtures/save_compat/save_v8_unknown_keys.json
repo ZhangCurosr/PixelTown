@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 8,
+  "world_seed": 90909,
+  "difficulty": 0,
+  "unknown_top_field": "top_marker_99",
+  "resources": {
+    "wood": 60,
+    "stone": 40,
+    "ore": 12,
+    "iron": 0,
+    "tools": 0,
+    "food": 36,
+    "flour": 0,
+    "ration": 4,
+    "water": 32,
+    "gold": 120,
+    "blueprint": 1,
+    "wool": 0,
+    "cloth": 0,
+    "clothes": 4,
+    "fruit": 0,
+    "ale": 2
+  },
+  "morale": 80.0,
+  "tax_rate_index": 1,
+  "wave_number": 0,
+  "year": 1,
+  "season_index": 0,
+  "day_in_season": 2,
+  "total_days_survived": 2,
+  "noble_rank_index": 1,
+  "earned_prestige": 40,
+  "villagers_data": [
+    {"resident_id": 10, "name": "老林", "trait_id": "steady", "talent_id": "timber", "affinity": 25, "gifts_today": 0, "job_xp": {}, "birth_day": -1},
+    {"resident_id": 11, "name": "莉娅", "trait_id": "kind", "talent_id": "grain", "affinity": 30, "gifts_today": 0, "job_xp": {}, "birth_day": -1}
+  ],
+  "buildings": [
+    {"type": "campfire", "level": 1, "cx": 0, "cy": 0, "hp": 300.0, "target_mode": 0},
+    {"type": "warehouse", "level": 1, "cx": -2, "cy": -1, "hp": 260.0, "target_mode": 0},
+    {"type": "notice_board", "level": 1, "cx": 2, "cy": 0, "hp": 180.0, "target_mode": 0}
+  ],
+  "extensions": {
+    "people": {"next_id": 12, "assignments": []},
+    "policy": {"route_id": "commerce", "chosen_day": 2, "last_switch_day": 2, "projects": []},
+    "future_sibling": {
+      "version": 3,
+      "tags": ["preserve", "v9"],
+      "enabled": true
+    },
+    "future_counter": 42
+  }
+}

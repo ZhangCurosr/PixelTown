@@ -3,6 +3,7 @@
 extends RefCounted
 const HudStatus = preload("res://scripts/controller/hud_status.gd")
 const HudPanels = preload("res://scripts/controller/hud_panels.gd")
+const TownJournalModal = preload("res://scripts/town_journal_modal.gd")
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
 
@@ -108,6 +109,32 @@ static func _build_hud(scene: TownScene) -> void:
 	_build_dock(scene, root)
 	HudStatus._build_milestones(scene, root)
 	HudStatus._build_modals(scene, ui_theme)
+	_build_town_journal(scene, ui_theme)
+
+
+static func _build_town_journal(scene: TownScene, ui_theme: Theme) -> void:
+	if scene.modal_layer == null:
+		return
+	var journal := TownJournalModal.new()
+	journal.build(scene, scene.modal_layer, ui_theme)
+	scene.set_meta("town_journal_modal", journal)
+
+
+static func _toggle_town_journal(scene: TownScene) -> void:
+	var journal: Variant = scene.get_meta("town_journal_modal", null)
+	if journal == null:
+		return
+	if journal.is_open():
+		SfxManager.play_sfx("click", 0.04, -3.0)
+		journal.close()
+		return
+	if scene.is_game_over or scene._is_any_blocking_modal_open():
+		return
+	var tree: SceneTree = scene.get_tree()
+	if tree != null and tree.paused:
+		return
+	SfxManager.play_sfx("click", 0.04, -3.0)
+	journal.open(0)
 
 
 static func _build_resources(scene: TownScene, root: Control, is_touch: bool) -> void:
@@ -571,6 +598,7 @@ static func _build_dock(scene: TownScene, root: Control) -> void:
 
 	scene.commissions_btn = Button.new()
 	scene.commissions_btn.text = "委托(3)"
+	scene.commissions_btn.tooltip_text = "镇民委托告示 [N]"
 	scene.commissions_btn.custom_minimum_size = Vector2(74, 32)
 	scene.commissions_btn.focus_mode = Control.FOCUS_NONE
 	scene.commissions_btn.add_theme_font_size_override("font_size", 12)
@@ -587,6 +615,17 @@ static func _build_dock(scene: TownScene, root: Control) -> void:
 	UITheme.style_button(scene.inbox_btn, "hud_btn")
 	scene.inbox_btn.pressed.connect(func() -> void: scene._open_event_inbox_modal(0))
 	dock_hb.add_child(scene.inbox_btn)
+
+	var town_journal_btn := Button.new()
+	town_journal_btn.name = "TownJournalButton"
+	town_journal_btn.text = "镇务"
+	town_journal_btn.tooltip_text = "晨报、居民记忆、理财课堂与镇务顾问 [J]"
+	town_journal_btn.custom_minimum_size = Vector2(68, 32)
+	town_journal_btn.focus_mode = Control.FOCUS_NONE
+	town_journal_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(town_journal_btn, "hud_btn")
+	town_journal_btn.pressed.connect(func() -> void: _toggle_town_journal(scene))
+	dock_hb.add_child(town_journal_btn)
 
 	scene.cave_resume_btn = Button.new()
 	scene.cave_resume_btn.text = "继续探洞"

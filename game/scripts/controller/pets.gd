@@ -3,6 +3,17 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const IdAllocator = preload("res://core/identity/id_allocator.gd")
+
+const PET_QUIRKS: Array[String] = ["sunbathe", "chase_butterfly", "nap_hearth", "purr_patrol"]
+
+
+## Rolls an isolated cosmetic pet behavior quirk using only the "pets" RNG stream.
+static func roll_pet_quirk(scene: TownScene) -> String:
+	if scene.rng_streams == null:
+		return PET_QUIRKS[0]
+	var idx: int = scene.rng_streams.randi_range_stream("pets", 0, PET_QUIRKS.size() - 1)
+	return PET_QUIRKS[idx]
 
 
 # --- Peaceful Town Animals & Cat Adoption (07-A..07-D) ---
@@ -10,6 +21,7 @@ const TownScene = preload("res://scripts/controller/scene_state.gd")
 static func _make_default_pet_state() -> Dictionary:
 	return {
 		"exists": false,
+		"pet_id": 0,
 		"name": "",
 		"feed_count": 0,
 		"last_fed_day": 0,
@@ -46,6 +58,7 @@ static func _ensure_cat_near_house(scene: TownScene, house_bid: int, house_cell:
 		return
 	scene.pet_state = {
 		"exists": true,
+		"pet_id": 0,
 		"name": "",
 		"feed_count": 0,
 		"last_fed_day": 0,
@@ -58,6 +71,7 @@ static func _ensure_cat_near_house(scene: TownScene, house_bid: int, house_cell:
 		"home_is_campfire": false,
 		"home_bid": house_bid,
 	}
+	IdAllocator.allocate_pet_id(scene.pet_state, scene.id_state)
 	_spawn_pet_cat_node(scene, spawn_cell)
 
 
@@ -80,6 +94,7 @@ static func _spawn_pet_cat_node(scene: TownScene, start_cell: Vector2i) -> void:
 	if scene.town_cats.size() >= 1 or scene.entities_root == null:
 		return
 	var node: Node2D = scene.TOWN_ANIMAL_SCENE.instantiate()
+	node.set_meta("runtime_node_id", IdAllocator.allocate_runtime_node_id(scene.runtime_id_state))
 	scene.entities_root.add_child(node)
 	var home_c := Vector2i(int(scene.pet_state.get("home_cx", start_cell.x)), int(scene.pet_state.get("home_cy", start_cell.y)))
 	node.setup(scene, "cat", start_cell, home_c)
@@ -232,9 +247,8 @@ static func feed_pet_bread(scene: TownScene) -> Dictionary:
 		return {"ok": false, "reason": "镇里还没有猫咪"}
 	if int(scene.pet_state.get("last_fed_day", 0)) >= scene.total_days_survived:
 		return {"ok": false, "reason": "今天已经喂过面包了，明天再来吧！"}
-	if int(scene.resources.get("ration", 0)) < 1:
+	if not scene._consume_resources({"ration": 1}):
 		return {"ok": false, "reason": "面包不足（需要 1 个面包）"}
-	scene.resources["ration"] = int(scene.resources["ration"]) - 1
 	scene.pet_state["last_fed_day"] = scene.total_days_survived
 	var new_cnt: int = int(scene.pet_state.get("feed_count", 0)) + 1
 	scene.pet_state["feed_count"] = new_cnt
@@ -275,6 +289,7 @@ static func _build_pet_save_dict(scene: TownScene) -> Dictionary:
 		return {}
 	return {
 		"exists": true,
+		"pet_id": int(scene.pet_state.get("pet_id", 0)),
 		"name": str(scene.pet_state.get("name", "")),
 		"feed_count": int(scene.pet_state.get("feed_count", 0)),
 		"last_fed_day": int(scene.pet_state.get("last_fed_day", 0)),
@@ -311,6 +326,7 @@ static func _hydrate_pet_from_data(scene: TownScene, data: Dictionary) -> void:
 				resolved_bid = scene._find_building_by_cell_and_type(hhcell, "house")
 			scene.pet_state = {
 				"exists": true,
+				"pet_id": int(raw.get("pet_id", 0)),
 				"name": str(raw.get("name", "")).strip_edges().left(8),
 				"feed_count": maxi(0, int(raw.get("feed_count", 0))),
 				"last_fed_day": maxi(0, int(raw.get("last_fed_day", 0))),
@@ -323,6 +339,7 @@ static func _hydrate_pet_from_data(scene: TownScene, data: Dictionary) -> void:
 				"home_is_campfire": is_cf,
 				"home_bid": resolved_bid,
 			}
+			IdAllocator.allocate_pet_id(scene.pet_state, scene.id_state)
 			loaded_pet = true
 			if not is_cf and resolved_bid == -1:
 				_redirect_pet_home_to_campfire(scene)

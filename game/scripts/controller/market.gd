@@ -3,11 +3,14 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const EconomyApi = preload("res://modules/economy/economy_api.gd")
+const LedgerApi = preload("res://modules/finance/ledger_api.gd")
 
 
 # --- Dynamic Market & Wandering Caravan System ---
 
 static func _refresh_market_prices(scene: TownScene, decay_supply: bool = true) -> void:
+	scene.market_quote_version += 1
 	var s_idx := clampi(scene.season_index, 0, 3)
 	for item_def in GameData.DYNAMIC_MARKET_ITEMS:
 		var item_id: String = str(item_def["id"])
@@ -19,7 +22,7 @@ static func _refresh_market_prices(scene: TownScene, decay_supply: bool = true) 
 			if absf(shift) < 0.01:
 				shift = 0.0
 			scene.market_supply_shift[item_id] = shift
-		var noise_v: float = randf_range(-0.10, 0.10)
+		var noise_v: float = scene.rng_streams.randf_range_stream("economy", -0.10, 0.10) if scene.rng_streams != null else randf_range(-0.10, 0.10)
 		var mult: float = clampf(sbias + shift + noise_v, 0.70, 1.50)
 		scene.market_price_mults[item_id] = snappedf(mult, 0.01)
 		if mult >= 1.12:
@@ -32,60 +35,210 @@ static func _refresh_market_prices(scene: TownScene, decay_supply: bool = true) 
 
 static func get_market_quote(scene: TownScene, item_id: String) -> Dictionary:
 	var item_def: Dictionary = GameData.get_dynamic_market_item(item_id)
-	if item_def.is_empty():
-		return {"unit_qty": 1, "buy_price": 10, "sell_price": 0, "mult": 1.0, "trend": 0}
 	var mult: float = float(scene.market_price_mults.get(item_id, 1.0))
 	var trend: int = int(scene.market_price_trends.get(item_id, 0))
-	var buy_p: int = maxi(4, int(round(float(item_def["base_buy"]) * mult)))
-	var base_sell: int = int(item_def.get("base_sell", 0))
-	var sell_p: int = maxi(2, int(round(float(base_sell) * mult))) if base_sell > 0 else 0
+	return EconomyApi.get_market_quote(item_id, item_def, mult, trend, scene.total_days_survived, scene.market_quote_version)
+
+
+static func _append_trade_record(scene: TownScene, entry: Dictionary) -> void:
+	scene.trade_records.append(entry)
+	while scene.trade_records.size() > 64:
+		scene.trade_records.pop_front()
+
+
+## Builds the exact ledger row for one quoted market trade before stock, gold or prices move.
+static func _market_entry_fields(
+	scene: TownScene,
+	item_id: String,
+	request_id: String,
+	quote: Dictionary,
+	qty: int,
+	total: int,
+	is_buy: bool
+) -> Dictionary:
 	return {
-		"unit_qty": int(item_def["unit_qty"]),
-		"buy_price": buy_p,
-		"sell_price": sell_p,
-		"mult": mult,
-		"trend": trend,
+		"request_id": request_id,
+		"sim_time": float(scene.total_days_survived) + float(scene.day_progress),
+		"day": scene.total_days_survived,
+		"buyer": "town" if is_buy else "caravan_market",
+		"seller": "caravan_market" if is_buy else "town",
+		"item_id": item_id,
+		"qty": qty,
+		"unit": "批",
+		"unit_price": float(total) / float(maxi(1, qty)),
+		"total": total,
+		"fee": 0,
+		"quote_id": str(quote.get("quote_id", "")),
 	}
 
 
-static func market_buy_item(scene: TownScene, item_id: String) -> bool:
+static func market_buy_item(scene: TownScene, item_id: String, request_id: String = "") -> bool:
+	return bool(try_market_buy(scene, item_id, request_id).get("ok", false))
+
+
+## Buys a quoted bundle. A submitted UI quote must still match the live quote, or nothing is charged.
+static func try_market_buy(scene: TownScene, item_id: String, request_id: String = "", submitted_quote: Dictionary = {}) -> Dictionary:
+	if not request_id.is_empty() and LedgerApi.is_duplicate(scene.finance_ledger, request_id):
+		var prior: Dictionary = LedgerApi.find_tx_by_request_id(scene.finance_ledger, request_id)
+		return {
+			"ok": false,
+			"duplicate": true,
+			"reason": "duplicate_request",
+			"tx_id": str(prior.get("tx_id", "")),
+		}
 	var quote: Dictionary = get_market_quote(scene, item_id)
-	var buy_p: int = int(quote["buy_price"])
-	var qty: int = int(quote["unit_qty"])
-	if int(scene.resources.get("gold", 0)) < buy_p:
-		scene.show_alert("金币不足，无法采购！", Color(1.0, 0.45, 0.32), 2.5)
-		return false
-	scene.resources["gold"] = int(scene.resources["gold"]) - buy_p
-	var dock_pos := _get_caravan_dock_pos(scene)
-	scene.add_resource(item_id, qty, dock_pos)
-	var cur_shift: float = float(scene.market_supply_shift.get(item_id, 0.0))
-	scene.market_supply_shift[item_id] = clampf(cur_shift + 0.06, -0.25, 0.25)
-	var new_m: float = clampf(float(scene.market_price_mults.get(item_id, 1.0)) + 0.05, 0.70, 1.50)
-	scene.market_price_mults[item_id] = snappedf(new_m, 0.01)
+	if not submitted_quote.is_empty() and not EconomyApi.quote_matches(quote, submitted_quote):
+		scene.show_alert("行情已变化，请按新报价确认后再交易。", Color(1.0, 0.72, 0.32), 2.5)
+		return {"ok": false, "reason": "quote_changed", "current_quote": quote}
+	var planned_qty: int = int(quote.get("unit_qty", 0))
+	var planned_total: int = int(quote.get("buy_price", 0))
+	var ledger_check: Dictionary = LedgerApi.validate_committed_fields(
+		_market_entry_fields(scene, item_id, request_id, quote, planned_qty, planned_total, true)
+	)
+	if not bool(ledger_check.get("ok", false)):
+		return {"ok": false, "reason": "ledger_rejected"}
+	var gold_before: int = int(scene.resources.get("gold", 0))
+	var stock_before: int = int(scene.resources.get(item_id, 0))
+	var had_stock: bool = scene.resources.has(item_id)
+	var mult_before: float = float(scene.market_price_mults.get(item_id, 1.0))
+	var had_mult: bool = scene.market_price_mults.has(item_id)
+	var shift_before: float = float(scene.market_supply_shift.get(item_id, 0.0))
+	var had_shift: bool = scene.market_supply_shift.has(item_id)
+	var res: Dictionary = EconomyApi.buy_item(
+		scene.resources,
+		scene.resource_cap,
+		scene.market_price_mults,
+		scene.market_supply_shift,
+		item_id,
+		quote,
+		scene.total_days_survived,
+		scene.market_quote_version
+	)
+	if not bool(res.get("ok", false)):
+		var rsn: String = str(res.get("reason", ""))
+		if rsn == "warehouse_full":
+			scene.show_alert("仓库剩余空位不足一整捆，无法采购%s！" % GameData.get_resource_name(item_id), Color(1.0, 0.45, 0.32), 2.5)
+		else:
+			scene.show_alert("金币不足，无法采购！", Color(1.0, 0.45, 0.32), 2.5)
+		return res
+	var new_m: float = float(res["new_mult"])
+	var qty_bought: int = int(res["qty"])
+	var paid_gold: int = int(res["paid_gold"])
+	var entry: Dictionary = LedgerApi.record_committed_entry(scene.finance_ledger,
+		_market_entry_fields(scene, item_id, request_id, quote, qty_bought, paid_gold, true)
+	)
+	if entry.is_empty():
+		scene.resources["gold"] = gold_before
+		if had_stock:
+			scene.resources[item_id] = stock_before
+		else:
+			scene.resources.erase(item_id)
+		if had_mult:
+			scene.market_price_mults[item_id] = mult_before
+		else:
+			scene.market_price_mults.erase(item_id)
+		if had_shift:
+			scene.market_supply_shift[item_id] = shift_before
+		else:
+			scene.market_supply_shift.erase(item_id)
+		return {"ok": false, "reason": "ledger_rejected"}
 	scene.market_price_trends[item_id] = 1 if new_m >= 1.12 else (-1 if new_m <= 0.90 else 0)
+	_append_trade_record(scene, {"day": scene.total_days_survived, "kind": "buy", "item_id": item_id, "qty": qty_bought, "gold": -paid_gold})
+	var dock_pos := _get_caravan_dock_pos(scene)
+	scene._spawn_floating_text("+%d %s" % [int(res["qty"]), GameData.get_resource_name(item_id)], dock_pos + Vector2(0, -18), Color(0.65, 0.96, 0.72))
 	SfxManager.play_sfx("resource")
 	scene._refresh_hud()
-	return true
+	return {
+		"ok": true,
+		"item_id": item_id,
+		"qty": qty_bought,
+		"paid_gold": paid_gold,
+		"new_mult": new_m,
+		"quote_id": str(quote.get("quote_id", "")),
+		"tx_id": str(entry.get("tx_id", "")),
+	}
 
 
-static func market_sell_item(scene: TownScene, item_id: String) -> bool:
+static func market_sell_item(scene: TownScene, item_id: String, request_id: String = "") -> bool:
+	return bool(try_market_sell(scene, item_id, request_id).get("ok", false))
+
+
+## Sells a quoted bundle. A submitted UI quote must still match the live quote, or nothing is sold.
+static func try_market_sell(scene: TownScene, item_id: String, request_id: String = "", submitted_quote: Dictionary = {}) -> Dictionary:
+	if not request_id.is_empty() and LedgerApi.is_duplicate(scene.finance_ledger, request_id):
+		var prior: Dictionary = LedgerApi.find_tx_by_request_id(scene.finance_ledger, request_id)
+		return {
+			"ok": false,
+			"duplicate": true,
+			"reason": "duplicate_request",
+			"tx_id": str(prior.get("tx_id", "")),
+		}
 	var quote: Dictionary = get_market_quote(scene, item_id)
-	var sell_p: int = int(quote["sell_price"])
-	var qty: int = int(quote["unit_qty"])
-	if sell_p <= 0 or int(scene.resources.get(item_id, 0)) < qty:
+	if not submitted_quote.is_empty() and not EconomyApi.quote_matches(quote, submitted_quote):
+		scene.show_alert("行情已变化，请按新报价确认后再交易。", Color(1.0, 0.72, 0.32), 2.5)
+		return {"ok": false, "reason": "quote_changed", "current_quote": quote}
+	var planned_qty: int = int(quote.get("unit_qty", 0))
+	var planned_total: int = int(quote.get("sell_price", 0))
+	var ledger_check: Dictionary = LedgerApi.validate_committed_fields(
+		_market_entry_fields(scene, item_id, request_id, quote, planned_qty, planned_total, false)
+	)
+	if not bool(ledger_check.get("ok", false)):
+		return {"ok": false, "reason": "ledger_rejected"}
+	var gold_before: int = int(scene.resources.get("gold", 0))
+	var stock_before: int = int(scene.resources.get(item_id, 0))
+	var had_stock: bool = scene.resources.has(item_id)
+	var mult_before: float = float(scene.market_price_mults.get(item_id, 1.0))
+	var had_mult: bool = scene.market_price_mults.has(item_id)
+	var shift_before: float = float(scene.market_supply_shift.get(item_id, 0.0))
+	var had_shift: bool = scene.market_supply_shift.has(item_id)
+	var res: Dictionary = EconomyApi.sell_item(
+		scene.resources,
+		scene.market_price_mults,
+		scene.market_supply_shift,
+		item_id,
+		quote,
+		scene.total_days_survived,
+		scene.market_quote_version
+	)
+	if not bool(res.get("ok", false)):
 		scene.show_alert("库存不足，无法出售！", Color(1.0, 0.45, 0.32), 2.5)
-		return false
-	scene.resources[item_id] = maxi(0, int(scene.resources[item_id]) - qty)
-	var dock_pos := _get_caravan_dock_pos(scene)
-	scene.add_resource("gold", sell_p, dock_pos)
-	var cur_shift: float = float(scene.market_supply_shift.get(item_id, 0.0))
-	scene.market_supply_shift[item_id] = clampf(cur_shift - 0.06, -0.25, 0.25)
-	var new_m: float = clampf(float(scene.market_price_mults.get(item_id, 1.0)) - 0.05, 0.70, 1.50)
-	scene.market_price_mults[item_id] = snappedf(new_m, 0.01)
+		return res
+	var new_m: float = float(res["new_mult"])
+	var qty_sold: int = int(res["qty"])
+	var earned_gold: int = int(res["earned_gold"])
+	var entry: Dictionary = LedgerApi.record_committed_entry(scene.finance_ledger,
+		_market_entry_fields(scene, item_id, request_id, quote, qty_sold, earned_gold, false)
+	)
+	if entry.is_empty():
+		scene.resources["gold"] = gold_before
+		if had_stock:
+			scene.resources[item_id] = stock_before
+		else:
+			scene.resources.erase(item_id)
+		if had_mult:
+			scene.market_price_mults[item_id] = mult_before
+		else:
+			scene.market_price_mults.erase(item_id)
+		if had_shift:
+			scene.market_supply_shift[item_id] = shift_before
+		else:
+			scene.market_supply_shift.erase(item_id)
+		return {"ok": false, "reason": "ledger_rejected"}
 	scene.market_price_trends[item_id] = 1 if new_m >= 1.12 else (-1 if new_m <= 0.90 else 0)
+	_append_trade_record(scene, {"day": scene.total_days_survived, "kind": "sell", "item_id": item_id, "qty": qty_sold, "gold": earned_gold})
+	var dock_pos := _get_caravan_dock_pos(scene)
+	scene._spawn_floating_text("+%d 金币" % int(res["earned_gold"]), dock_pos + Vector2(0, -18), Color(1.0, 0.92, 0.38))
 	SfxManager.play_sfx("resource")
 	scene._refresh_hud()
-	return true
+	return {
+		"ok": true,
+		"item_id": item_id,
+		"qty": qty_sold,
+		"earned_gold": earned_gold,
+		"new_mult": new_m,
+		"quote_id": str(quote.get("quote_id", "")),
+		"tx_id": str(entry.get("tx_id", "")),
+	}
 
 
 static func _get_caravan_dock_pos(scene: TownScene) -> Vector2:
@@ -187,9 +340,8 @@ static func _depart_caravan_visit(scene: TownScene) -> void:
 	scene.caravan_timer = scene.CARAVAN_INTERVAL
 	scene.caravan_orders.clear()
 	_sync_caravan_visual(scene)
-	scene.loaded_schema_version = 8
-	scene.save_extensions.clear()
-	scene.event_state = scene._make_default_event_state(scene.total_days_survived, false)
+	if scene.caravan_market_modal != null and scene.caravan_market_modal.is_open():
+		scene.caravan_market_modal.refresh()
 	scene.show_alert("流浪商队已启程离开边境小镇，下一批商队预计 %d 秒后再度来访。" % int(scene.CARAVAN_INTERVAL), Color(0.75, 0.88, 0.98), 4.0)
 
 
@@ -213,42 +365,53 @@ static func count_ready_caravan_orders(scene: TownScene) -> int:
 	return c
 
 
-static func complete_caravan_order(scene: TownScene, order_id: int) -> bool:
-	if not scene.caravan_active:
+static func complete_caravan_order(scene: TownScene, order_id: int, request_id: String = "") -> bool:
+	if not request_id.is_empty() and LedgerApi.is_duplicate(scene.finance_ledger, request_id):
 		return false
-	for i in range(scene.caravan_orders.size()):
-		var ord: Dictionary = scene.caravan_orders[i]
-		if int(ord["id"]) != order_id:
-			continue
-		if bool(ord.get("completed", false)):
-			return false
-		var req: Dictionary = ord.get("req", {})
-		if not scene._consume_resources(req):
+	var res: Dictionary = EconomyApi.complete_caravan_order(
+		scene.caravan_active,
+		scene.caravan_orders,
+		order_id,
+		scene.resources,
+		scene.get_policy_caravan_gold
+	)
+	if not bool(res.get("ok", false)):
+		var rsn: String = str(res.get("reason", ""))
+		if rsn == "caravan_departed":
+			scene.show_alert("流浪商队已离开，订单已失效！", Color(1.0, 0.45, 0.32), 2.5)
+		elif rsn == "insufficient_stock":
 			scene.show_alert("库存不足，无法交付该商队订单！", Color(1.0, 0.45, 0.32), 2.5)
-			return false
-		ord["completed"] = true
-		var r_gold: int = scene.get_policy_caravan_gold(int(ord.get("reward_gold", 100)))
-		var r_prest: int = int(ord.get("reward_prestige", 20))
-		scene.add_resource("gold", r_gold, scene.caravan_world_pos + Vector2(-12, -16))
-		scene.earned_prestige += r_prest
-		scene._spawn_floating_text("+%d金 +%d声望★" % [r_gold, r_prest], scene.caravan_world_pos + Vector2(0, -44), Color(1.0, 0.92, 0.38))
-		scene._spawn_heart_particles(scene.caravan_world_pos, 5, Color(1.0, 0.88, 0.36, 1.0))
-		SfxManager.play_sfx("celebrate")
-
-		var all_done := true
-		for o2 in scene.caravan_orders:
-			if not bool(o2.get("completed", false)):
-				all_done = false
-				break
-		if all_done:
-			scene.earned_prestige += 15
-			scene.show_alert("商队订单【%s】已交付！全单清空额外奖励 +15 领地声望！" % str(ord["title"]), Color(0.55, 0.98, 0.68), 5.0)
-		else:
-			scene.show_alert("成功交付商队订单【%s】：获得 +%d 金币 与 +%d 领地声望！" % [str(ord["title"]), r_gold, r_prest], Color(0.55, 0.98, 0.68), 4.5)
-		scene._save_checkpoint()
-		scene._refresh_hud()
-		return true
-	return false
+		return false
+	var r_gold: int = int(res["reward_gold"])
+	var r_prest: int = int(res["reward_prestige"])
+	var all_done: bool = bool(res["all_done"])
+	var ord_title: String = str(res["title"])
+	scene.earned_prestige += r_prest
+	LedgerApi.record_committed_entry(scene.finance_ledger, {
+		"request_id": request_id,
+		"sim_time": float(scene.total_days_survived) + float(scene.day_progress),
+		"day": scene.total_days_survived,
+		"buyer": "caravan",
+		"seller": "town",
+		"item_id": "caravan_order:%d" % order_id,
+		"qty": 1,
+		"unit": "单",
+		"unit_price": float(r_gold),
+		"total": r_gold,
+		"fee": 0,
+	})
+	_append_trade_record(scene, {"day": scene.total_days_survived, "kind": "caravan_order", "order_id": order_id, "gold": r_gold, "prestige": r_prest})
+	scene._spawn_floating_text("+%d金 +%d声望★" % [r_gold, r_prest], scene.caravan_world_pos + Vector2(0, -44), Color(1.0, 0.92, 0.38))
+	scene._spawn_heart_particles(scene.caravan_world_pos, 5, Color(1.0, 0.88, 0.36, 1.0))
+	SfxManager.play_sfx("celebrate")
+	if all_done:
+		scene.earned_prestige += 15
+		scene.show_alert("商队订单【%s】已交付！全单清空额外奖励 +15 领地声望！" % ord_title, Color(0.55, 0.98, 0.68), 5.0)
+	else:
+		scene.show_alert("成功交付商队订单【%s】：获得 +%d 金币 与 +%d 领地声望！" % [ord_title, r_gold, r_prest], Color(0.55, 0.98, 0.68), 4.5)
+	scene._save_checkpoint()
+	scene._refresh_hud()
+	return true
 
 
 static func _open_caravan_market_modal(scene: TownScene, tab_idx: int = -1) -> void:

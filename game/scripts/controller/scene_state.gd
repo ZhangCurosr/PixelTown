@@ -122,19 +122,34 @@ var next_caravan_order_id: int = 1
 var market_price_mults: Dictionary = {}
 var market_price_trends: Dictionary = {}
 var market_supply_shift: Dictionary = {}
+var market_quote_version: int = 1
+var trade_records: Array[Dictionary] = []
+var finance_ledger: Dictionary = {"next_tx_num": 1, "committed": [], "dedup_ids": []}
 var caravan_node: Node2D = null
 var caravan_label: Label = null
 var caravan_world_pos: Vector2 = Vector2.ZERO
 var loaded_schema_version: int = 8
+var save_overwrite_blocked: bool = false
 var save_extensions: Dictionary = {}
+var last_save_result: Dictionary = {}
+var last_save_bytes: int = 0
+var last_pack_recovery_info: Dictionary = {}
 var event_state: Dictionary = {}
 var people_state: Dictionary = {"next_id": 1, "assignments": []}
+var id_state: Dictionary = {"next_pet_id": 1}
+var runtime_id_state: Dictionary = {"next_runtime_node_id": 1}
+var rng_streams: RefCounted = null
+var daily_weather_id: String = "clear"
+var weather_history: Array[String] = []
+var weather_particles_enabled: bool = true
+var last_season_transition_order: Array[String] = []
 var periodic_event_picker: Callable = Callable()
 const EVENT_PENDING_CAP: int = 3
 const EVENT_HISTORY_CAP: int = 20
 
 # Infinite Procedural Chunk World
 var world_seed: int = 202612
+var terrain_ctx: Dictionary = {}
 var noise_elev: FastNoiseLite
 var noise_moist: FastNoiseLite
 var noise_river: FastNoiseLite
@@ -158,6 +173,12 @@ var villagers: Array[Node2D] = []
 var guards: Array[Node2D] = []
 var enemies: Array[Node2D] = []
 var pushcarts: Array[Node2D] = []
+
+# Read-only frame instrumentation enabled only by perf/bench.gd --perf-log
+var perf_log_enabled: bool = false
+var perf_frame_stats: Dictionary = {}
+var perf_gathering_usec: int = 0
+var perf_gathering_calls: int = 0
 var projectiles: Array[Dictionary] = []
 var active_repair_beams: Array[Dictionary] = []
 var active_radiant_beams: Array[Dictionary] = []
@@ -238,6 +259,11 @@ var surface_version: int = 1
 var pending_demolish_surface_cell: Vector2i = Vector2i(999999, 999999)
 var surface_confirm_panel: PanelContainer
 var surface_confirm_label: Label
+var ai_session_id: int = 1
+var ai_plan_seq: int = 0
+var active_ai_build_plan: Dictionary = {}
+var ai_plan_preview_cells: Array[Vector2i] = []
+var settled_ai_plan_ids: Dictionary = {}
 
 var _unsub_auto_save: Callable
 var _alert_hide_timer: float = 0.0
@@ -366,13 +392,23 @@ var cave_modal: CaveModal
 var outpost_modal: OutpostModal
 var festival_state: Dictionary = {}
 var policy_state: Dictionary = {}
+var _policy_listeners: Dictionary = {}
+var _next_policy_listener_id: int = 1
+var app_session: RefCounted = null
 var family_state: Dictionary = {}
 var collection_state: Dictionary = {}
 var director_state: Dictionary = {}
 var diplomacy_state: Dictionary = {}
 var cave_state: Dictionary = {}
 var outpost_state: Dictionary = {}
+var history_state: Dictionary = {}
+var ai_memory_state: Dictionary = {}
+var ai_press_state: Dictionary = {}
 var is_settling_new_day: bool = false
+var day_scheduler: RefCounted = null
+var world_scheduler: RefCounted = null
+var is_headless_sim: bool = false
+var last_day_settlement_order: Array[String] = []
 var town_cats: Array[Node2D] = []
 var town_ducks: Array[Node2D] = []
 var pet_state: Dictionary = {}
@@ -387,6 +423,7 @@ var _landmark_tex_cache: Dictionary = {}
 var expedition_modal: Control
 var expedition_list_box: VBoxContainer
 var pause_modal: Control
+var ai_settings_modal: RefCounted
 var help_modal: Control
 var game_over_modal: Control
 var game_over_stats_label: Label
@@ -405,6 +442,7 @@ var game_over_stats_label: Label
 @abstract func _build_landmarks_save_dict() -> Dictionary
 @abstract func _build_pause_modal(ui_theme: Theme) -> void
 @abstract func _build_pet_save_dict() -> Dictionary
+@abstract func _build_policy_save_dict() -> Dictionary
 @abstract func _build_surfaces_save_dict() -> Dictionary
 @abstract func _cancel_surface_drag() -> void
 @abstract func _cancel_wall_drag() -> void
@@ -504,7 +542,7 @@ var game_over_stats_label: Label
 @abstract func _respawn_wild_resources(max_add: int = 6) -> void
 @abstract func _run_daily_family_step(cur_day: int) -> bool
 @abstract func _sanitize_event_state(raw: Dictionary) -> Dictionary
-@abstract func _save_checkpoint() -> void
+@abstract func _save_checkpoint() -> Dictionary
 @abstract func _select_building(bid: int) -> void
 @abstract func _set_build_drawer_open(is_open: bool) -> void
 @abstract func _set_resource_priority_visual(rn: Dictionary, is_prio: bool) -> void
@@ -521,7 +559,7 @@ var game_over_stats_label: Label
 @abstract func _spawn_hero(pos: Vector2) -> Node2D
 @abstract func _spawn_pushcart(workshop_pos: Vector2) -> void
 @abstract func _spawn_resource_node(rtype: String, cell: Vector2i, amount: int) -> int
-@abstract func _spawn_villager(vname: String, pos: Vector2, trait_id: String = "", init_affinity: int = 0, p_resident_id: int = 0, p_talent_id: String = "", p_job_xp: Dictionary = {}, p_birth_day: int = -1) -> Node2D
+@abstract func _spawn_villager(vname: String, pos: Vector2, trait_id: String = "", init_affinity: int = 0, p_resident_id: int = 0, p_talent_id: String = "", p_job_xp: Dictionary = {}, p_birth_day: int = -1, p_roll_needs: bool = true) -> Node2D
 @abstract func _sync_caravan_visual() -> void
 @abstract func _sync_cat_node_from_state() -> void
 @abstract func _sync_rank_territory_radius() -> void
@@ -570,7 +608,6 @@ var game_over_stats_label: Label
 @abstract func get_academy_total_levels() -> int
 @abstract func get_average_house_neighborhood_score() -> float
 @abstract func get_building_neighborhood_info(bid: int) -> Dictionary
-@abstract func get_building_production_speed_info(bid: int) -> Dictionary
 @abstract func get_building_required_tech_id(btype: String) -> String
 @abstract func get_buildings_of_type(btype: String) -> Array
 @abstract func get_diplomacy_met_factions() -> Array[Dictionary]

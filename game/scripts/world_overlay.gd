@@ -240,13 +240,15 @@ func _draw() -> void:
 	if int(controller.day_in_season) == Festivals.CELEBRATION_DAY:
 		_draw_festival_plaza(cam_pos, half_w, half_h)
 
-	# 5. Dynamic Seasonal Weather VFX (Summer Breeze/Fireflies, Autumn Falling Leaves, Winter Pixel Snowflakes, Spring Petals)
-	var wtype: String = str(GameData.SEASONS[controller.season_index]["weather"])
-	var fade: float = clampf(float(controller.weather_fade_alpha), 0.0, 1.0)
+	# 5. Dynamic Seasonal Weather VFX (reads simulation weather snapshot; can toggle particles off)
+	var w_snap: Dictionary = controller.get_weather_snapshot()
+	var wtype: String = str(w_snap.get("weather_type", GameData.SEASONS[controller.season_index]["weather"]))
+	var fade: float = clampf(float(w_snap.get("fade_alpha", controller.weather_fade_alpha)), 0.0, 1.0)
 	var is_dusk_night: bool = float(controller.day_progress) > 0.60
+	var show_particles: bool = bool(w_snap.get("particles_enabled", true))
 
 	# Summer gentle warm breeze streaks
-	if wtype == "sunmotes" and controller.drought_timer <= 0.0:
+	if show_particles and wtype == "sunmotes" and float(w_snap.get("drought_remaining", 0.0)) <= 0.0:
 		for s_idx in range(6):
 			var prog := fmod(anim_time * 0.26 + float(s_idx) * 0.17, 1.0)
 			var sx := cam_pos.x - half_w + prog * (half_w * 2.2)
@@ -259,6 +261,9 @@ func _draw() -> void:
 				Vector2(sx + 40.0, sy - 3.0),
 			])
 			draw_polyline(pts, Color(1.0, 0.96, 0.74, sa), 2.0)
+
+	if not show_particles:
+		return
 
 	for wp in controller.weather_particles:
 		var pos: Vector2 = wp["pos"]

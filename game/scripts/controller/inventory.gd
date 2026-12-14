@@ -3,31 +3,22 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const InventoryApi = preload("res://modules/inventory/inventory_api.gd")
 
 
 static func has_enough_resources(scene: TownScene, cost: Dictionary) -> bool:
-	for k in cost.keys():
-		if int(scene.resources.get(k, 0)) < int(cost[k]):
-			return false
-	return true
+	return InventoryApi.has_enough(scene.resources, cost)
 
 
 static func _consume_resources(scene: TownScene, cost: Dictionary) -> bool:
-	if not has_enough_resources(scene, cost):
-		return false
-	for k in cost.keys():
-		scene.resources[k] = maxi(0, int(scene.resources.get(k, 0)) - int(cost[k]))
-	return true
+	return bool(InventoryApi.debit(scene.resources, cost)["ok"])
 
 
-static func add_resource(scene: TownScene, rtype: String, amount: int, world_pos: Vector2 = Vector2.ZERO) -> void:
-	if amount <= 0:
-		return
-	var cur: int = int(scene.resources.get(rtype, 0))
-	if rtype == "blueprint" or rtype == "gold":
-		scene.resources[rtype] = cur + amount
-	else:
-		scene.resources[rtype] = mini(scene.resource_cap, cur + amount)
+static func deposit_resource(scene: TownScene, rtype: String, amount: int, world_pos: Vector2 = Vector2.ZERO) -> Dictionary:
+	var receipt := InventoryApi.deposit(scene.resources, rtype, amount, scene.resource_cap)
+	var received: int = int(receipt["received"])
+	if received <= 0:
+		return receipt
 	if world_pos != Vector2.ZERO:
 		var col := Color(0.95, 0.85, 0.55)
 		match rtype:
@@ -47,8 +38,13 @@ static func add_resource(scene: TownScene, rtype: String, amount: int, world_pos
 			"clothes": col = Color(1.0, 0.62, 0.58)
 			"fruit": col = Color(0.86, 0.56, 1.0)
 			"ale": col = Color(1.0, 0.80, 0.34)
-		scene._spawn_floating_text("+%d %s" % [amount, GameData.get_resource_name(rtype)], world_pos + Vector2(0, -18), col)
+		scene._spawn_floating_text("+%d %s" % [received, GameData.get_resource_name(rtype)], world_pos + Vector2(0, -18), col)
 	SfxManager.play_sfx("resource", 0.1, -5.0)
+	return receipt
+
+
+static func add_resource(scene: TownScene, rtype: String, amount: int, world_pos: Vector2 = Vector2.ZERO) -> void:
+	deposit_resource(scene, rtype, amount, world_pos)
 
 
 static func adjust_morale(scene: TownScene, delta_val: float) -> void:

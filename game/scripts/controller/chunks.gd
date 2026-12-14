@@ -3,14 +3,20 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const GeographyApi = preload("res://modules/geography/geography_api.gd")
+const ResourceSnapshot = preload("res://scripts/controller/resource_snapshot.gd")
 
 
 static func _generate_chunk(scene: TownScene, cpos: Vector2i, spawn_resources: bool = true) -> void:
 	if scene.chunks.has(cpos):
 		return
 	var cs := GameData.CHUNK_SIZE
-	var arr := PackedInt32Array()
-	arr.resize(cs * cs)
+	var arr: PackedInt32Array = GeographyApi.generate_chunk_tiles(scene.terrain_ctx, cpos, cs) if not scene.terrain_ctx.is_empty() else PackedInt32Array()
+	if arr.is_empty():
+		arr.resize(cs * cs)
+		for ly in range(cs):
+			for lx in range(cs):
+				arr[ly * cs + lx] = scene._compute_terrain_type(Vector2i(cpos.x * cs + lx, cpos.y * cs + ly))
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(Vector3i(scene.world_seed, cpos.x, cpos.y))
@@ -18,8 +24,7 @@ static func _generate_chunk(scene: TownScene, cpos: Vector2i, spawn_resources: b
 	for ly in range(cs):
 		for lx in range(cs):
 			var cell := Vector2i(cpos.x * cs + lx, cpos.y * cs + ly)
-			var btype := scene._compute_terrain_type(cell)
-			arr[ly * cs + lx] = btype
+			var btype := int(arr[ly * cs + lx])
 
 			if not spawn_resources:
 				continue
@@ -38,6 +43,7 @@ static func _generate_chunk(scene: TownScene, cpos: Vector2i, spawn_resources: b
 	scene.chunks[cpos] = arr
 	if spawn_resources:
 		scene._try_generate_chunk_landmark(cpos)
+	ResourceSnapshot.apply_pending_chunk(scene, cpos)
 
 
 static func _ensure_chunks_around(scene: TownScene, world_pos: Vector2, chunk_radius: int = 2, max_per_call: int = 3) -> void:

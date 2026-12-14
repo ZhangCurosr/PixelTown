@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 8,
+  "world_seed": 80808,
+  "difficulty": 1,
+  "resources": {
+    "wood": 95,
+    "stone": 60,
+    "ore": 14,
+    "iron": 5,
+    "tools": 2,
+    "food": 44,
+    "flour": 6,
+    "ration": 8,
+    "water": 40,
+    "gold": 145,
+    "blueprint": 2,
+    "wool": 0,
+    "cloth": 0,
+    "clothes": 6,
+    "fruit": 0,
+    "ale": 3
+  },
+  "morale": 86.0,
+  "tax_rate_index": 1,
+  "wave_number": 2,
+  "year": 1,
+  "season_index": 2,
+  "day_in_season": 4,
+  "total_days_survived": 14,
+  "noble_rank_index": 1,
+  "earned_prestige": 110,
+  "villagers_data": [
+    {"resident_id": 1, "name": "阿木", "trait_id": "diligent", "talent_id": "craft", "affinity": 40, "gifts_today": 0, "job_xp": {"farm": 12}, "birth_day": -1},
+    {"resident_id": 2, "name": "小雪", "trait_id": "kind", "talent_id": "grain", "affinity": 55, "gifts_today": 1, "job_xp": {"bakery": 20}, "birth_day": -1},
+    {"resident_id": 3, "name": "小禾", "trait_id": "curious", "talent_id": "grain", "affinity": 10, "gifts_today": 0, "job_xp": {}, "birth_day": 10}
+  ],
+  "buildings": [
+    {"type": "campfire", "level": 1, "cx": 0, "cy": 0, "hp": 300.0, "target_mode": 0},
+    {"type": "warehouse", "level": 1, "cx": -2, "cy": -1, "hp": 260.0, "target_mode": 0},
+    {"type": "house", "level": 1, "cx": 2, "cy": -1, "hp": 220.0, "target_mode": 0},
+    {"type": "notice_board", "level": 1, "cx": 2, "cy": 0, "hp": 180.0, "target_mode": 0}
+  ],
+  "extensions": {
+    "people": {
+      "next_id": 4,
+      "assignments": []
+    },
+    "policy": {
+      "route_id": "agriculture",
+      "chosen_day": 6,
+      "last_switch_day": 6,
+      "projects": ["seed_vault"]
+    },
+    "families": {
+      "last_dinner_day": 13,
+      "bonds": {
+        "1:2": {"score": 92, "last_day": 13}
+      },
+      "partners": {
+        "1": 2,
+        "2": 1
+      },
+      "partner_days": {
+        "1:2": 9
+      },
+      "had_child_pairs": {
+        "1:2": true
+      },
+      "parents": {
+        "3": [1, 2]
+      },
+      "children": {
+        "1:2": [3]
+      },
+      "birth_days": {
+        "3": 10
+      },
+      "names": {
+        "1": "阿木",
+        "2": "小雪",
+        "3": "小禾"
+      },
+      "memories": {
+        "1": ["第 9 天 · 与小雪结为伴侣"],
+        "2": ["第 10 天 · 迎来新生命小禾"]
+      }
+    },
+    "events": {
+      "last_day": 14,
+      "next_seq": 3,
+      "next_periodic_day": 17,
+      "pending": [],
+      "scheduled": [],
+      "history": [
+        {
+          "instance_id": 1,
+          "event_id": "harvest_festival_prep",
+          "title": "秋收筹备",
+          "option_id": "support",
+          "option_label": "全力筹办",
+          "day": 8,
+          "source_key": "periodic_8",
+          "deltas": {"wood": -5},
+          "morale_delta": 3.0,
+          "pending_rewards": {"wood": 7}
+        }
+      ],
+      "pending_rewards": {
+        "wood": 7
+      }
+    }
+  }
+}

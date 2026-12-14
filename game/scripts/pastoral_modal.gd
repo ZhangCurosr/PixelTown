@@ -1,6 +1,9 @@
 class_name PastoralModal
 extends RefCounted
 
+const DialogueTask = preload("res://intelligence/tasks/dialogue.gd")
+const AiRuntime = preload("res://app/ai_runtime.gd")
+
 var controller: Node
 var modal_root: ColorRect
 var active_tab: int = 0 # 0=镇民名录与送礼, 1=镇民委托告示, 2=四季作物仓, 3=节日日历
@@ -17,6 +20,7 @@ var tab_containers: Array[Control] = []
 
 # Tab 0: Villager Roster & Gifting
 var roster_list_vb: VBoxContainer
+var detail_portrait_rect: TextureRect
 var detail_name_lbl: Label
 var detail_trait_lbl: Label
 var detail_bond_lbl: Label
@@ -29,6 +33,14 @@ var detail_family_stage_lbl: Label
 var detail_family_links_flow: HFlowContainer
 var detail_memories_lbl: Label
 var gift_grid: GridContainer
+var chat_input: LineEdit
+var chat_ask_btn: Button
+var chat_cancel_btn: Button
+var chat_status_lbl: Label
+var chat_reply_lbl: Label
+var dialogue_task: DialogueTask = DialogueTask.new()
+var _active_chat_req_id: String = ""
+var _chat_resident_id: int = 0
 
 # Tab 1: Commissions
 var comm_summary_lbl: Label
@@ -197,6 +209,25 @@ func _build_roster_tab() -> Control:
 	rvb.add_theme_constant_override("separation", 7)
 	right_panel.add_child(rvb)
 
+	var profile_hdr := HBoxContainer.new()
+	profile_hdr.add_theme_constant_override("separation", 12)
+	rvb.add_child(profile_hdr)
+
+	var portrait_slot := PanelContainer.new()
+	UITheme.style_panel(portrait_slot, "stone")
+	detail_portrait_rect = TextureRect.new()
+	detail_portrait_rect.custom_minimum_size = Vector2(88, 108)
+	detail_portrait_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	detail_portrait_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	detail_portrait_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	portrait_slot.add_child(detail_portrait_rect)
+	profile_hdr.add_child(portrait_slot)
+
+	var profile_right := VBoxContainer.new()
+	profile_right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	profile_right.add_theme_constant_override("separation", 6)
+	profile_hdr.add_child(profile_right)
+
 	var top_info := HBoxContainer.new()
 	top_info.add_theme_constant_override("separation", 10)
 	detail_name_lbl = Label.new()
@@ -213,13 +244,13 @@ func _build_roster_tab() -> Control:
 	detail_limit_lbl.add_theme_color_override("font_color", Color(0.75, 0.94, 1.0))
 	limit_pill.add_child(detail_limit_lbl)
 	top_info.add_child(limit_pill)
-	rvb.add_child(top_info)
+	profile_right.add_child(top_info)
 
 	detail_trait_lbl = Label.new()
 	detail_trait_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail_trait_lbl.add_theme_font_size_override("font_size", 13)
 	detail_trait_lbl.add_theme_color_override("font_color", Color(0.92, 0.90, 0.84))
-	rvb.add_child(detail_trait_lbl)
+	profile_right.add_child(detail_trait_lbl)
 
 	var bond_row := HBoxContainer.new()
 	bond_row.add_theme_constant_override("separation", 10)
@@ -229,14 +260,14 @@ func _build_roster_tab() -> Control:
 	detail_bond_lbl.add_theme_font_size_override("font_size", 13)
 	detail_bond_lbl.add_theme_color_override("font_color", Color(1.0, 0.68, 0.80))
 	bond_row.add_child(detail_bond_lbl)
-	rvb.add_child(bond_row)
+	profile_right.add_child(bond_row)
 
 	detail_bond_bar = ProgressBar.new()
 	detail_bond_bar.custom_minimum_size = Vector2(0, 12)
 	detail_bond_bar.max_value = 500.0
 	detail_bond_bar.value = 0.0
 	detail_bond_bar.show_percentage = false
-	rvb.add_child(detail_bond_bar)
+	profile_right.add_child(detail_bond_bar)
 
 	var rscroll := ScrollContainer.new()
 	rscroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -301,6 +332,61 @@ func _build_roster_tab() -> Control:
 
 	family_pill.add_child(fam_vb)
 	inner_rvb.add_child(family_pill)
+
+	var chat_pill := PanelContainer.new()
+	UITheme.style_panel(chat_pill, "pill")
+	var chat_vb := VBoxContainer.new()
+	chat_vb.add_theme_constant_override("separation", 5)
+	var chat_hdr := Label.new()
+	chat_hdr.text = "交谈与近况"
+	UITheme.style_title_label(chat_hdr, 13, Color(0.68, 0.92, 1.0), 1)
+	chat_vb.add_child(chat_hdr)
+
+	var chat_row := HBoxContainer.new()
+	chat_row.add_theme_constant_override("separation", 6)
+	chat_input = LineEdit.new()
+	chat_input.placeholder_text = "问点什么（例：你为什么去河边？）"
+	chat_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	chat_input.text_submitted.connect(func(_txt: String) -> void:
+		submit_resident_question(chat_input.text)
+	)
+	chat_row.add_child(chat_input)
+
+	chat_ask_btn = Button.new()
+	chat_ask_btn.text = "提问"
+	chat_ask_btn.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(chat_ask_btn, "primary")
+	chat_ask_btn.pressed.connect(func() -> void:
+		submit_resident_question(chat_input.text if chat_input != null else "")
+	)
+	chat_row.add_child(chat_ask_btn)
+
+	chat_cancel_btn = Button.new()
+	chat_cancel_btn.text = "取消"
+	chat_cancel_btn.focus_mode = Control.FOCUS_NONE
+	chat_cancel_btn.disabled = true
+	UITheme.style_button(chat_cancel_btn, "compact")
+	chat_cancel_btn.pressed.connect(func() -> void:
+		cancel_resident_question()
+	)
+	chat_row.add_child(chat_cancel_btn)
+	chat_vb.add_child(chat_row)
+
+	chat_status_lbl = Label.new()
+	chat_status_lbl.text = "就绪（默认本地响应）"
+	chat_status_lbl.add_theme_font_size_override("font_size", 11)
+	chat_status_lbl.add_theme_color_override("font_color", Color(0.75, 0.86, 0.96))
+	chat_vb.add_child(chat_status_lbl)
+
+	chat_reply_lbl = Label.new()
+	chat_reply_lbl.text = ""
+	chat_reply_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	chat_reply_lbl.add_theme_font_size_override("font_size", 12)
+	chat_reply_lbl.add_theme_color_override("font_color", Color(0.96, 0.94, 0.86))
+	chat_vb.add_child(chat_reply_lbl)
+
+	chat_pill.add_child(chat_vb)
+	inner_rvb.add_child(chat_pill)
 
 	inner_rvb.add_child(UITheme.make_divider())
 
@@ -435,6 +521,7 @@ func open(tab_idx: int = 0, focus_villager: Node2D = null) -> void:
 
 
 func close() -> void:
+	cancel_resident_question()
 	if modal_root != null:
 		modal_root.visible = false
 
@@ -475,6 +562,11 @@ func _get_selected_villager() -> Node2D:
 		for v in valid_list:
 			if int(v.resident_id) == selected_resident_id:
 				return v
+		# The outpost list shares the selection. A main-town fallback would replace it.
+		if controller.outpost_state.get("exists", false):
+			for record in controller.outpost_state.get("residents", []):
+				if record is Dictionary and int(record.get("resident_id", 0)) == selected_resident_id:
+					return null
 	for v in valid_list:
 		if str(v.villager_name) == selected_villager_name:
 			selected_resident_id = int(v.resident_id)
@@ -580,6 +672,9 @@ func _refresh_roster_tab() -> void:
 		UITheme.style_button(btn, "card_selected" if is_sel else "card")
 		var jtitle: String = "孩童" if v.is_child() else v.get_job_title()
 		var prog_txt: String = _format_roster_job_progress(v)
+		btn.icon = v.get_portrait_texture()
+		btn.expand_icon = true
+		btn.add_theme_constant_override("icon_max_width", 34)
 		btn.text = "#%d [%s] %s · 天赋:%s(%s)\n%s · %s (好感 %d/500)" % [rid, jtitle, vname, tname, tjob, prog_txt, _make_hearts_str(blv), int(v.affinity)]
 
 	if need_rebuild and roster_scroll != null:
@@ -615,6 +710,7 @@ func _refresh_roster_tab() -> void:
 		return
 
 	_refresh_family_detail_box(sel_v)
+	_sync_dialogue_target(int(sel_v.resident_id))
 
 	var tr: Dictionary = GameData.get_trait_by_id(str(sel_v.trait_id))
 	var blv: int = sel_v.get_bond_level()
@@ -623,6 +719,8 @@ func _refresh_roster_tab() -> void:
 	var tdef_sel: Dictionary = ProfessionRules.get_talent_def(str(sel_v.talent_id))
 	var tname_sel: String = str(tdef_sel.get("name", "无"))
 	var tjob_sel: String = str(tdef_sel.get("job_name", ""))
+	if detail_portrait_rect != null:
+		detail_portrait_rect.texture = sel_v.get_portrait_texture()
 	detail_name_lbl.text = "#%d [%s] %s · %s" % [int(sel_v.resident_id), jtitle_sel, str(sel_v.villager_name), str(tr["name"])]
 	var xp_parts: Array[String] = []
 	for jk in ProfessionRules.TRACKED_JOBS:
@@ -705,16 +803,21 @@ func _refresh_family_detail_box(sel_v: Node2D) -> void:
 		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead):
 			live_map[int(v.resident_id)] = v
 	_populate_family_links_for_rid(rid, fam, live_map)
+	_refresh_family_memories_label(rid, fam)
 
+
+func _refresh_family_memories_label(rid: int, fam: Dictionary) -> void:
+	if detail_memories_lbl == null:
+		return
 	var raw_mems: Array = (fam.get("memories", {}) as Dictionary).get(str(rid), [])
 	if raw_mems.is_empty():
 		detail_memories_lbl.text = "往事：暂无重要记录"
-	else:
-		var lines: PackedStringArray = []
-		for item in raw_mems:
-			if item is Dictionary:
-				lines.append("• " + Households.format_memory_line(fam, item))
-		detail_memories_lbl.text = "往事（最多记 %d 条）：\n%s" % [Households.MEMORY_CAP, "\n".join(lines)]
+		return
+	var lines: PackedStringArray = []
+	for item in raw_mems:
+		if item is Dictionary:
+			lines.append("• " + Households.format_memory_line(fam, item))
+	detail_memories_lbl.text = "往事（最多记 %d 条）：\n%s" % [Households.MEMORY_CAP, "\n".join(lines)]
 
 
 func _render_outpost_resident_detail(ores: Dictionary) -> void:
@@ -739,12 +842,17 @@ func _render_outpost_resident_detail(ores: Dictionary) -> void:
 	detail_quote_lbl.text = "「%s」目前正在分镇驻守，无法直接在主镇送礼。" % vname
 	if detail_family_stage_lbl != null:
 		detail_family_stage_lbl.text = "阶段：成年 · 驻分镇"
+	if detail_portrait_rect != null:
+		var o_job: String = str(ores.get("job_type", ""))
+		var o_variant: int = int(ores.get("appearance_variant", 0))
+		detail_portrait_rect.texture = VillagerAppearance.get_custom_sprite_texture(o_job, o_variant)
 	var fam: Dictionary = controller.family_state if controller.family_state is Dictionary else {}
 	var live_map: Dictionary = {}
 	for v in controller.villagers:
 		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead):
 			live_map[int(v.resident_id)] = v
 	_populate_family_links_for_rid(rid, fam, live_map)
+	_refresh_family_memories_label(rid, fam)
 
 
 func _populate_family_links_for_rid(rid: int, fam: Dictionary, live_map: Dictionary) -> void:
@@ -778,10 +886,14 @@ func _populate_family_links_for_rid(rid: int, fam: Dictionary, live_map: Diction
 	for spec in link_specs:
 		var trid: int = int(spec["rid"])
 		var role: String = str(spec["role"])
+		var rel_txt: String = " · 关系分 %d/100" % Households.get_bond_score(fam, rid, trid)
+		var rel_day: int = _latest_family_memory_day(fam, rid, trid)
+		if rel_day > 0:
+			rel_txt += " · 最近第 %d 天" % rel_day
 		var target_v: Node2D = live_map.get(trid, null)
 		if target_v != null:
 			var jbtn := Button.new()
-			jbtn.text = "%s: #%d %s" % [role, trid, str(target_v.villager_name)]
+			jbtn.text = "%s: #%d %s%s" % [role, trid, str(target_v.villager_name), rel_txt]
 			jbtn.focus_mode = Control.FOCUS_NONE
 			jbtn.add_theme_font_size_override("font_size", 11)
 			UITheme.style_button(jbtn, "compact")
@@ -797,7 +909,7 @@ func _populate_family_links_for_rid(rid: int, fam: Dictionary, live_map: Diction
 		elif outpost_map.has(trid):
 			var ores_d: Dictionary = outpost_map[trid]
 			var obtn := Button.new()
-			obtn.text = "%s: #%d %s（驻分镇）" % [role, trid, str(ores_d.get("name", ""))]
+			obtn.text = "%s: #%d %s（驻分镇）%s" % [role, trid, str(ores_d.get("name", "")), rel_txt]
 			obtn.focus_mode = Control.FOCUS_NONE
 			obtn.add_theme_font_size_override("font_size", 11)
 			UITheme.style_button(obtn, "compact")
@@ -813,20 +925,20 @@ func _populate_family_links_for_rid(rid: int, fam: Dictionary, live_map: Diction
 		else:
 			var old_name: String = str(names_map.get(str(trid), "#%d" % trid))
 			var dead_lbl := Label.new()
-			dead_lbl.text = "%s: %s（已故/离开）" % [role, old_name]
+			dead_lbl.text = "%s: %s（已故/离开）%s" % [role, old_name, rel_txt]
 			dead_lbl.add_theme_font_size_override("font_size", 11)
 			dead_lbl.add_theme_color_override("font_color", Color(0.72, 0.72, 0.76))
 			detail_family_links_flow.add_child(dead_lbl)
-	var raw_mems: Array = (fam.get("memories", {}) as Dictionary).get(str(rid), [])
-	if detail_memories_lbl != null:
-		if raw_mems.is_empty():
-			detail_memories_lbl.text = "往事：暂无重要记录"
-		else:
-			var lines: PackedStringArray = []
-			for item in raw_mems:
-				if item is Dictionary:
-					lines.append("• " + Households.format_memory_line(fam, item))
-			detail_memories_lbl.text = "往事（最多记 %d 条）：\n%s" % [Households.MEMORY_CAP, "\n".join(lines)]
+
+
+func _latest_family_memory_day(fam: Dictionary, rid: int, other_rid: int) -> int:
+	var best_day: int = 0
+	var mems: Variant = (fam.get("memories", {}) as Dictionary).get(str(rid), [])
+	if mems is Array:
+		for item in mems:
+			if item is Dictionary and int((item as Dictionary).get("other_rid", 0)) == other_rid:
+				best_day = maxi(best_day, int((item as Dictionary).get("day", 0)))
+	return best_day
 
 
 func _refresh_commissions_tab() -> void:
@@ -1118,3 +1230,117 @@ func _refresh_festivals_tab() -> void:
 				vb_right.add_child(prep_btn)
 
 		fest_list_vb.add_child(card)
+
+
+func _sync_dialogue_target(rid: int) -> void:
+	if _chat_resident_id != rid:
+		cancel_resident_question()
+		_chat_resident_id = rid
+		dialogue_task.set_active_resident(rid)
+		if chat_reply_lbl != null:
+			chat_reply_lbl.text = ""
+		if chat_status_lbl != null:
+			chat_status_lbl.text = "就绪（#%d）" % rid
+
+
+func _build_dialogue_snapshot() -> Dictionary:
+	var residents: Dictionary = {}
+	for v in controller.villagers:
+		if not is_instance_valid(v) or v.is_queued_for_deletion() or bool(v.is_dead):
+			continue
+		var rid: int = int(v.resident_id)
+		var known_f: Dictionary = {
+			"food": int(controller.resources.get("food", 0)),
+			"wood": int(controller.resources.get("wood", 0)),
+			"weather": str(controller.daily_weather_id),
+		}
+		residents[str(rid)] = {
+			"name": str(v.villager_name),
+			"trait_id": str(v.trait_id),
+			"talent_id": str(v.talent_id),
+			"job_type": str(v.job_type),
+			"affinity": int(v.affinity),
+			"partner_rid": Households.get_partner_rid(controller.family_state, rid),
+			"location": "小镇",
+			"known_facts": known_f,
+		}
+	var ev_list: Array[Dictionary] = []
+	for v2 in controller.villagers:
+		if is_instance_valid(v2) and int(v2.resident_id) == selected_resident_id:
+			for km in v2.ai_known_messages:
+				if km is Dictionary:
+					ev_list.append({
+						"source_id": str((km as Dictionary).get("event_id", "msg")),
+						"source_type": str((km as Dictionary).get("source_type", "rumor")),
+						"audience": "private",
+						"visible_to": [selected_resident_id],
+						"summary": str((km as Dictionary).get("summary", (km as Dictionary).get("topic", ""))),
+						"day": int(controller.total_days_survived),
+					})
+	return {
+		"day": int(controller.total_days_survived),
+		"season_name": str(GameData.SEASONS[clampi(int(controller.season_index), 0, 3)]["name"]),
+		"residents": residents,
+		"events": ev_list,
+	}
+
+
+## Refresh device settings for managed dialogue without replacing an injected adapter.
+func _configure_dialogue_runtime() -> void:
+	if dialogue_task == null:
+		return
+	if dialogue_task.remote_adapter != null and AiRuntime.get_active_adapter(dialogue_task) != dialogue_task.remote_adapter:
+		return
+	AiRuntime.configure_dialogue(controller, dialogue_task)
+
+
+## Submits a dialogue question for the currently selected resident; supports deferred remote or offline fallback.
+func submit_resident_question(question: String, defer_remote: bool = false) -> Dictionary:
+	var q_txt: String = question.strip_edges()
+	if q_txt.is_empty():
+		return {"ok": false, "reason": "empty_question"}
+	# One reply slot per panel. A late answer must not replace the latest question.
+	if not _active_chat_req_id.is_empty():
+		cancel_resident_question()
+	_sync_dialogue_target(selected_resident_id)
+	_configure_dialogue_runtime()
+	var rid_at_send: int = selected_resident_id
+	if chat_status_lbl != null:
+		chat_status_lbl.text = "等待回应中…"
+	if chat_cancel_btn != null:
+		chat_cancel_btn.disabled = false
+	var snap: Dictionary = _build_dialogue_snapshot()
+	var res: Dictionary = dialogue_task.ask_async(rid_at_send, q_txt, snap, func(resp: Dictionary) -> void:
+		if not is_open() or selected_resident_id != rid_at_send:
+			return
+		_active_chat_req_id = ""
+		if chat_cancel_btn != null:
+			chat_cancel_btn.disabled = true
+		var st: String = str(resp.get("status", "fallback"))
+		if st == "cancelled" or st == "stale":
+			if chat_status_lbl != null:
+				chat_status_lbl.text = "已取消" if st == "cancelled" else "已过期"
+			return
+		if chat_reply_lbl != null:
+			chat_reply_lbl.text = str(resp.get("text", ""))
+		if chat_status_lbl != null:
+			chat_status_lbl.text = "模型回答（%dms）" % int(resp.get("elapsed_ms", 0)) if st == "ok" else "离线本地回答（%s）" % str(resp.get("reason", "offline"))
+	, -1, defer_remote)
+	if str(res.get("status", "")) == "pending":
+		_active_chat_req_id = str(res.get("request_id", ""))
+	else:
+		_active_chat_req_id = ""
+	return res
+
+
+## Cancels any active dialogue request for the resident modal cleanly.
+func cancel_resident_question() -> void:
+	if not _active_chat_req_id.is_empty():
+		dialogue_task.cancel_request(_active_chat_req_id, "modal_cancelled_or_closed")
+		_active_chat_req_id = ""
+	else:
+		dialogue_task.cancel_all("modal_cancelled_or_closed")
+	if chat_cancel_btn != null:
+		chat_cancel_btn.disabled = true
+	if chat_status_lbl != null:
+		chat_status_lbl.text = "已取消"

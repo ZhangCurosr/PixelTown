@@ -47,8 +47,8 @@ static func _spawn_building(scene: TownScene, btype: String, cell: Vector2i, fre
 		if not scene.can_place_building(btype, cell):
 			return -1
 		var cost: Dictionary = bdef.get("cost", {})
-		for rkey in cost.keys():
-			scene.resources[rkey] = maxi(0, int(scene.resources.get(rkey, 0)) - int(cost[rkey]))
+		if not scene._consume_resources(cost):
+			return -1
 
 	var id := scene.next_entity_id
 	scene.next_entity_id += 1
