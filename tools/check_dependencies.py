@@ -299,6 +299,7 @@ def collect(root: Path) -> dict:
     return {
         'scanned_files': sorted(known_files),
         'parse_failures': parse_failures,
+        'dep06_manual_checks': _collect_dep06_manual_checks(trees, lines_map),
         'entry_point': entry_point,
         'autoloads': dict(sorted(autoloads.items())),
         'global_classes': dict(sorted(global_classes.items())),
@@ -486,17 +487,29 @@ def _is_legacy_exception_edge(rule: str, start: str, cur: str, nxt: str) -> bool
     )
 
 
-def _collect_dep06_manual_checks(root: Path, files: list[str]) -> list[dict]:
-    """Identify UI files holding controller/scene state references for manual DEP-06 audit."""
+def _collect_dep06_manual_checks(trees: dict, lines_map: dict[str, list[str]]) -> list[dict]:
+    """Identify UI files writing controller/scene state for manual DEP-06 audit."""
     checks: list[dict] = []
-    pattern = re.compile(r'\b(?:p_controller|controller|scene)\s*\.\s*[a-zA-Z_]\w*\s*=')
-    for rel in files:
-        if not rel.endswith('.gd') or not _is_ui_file(rel):
+    roots = {'p_controller', 'controller', 'scene'}
+    for rel, tree in trees.items():
+        if not _is_ui_file(rel):
             continue
-        for idx, line in enumerate((root / rel).read_text(encoding='utf-8-sig').splitlines(), 1):
-            stripped = line.strip()
-            if not stripped.startswith('#') and pattern.search(stripped):
-                checks.append({'file': rel, 'line': idx, 'expression': stripped})
+        lines = lines_map[rel]
+        seen_lines: set[int] = set()
+        for node in tree.find_data('assnmnt_expr'):
+            target = node.children[0]
+            if getattr(target, 'data', '') not in ('getattr', 'subscr_expr'):
+                continue
+            while getattr(target, 'data', '') in ('getattr', 'subscr_expr', 'getattr_call'):
+                target = target.children[0]
+            if not isinstance(target, Token) or target.type != 'NAME' or str(target) not in roots:
+                continue
+            line_no = getattr(node.meta, 'line', 0)
+            if line_no in seen_lines:
+                continue
+            seen_lines.add(line_no)
+            expression = lines[line_no - 1].strip() if 1 <= line_no <= len(lines) else ''
+            checks.append({'file': rel, 'line': line_no, 'expression': expression})
     return checks
 
 
@@ -671,13 +684,12 @@ def check(root: Path, graph_out: Path | None = None) -> int:
 
     _check_indirect_and_cycles(graph, edges_map, errors, legacy_hits)
     _check_legacy_sites(graph, legacy_hits, errors)
-    dep06_checks = _collect_dep06_manual_checks(root, graph['scanned_files'])
+    dep06_checks = graph['dep06_manual_checks']
     errors = sorted(set(errors))
     legacy_hits = sorted(set(legacy_hits))
 
     if graph_out is not None:
         graph['legacy_exceptions'] = legacy_hits
-        graph['dep06_manual_checks'] = dep06_checks
         graph_out.parent.mkdir(parents=True, exist_ok=True)
         graph_out.write_text(json.dumps(graph, ensure_ascii=False, indent=2) + '\n', encoding='utf8')
 

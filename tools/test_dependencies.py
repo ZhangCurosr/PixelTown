@@ -5,6 +5,7 @@ Python 3.11+. Exercise the real dependency checker on temporary Godot projects.
 Only synthetic files are written. No Godot runtime or player data is involved.
 """
 import io
+import json
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -35,6 +36,49 @@ class DependencyTests(unittest.TestCase):
         for fragment in expected:
             self.assertIn(fragment, report)
         return report
+
+    def _scan_dep06(self, content):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / 'project.godot').write_text('config_version=5\n', encoding='utf8')
+            path = root / 'presentation' / 'dep06_probe.gd'
+            path.parent.mkdir(parents=True)
+            path.write_text(content, encoding='utf8')
+            graph_path = root / 'graph.json'
+            output = io.StringIO()
+            with redirect_stdout(output):
+                status = check(root, graph_path)
+            graph = json.loads(graph_path.read_text(encoding='utf8'))
+        return status, output.getvalue(), graph['dep06_manual_checks']
+
+    def test_dep06_manual_checks_track_state_writes(self):
+        content = (
+            'extends Control\n'
+            '\n'
+            'func _ready() -> void:\n'
+            '\tscene.camera = null\n'
+            '\tvar same = scene.camera == null\n'
+            '\tscene.resources["gold"] -= 1\n'
+            '\tcontroller.x += 1\n'
+            '\tcontroller.a.b = 2\n'
+            '\tvar text = "scene.camera = null"\n'
+            '\t# controller.x += 1\n'
+            '\tp_controller.foo = 1\n'
+            '\tvar diff = controller.x != 0\n'
+        )
+        status, report, checks = self._scan_dep06(content)
+        self.assertEqual(status, 0, report)
+        self.assertIn('dep06_manual=5', report)
+        self.assertEqual(
+            [(item['line'], item['expression']) for item in checks],
+            [
+                (4, 'scene.camera = null'),
+                (6, 'scene.resources["gold"] -= 1'),
+                (7, 'controller.x += 1'),
+                (8, 'controller.a.b = 2'),
+                (11, 'p_controller.foo = 1'),
+            ],
+        )
 
     def test_legal_api_and_internal_call(self):
         report = self._scan({'modules/economy/economy_api.gd': 'modules/ecology/ecology_api.gd',
