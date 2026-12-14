@@ -21,6 +21,7 @@ flowchart LR
     Legacy --> Base
     Legacy --> Policy[governance/policy_api.gd]
     Policy --> Rules[town_policy.gd]
+    Rules --> Labels[content/icons.gd]
     Data[GameData] --> Tables[content 下的静态表]
 ```
 
@@ -62,13 +63,18 @@ flowchart LR
 从仓库根目录运行。Godot 4.8 在 PATH 中。Python 3.11 以上。依赖检查用 `gdtoolkit` 4.8.0。已有该包可直接跑 `python tools/check_dependencies.py`。也可以让 uv 临时提供依赖。
 
 ```powershell
+uv run --no-project --with gdtoolkit==4.8.0 python tools/test_dependencies.py
 uv run --no-project --with gdtoolkit==4.8.0 python tools/check_dependencies.py
 python tools/run_scenes.py policy people neighborhood
 python tools/run_scenes.py
 git diff --check
 ```
 
-检查器读项目、脚本、场景和资源。检查已识别的直接边、缺失路径和文件级环。`unresolved` 逐行列动态路径。运行时回调、字典写入、间接绕过、模块级环和部分动态加载仍需单独核对。旧版 88 个输入、214 条边。首轮拆分后 147 个输入、426 条边。两轮各 22 处动态或 UID 引用未解析。
+先跑隔离反例，再扫真实项目。检查器读项目、脚本、场景和资源。它查静态直接引用、缺失路径和文件级环。还沿已解析路径追查核心和玩法对界面、存储、完整场景的依赖。跨玩法检查以 `modules/` 下一级目录为边界，在首次进入另一玩法时检查 `_api.gd` 后缀。文件图和玩法图各报首个环，修复后重跑。
+
+本轮发现 `policy_api.gd → town_policy.gd → game_data.gd → storage.gd`。政策只需资源名称。已把 16 个名称和未知编号回退移到 `content/icons.gd`。`GameData.get_resource_name` 仍按原签名转发。`game_data.gd` 从首轮的 313 行降到 296 行。
+
+旧版 88 个输入、214 条边。当前 147 个输入、426 条边。两轮各 22 处未解析。当前逐行核对为 21 处贴图和 1 处音频动态加载。运行时实际路径没有逐一追踪。界面识别目前只覆盖 `presentation/` 与 `_modal.gd`，存储识别针对 `pillowfort/storage.gd`。调用回调、直接写文件、修改共享字典和伪装为公开入口的脚本仍需单查。
 
 测试入口把 `game/` 复制到独立临时目录并改项目名，保留每项日志。首轮导入可能需先生成字体缓存。测试成功需对应完成标记、零退出码、没有未预期错误。建筑图像场景故意模拟基础图缺失，只认通过匹配断言的那一条诊断。引擎退出时的单个资源告警保留在日志。不要把短测当成 Web 端、音频、长局或所有交互的验收。
 

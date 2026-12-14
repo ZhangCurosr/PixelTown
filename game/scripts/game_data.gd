@@ -106,24 +106,7 @@ func get_difficulty_cfg() -> Dictionary:
 
 
 func get_resource_name(res_id: String) -> String:
-	match res_id:
-		"wood": return "木材"
-		"stone": return "石料"
-		"ore": return "铁矿"
-		"iron": return "精铁"
-		"tools": return "武器"
-		"food": return "小麦"
-		"flour": return "面粉"
-		"ration": return "面包"
-		"water": return "水源"
-		"gold": return "金币"
-		"blueprint": return "蓝图"
-		"wool": return "羊毛"
-		"cloth": return "布匹"
-		"clothes": return "衣物"
-		"fruit": return "鲜果"
-		"ale": return "麦酒"
-	return res_id
+	return IconsCatalog.get_resource_name(res_id)
 
 
 func get_resource_short(res_id: String) -> String:

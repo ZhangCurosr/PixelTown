@@ -6,6 +6,7 @@
 class_name TownPolicy
 extends RefCounted
 
+const ResourceLabels = preload("res://content/icons.gd")
 const REQUIRED_NOBLE_RANK: int = 1
 const SWITCH_COOLDOWN_DAYS: int = 10
 const SWITCH_GOLD_COST: int = 40
@@ -152,7 +153,7 @@ static func can_build_project(state: Dictionary, route_id: String, resources: Di
 	if not missing.is_empty():
 		var parts: Array[String] = []
 		for mk in missing.keys():
-			parts.append("缺 %d %s" % [int(missing[mk]), GameData.get_resource_name(str(mk))])
+			parts.append("缺 %d %s" % [int(missing[mk]), ResourceLabels.get_resource_name(str(mk))])
 		return {"ok": false, "missing": missing, "reason": "、".join(parts)}
 	return {"ok": true, "missing": {}, "reason": ""}
 
