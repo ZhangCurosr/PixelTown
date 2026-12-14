@@ -9,6 +9,8 @@ const RngStreams = preload("res://core/random/rng_streams.gd")
 const PopulationApi = preload("res://modules/population/population_api.gd")
 const ExplorationApi = preload("res://modules/exploration/exploration_api.gd")
 const HistoryApi = preload("res://modules/history/history_api.gd")
+const LedgerApi = preload("res://modules/finance/ledger_api.gd")
+const PackLoader = preload("res://content/pack_loader.gd")
 
 
 # --- Save / Load via PillowfortStorage ---
@@ -58,6 +60,11 @@ static func _build_save_dict(scene: TownScene) -> Dictionary:
 				"faith_need": float(v.faith_need),
 				"energy": float(v.energy),
 				"hp": float(v.hp),
+				"ai_current_task_id": str(v.ai_current_task_id),
+				"ai_long_wait_sec": snappedf(float(v.ai_long_wait_sec), 0.01),
+				"ai_known_messages": v.ai_known_messages.duplicate(true),
+				"ai_commitments": v.ai_commitments.duplicate(true),
+				"ai_wait_state": v.ai_wait_state.duplicate(true),
 			})
 
 	var c_list: Array = []
@@ -150,6 +157,14 @@ static func _hydrate_from_save(scene: TownScene, raw_data: Dictionary) -> void:
 			scene.loaded_schema_version = fver
 		scene.show_alert(str(mig.get("error", "存档校验失败，已保留原档")), Color(1.0, 0.45, 0.35), 5.0)
 		return
+	var pack_chk: Dictionary = PackLoader.check_save_pack_requirements(mig["data"] as Dictionary, GameData.active_content_packs)
+	if not bool(pack_chk.get("ok", false)):
+		scene._start_fresh_settlement()
+		scene.save_overwrite_blocked = true
+		scene.last_pack_recovery_info = pack_chk.duplicate(true)
+		scene.show_alert(str(pack_chk.get("error", "内容包缺失，已保留原档")), Color(1.0, 0.45, 0.35), 5.0)
+		return
+	scene.last_pack_recovery_info.clear()
 	scene.save_overwrite_blocked = false
 	var data: Dictionary = mig["data"]
 	scene.loaded_schema_version = maxi(SavePipeline.MIN_SUPPORTED_SCHEMA_VERSION, int(mig["source_schema_version"]))
@@ -285,6 +300,15 @@ static func _hydrate_from_save(scene: TownScene, raw_data: Dictionary) -> void:
 					vnode.energy = clampf(float(vd["energy"]), 0.0, 100.0)
 				if vd.has("hp"):
 					vnode.hp = clampf(float(vd["hp"]), 0.0, vnode.max_hp)
+				vnode.ai_current_task_id = str(vd.get("ai_current_task_id", ""))
+				vnode.ai_long_wait_sec = maxf(0.0, float(vd.get("ai_long_wait_sec", 0.0)))
+				vnode.ai_known_messages.clear()
+				if vd.get("ai_known_messages") is Array:
+					for km in vd["ai_known_messages"]:
+						if km is Dictionary:
+							vnode.ai_known_messages.append((km as Dictionary).duplicate(true))
+				vnode.ai_commitments = (vd["ai_commitments"] as Dictionary).duplicate(true) if vd.get("ai_commitments") is Dictionary else {}
+				vnode.ai_wait_state = (vd["ai_wait_state"] as Dictionary).duplicate(true) if vd.get("ai_wait_state") is Dictionary else {}
 				if vd.has("pos_x") and vd.has("pos_y"):
 					vnode.position = Vector2(float(vd["pos_x"]), float(vd["pos_y"]))
 				var saved_ctype: String = str(vd.get("carry_type", ""))
@@ -392,7 +416,9 @@ static func _build_extensions_save_dict(scene: TownScene) -> Dictionary:
 		out["rng_streams"] = scene.rng_streams.export_state()
 	out["weather"] = {"daily_weather_id": scene.daily_weather_id}
 	out["economy"] = {"trade_records": scene.trade_records.duplicate(true), "quote_version": scene.market_quote_version}
+	out["finance_ledger"] = scene.finance_ledger.duplicate(true)
 	out["history"] = scene.history_state.duplicate(true)
+	out["content_packs"] = PackLoader.export_active_pack_refs(GameData.active_content_packs)
 	out["sim_clock"] = {
 		"day_progress": float(scene.day_progress),
 		"tax_timer": float(scene.tax_timer),
@@ -413,6 +439,7 @@ static func _hydrate_people_state_from_data(scene: TownScene, data: Dictionary) 
 	scene.daily_weather_id = "clear"
 	scene.weather_history.clear()
 	scene.trade_records.clear()
+	scene.finance_ledger = LedgerApi.make_default_state()
 	scene.market_quote_version = 1
 	scene.history_state = HistoryApi.make_default_state()
 	scene.active_expedition.clear()
@@ -430,9 +457,11 @@ static func _hydrate_people_state_from_data(scene: TownScene, data: Dictionary) 
 		return
 	var raw_p: Dictionary = exts["people"]
 	var clean_assigns: Array = PopulationApi.deduplicate_assignments(raw_p.get("assignments", []) if raw_p.get("assignments") is Array else [])
+	var clean_resv: Dictionary = (raw_p["reservations"] as Dictionary).duplicate(true) if raw_p.get("reservations") is Dictionary else {}
 	scene.people_state = {
 		"next_id": maxi(1, int(raw_p.get("next_id", 1))),
 		"assignments": clean_assigns,
+		"reservations": clean_resv,
 	}
 
 
@@ -463,6 +492,8 @@ static func _hydrate_extensions(scene: TownScene, data: Dictionary) -> void:
 	var raw_rng: Dictionary = scene.save_extensions["rng_streams"] if scene.save_extensions.get("rng_streams") is Dictionary else {}
 	scene.rng_streams.import_state(raw_rng, scene.world_seed)
 
+	if scene.save_extensions.get("finance_ledger") is Dictionary:
+		scene.finance_ledger = LedgerApi.sanitize_state(scene.save_extensions["finance_ledger"] as Dictionary)
 	if scene.save_extensions.get("history") is Dictionary:
 		scene.history_state = HistoryApi.sanitize_state(scene.save_extensions["history"] as Dictionary)
 	if scene.save_extensions.get("sim_clock") is Dictionary:

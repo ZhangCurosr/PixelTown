@@ -88,3 +88,19 @@ func set_muted(value: bool) -> void:
 	else:
 		if _bgm_player != null and _bgm_player.stream != null:
 			_bgm_player.play()
+
+
+func stop_all() -> void:
+	if _bgm_player != null:
+		_bgm_player.stop()
+		_bgm_player.stream = null
+	for p in _sfx_players:
+		if is_instance_valid(p):
+			p.stop()
+			p.stream = null
+
+
+func _exit_tree() -> void:
+	stop_all()
+	_sfx_players.clear()
+	_sfx_cache.clear()

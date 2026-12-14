@@ -74,6 +74,7 @@ const PersistenceOps = preload("res://scripts/controller/persistence.gd")
 const PolicyOps = preload("res://scripts/controller/policy.gd")
 const GameCommands = preload("res://app/game_commands.gd")
 const EconomyApi = preload("res://modules/economy/economy_api.gd")
+const LedgerApi = preload("res://modules/finance/ledger_api.gd")
 
 
 func _run_arch06_headless_api_tests() -> void:
@@ -684,6 +685,7 @@ func _run_all() -> void:
 	_assert_approx("09D_schol_research_115x", float(s_m["res_dt"]) / float(b_m["res_dt"]), 1.15, 0.002)
 
 	await _run_arch21_trade_tests(packed)
+	await _run_arch28_ledger_tests(packed)
 
 	GameData.pending_load_save = false
 	GameData.cached_save_data = {}
@@ -783,5 +785,105 @@ func _run_arch21_trade_tests(packed: PackedScene) -> void:
 	_assert_eq("ARCH21_reload_completed_order_rejected", c_rel.complete_caravan_order(702), false)
 	_assert_eq("ARCH21_reload_gold_intact", int(c_rel.resources["gold"]), g_rel_pre)
 	_assert_eq("ARCH21_reload_trade_records_3", c_rel.trade_records.size(), 3)
+	c_rel.queue_free()
+	await get_tree().process_frame
+
+
+func _run_arch28_ledger_tests(packed: PackedScene) -> void:
+	# 1. Pure F01 bread example: 2 loaves @ 3g -> buyer -6g/+2 bread, seller +6g/-2 bread
+	var ledger: Dictionary = LedgerApi.make_default_state()
+	var buyer: Dictionary = {"gold": 20, "bread": 0}
+	var seller: Dictionary = {"gold": 10, "bread": 5}
+	var res_ok: Dictionary = LedgerApi.execute_settlement(ledger, buyer, seller, {
+		"request_id": "bread_tx_01",
+		"sim_time": 14.5,
+		"day": 2,
+		"buyer": "resident_1",
+		"seller": "bakery_xiaoxue",
+		"item_id": "bread",
+		"qty": 2,
+		"unit": "个",
+		"unit_price": 3,
+		"fee": 0,
+	})
+	_assert_eq("ARCH28_bread_ok", bool(res_ok["ok"]), true)
+	_assert_eq("ARCH28_bread_buyer_gold_14", int(buyer["gold"]), 14)
+	_assert_eq("ARCH28_bread_buyer_bread_2", int(buyer["bread"]), 2)
+	_assert_eq("ARCH28_bread_seller_gold_16", int(seller["gold"]), 16)
+	_assert_eq("ARCH28_bread_seller_bread_3", int(seller["bread"]), 3)
+	var ent: Dictionary = res_ok["entry"]
+	_assert_eq("ARCH28_bread_tx_id", str(ent["tx_id"]), "TX-000001")
+	_assert_eq("ARCH28_bread_total_6", int(ent["total"]), 6)
+	_assert_eq("ARCH28_bread_status_committed", str(ent["status"]), "committed")
+
+	# Duplicate request settled only once
+	var res_dup: Dictionary = LedgerApi.execute_settlement(ledger, buyer, seller, {
+		"request_id": "bread_tx_01",
+		"sim_time": 14.6,
+		"day": 2,
+		"buyer": "resident_1",
+		"seller": "bakery_xiaoxue",
+		"item_id": "bread",
+		"qty": 2,
+		"unit": "个",
+		"unit_price": 3,
+		"fee": 0,
+	})
+	_assert_eq("ARCH28_bread_dup_rejected", bool(res_dup["ok"]), false)
+	_assert_eq("ARCH28_bread_dup_gold_unchanged", int(buyer["gold"]), 14)
+	_assert_eq("ARCH28_bread_ledger_still_1", (ledger["committed"] as Array).size(), 1)
+
+	# Insufficient gold & insufficient stock write ZERO committed rows
+	var res_no_gold: Dictionary = LedgerApi.execute_settlement(ledger, {"gold": 5, "bread": 0}, seller, {
+		"request_id": "bread_fail_gold",
+		"buyer": "poor",
+		"seller": "bakery_xiaoxue",
+		"item_id": "bread",
+		"qty": 2,
+		"unit_price": 3,
+	})
+	var res_no_stock: Dictionary = LedgerApi.execute_settlement(ledger, buyer, {"gold": 10, "bread": 1}, {
+		"request_id": "bread_fail_stock",
+		"buyer": "resident_1",
+		"seller": "empty_bakery",
+		"item_id": "bread",
+		"qty": 2,
+		"unit_price": 3,
+	})
+	_assert_eq("ARCH28_short_gold_rejected", bool(res_no_gold["ok"]), false)
+	_assert_eq("ARCH28_short_stock_rejected", bool(res_no_stock["ok"]), false)
+	_assert_eq("ARCH28_failures_write_zero_rows", (ledger["committed"] as Array).size(), 1)
+
+	# Report reads ONLY committed records & reconciles to tx_id
+	var rep_bread: Dictionary = LedgerApi.summarize_report(ledger, "bread")
+	_assert_eq("ARCH28_report_tx_count_1", int(rep_bread["tx_count"]), 1)
+	_assert_eq("ARCH28_report_volume_6", int(rep_bread["total_volume"]), 6)
+	_assert_eq("ARCH28_report_qty_2", int(rep_bread["total_qty"]), 2)
+	var traced: Dictionary = LedgerApi.find_by_tx_id(ledger, str((rep_bread["source_tx_ids"] as Array)[0]))
+	_assert_eq("ARCH28_trace_by_tx_id_item", str(traced.get("item_id", "")), "bread")
+	_assert_eq("ARCH28_trace_by_tx_id_buyer", str(traced.get("buyer", "")), "resident_1")
+
+	# 2. Live scene trade ledger with real item ("wood"), save/reload dedup & reconciliation
+	var c: Node = _make_ctrl(packed)
+	c.resources["gold"] = 300
+	c.resources["wood"] = 20
+	var q_wood: Dictionary = c.get_market_quote("wood")
+	var buy_price: int = int(q_wood["buy_price"])
+	_assert_eq("ARCH28_scene_buy_wood_ok", c.market_buy_item("wood", "scene_buy_wood_1"), true)
+	_assert_eq("ARCH28_scene_buy_wood_dup_blocked", c.market_buy_item("wood", "scene_buy_wood_1"), false)
+	_assert_eq("ARCH28_scene_gold_debited_once", int(c.resources["gold"]), 300 - buy_price)
+
+	var snap28: Dictionary = JSON.parse_string(JSON.stringify(c._build_save_dict())) as Dictionary
+	c.queue_free()
+	await get_tree().process_frame
+
+	var c_rel: Node = _make_ctrl(packed, snap28)
+	_assert_eq("ARCH28_reload_dup_request_blocked", c_rel.market_buy_item("wood", "scene_buy_wood_1"), false)
+	_assert_eq("ARCH28_reload_gold_preserved", int(c_rel.resources["gold"]), 300 - buy_price)
+	var rep_scene: Dictionary = LedgerApi.summarize_report(c_rel.finance_ledger, "wood")
+	_assert_eq("ARCH28_scene_report_tx_1", int(rep_scene["tx_count"]), 1)
+	_assert_eq("ARCH28_scene_report_volume_matches_price", int(rep_scene["total_volume"]), buy_price)
+	var scene_src: Dictionary = LedgerApi.find_by_tx_id(c_rel.finance_ledger, str((rep_scene["source_tx_ids"] as Array)[0]))
+	_assert_eq("ARCH28_scene_audit_tx_total", int(scene_src.get("total", -1)), buy_price)
 	c_rel.queue_free()
 	await get_tree().process_frame

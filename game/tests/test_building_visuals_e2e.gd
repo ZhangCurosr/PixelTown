@@ -10,6 +10,7 @@ var _failures: Array[String] = []
 var _capture_dir: String = ""
 
 const ContentRegistry = preload("res://content/content_registry.gd")
+const PackLoader = preload("res://content/pack_loader.gd")
 
 
 func _assert_eq(label: String, actual: Variant, expected: Variant) -> void:
@@ -191,6 +192,7 @@ func _run_all() -> void:
 	ctrl2.queue_free()
 	await get_tree().process_frame
 	await _run_arch24_registry_tests(packed)
+	await _run_arch29_pack_validation_tests()
 	GameData.pending_load_save = false
 	GameData.cached_save_data = {}
 
@@ -297,3 +299,62 @@ func _run_arch24_registry_tests(packed: PackedScene) -> void:
 	c2.queue_free()
 	await get_tree().process_frame
 	GameData.reset_custom_crops()
+
+
+func _run_arch29_pack_validation_tests() -> void:
+	var base_p: Dictionary = PackLoader.make_base_manifest()
+	var valid_addon: Dictionary = {
+		"id": "pack_tea",
+		"version": 1,
+		"compat_range": [7, 8],
+		"dependencies": ["base"],
+		"data": {
+			"crops": [{
+				"id": "test_cloud_tea",
+				"name": "云雾茶",
+				"seasons": [0],
+				"food_mult": 1.1,
+				"gold_price": 12,
+				"icon": "res://assets/sprites/icon_crop_wheat.png",
+				"desc": "数据包测试茶树",
+			}],
+		},
+	}
+	var ok_res: Dictionary = PackLoader.validate_pack_set([valid_addon, base_p])
+	_assert_eq("ARCH29_valid_pack_set_ok", bool(ok_res["ok"]), true)
+	_assert_eq("ARCH29_topo_order_base_first", str((ok_res["load_order"] as Array)[0]), "base")
+
+	# Reject duplicate pack ID
+	var dup_res: Dictionary = PackLoader.validate_pack_set([base_p, base_p.duplicate(true)])
+	_assert_eq("ARCH29_dup_pack_rejected", bool(dup_res["ok"]), false)
+	_assert_eq("ARCH29_dup_pack_code", str((dup_res["errors"] as Array)[0]["code"]), "duplicate_pack_id")
+
+	# Reject missing dependency
+	var miss_addon: Dictionary = valid_addon.duplicate(true)
+	miss_addon["dependencies"] = ["nonexistent_dep"]
+	var miss_res: Dictionary = PackLoader.validate_pack_set([base_p, miss_addon])
+	_assert_eq("ARCH29_missing_dep_rejected", bool(miss_res["ok"]), false)
+	_assert_eq("ARCH29_missing_dep_code", str((miss_res["errors"] as Array)[0]["code"]), "missing_dependency")
+
+	# Reject cyclic dependency
+	var cyc_a: Dictionary = {"id": "cyc_a", "version": 1, "compat_range": [7, 8], "dependencies": ["cyc_b"]}
+	var cyc_b: Dictionary = {"id": "cyc_b", "version": 1, "compat_range": [7, 8], "dependencies": ["cyc_a"]}
+	var cyc_res: Dictionary = PackLoader.validate_pack_set([base_p, cyc_a, cyc_b])
+	_assert_eq("ARCH29_cycle_rejected", bool(cyc_res["ok"]), false)
+	var has_cycle_err := false
+	for e in cyc_res["errors"]:
+		if str((e as Dictionary).get("code", "")) == "cyclic_dependency":
+			has_cycle_err = true
+	_assert_eq("ARCH29_cycle_code", has_cycle_err, true)
+
+	# Reject missing asset path & reject executable script payload
+	var bad_res_pack: Dictionary = valid_addon.duplicate(true)
+	(bad_res_pack["data"]["crops"] as Array)[0]["icon"] = "res://assets/sprites/missing_pack_icon.png"
+	var bad_res_chk: Dictionary = PackLoader.validate_pack_set([base_p, bad_res_pack])
+	_assert_eq("ARCH29_bad_asset_rejected", bool(bad_res_chk["ok"]), false)
+
+	var script_pack: Dictionary = valid_addon.duplicate(true)
+	script_pack["scripts"] = ["res://evil.gd"]
+	var scr_chk: Dictionary = PackLoader.validate_pack_set([base_p, script_pack])
+	_assert_eq("ARCH29_script_pack_rejected", bool(scr_chk["ok"]), false)
+	_assert_eq("ARCH29_script_pack_code", str((scr_chk["errors"] as Array)[0]["code"]), "script_execution_disabled")

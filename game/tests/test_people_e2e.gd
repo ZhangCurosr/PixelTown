@@ -14,6 +14,7 @@ const PetsOps = preload("res://scripts/controller/pets.gd")
 const IdAllocator = preload("res://core/identity/id_allocator.gd")
 const ProductionApi = preload("res://modules/production/production_api.gd")
 const PopulationApi = preload("res://modules/population/population_api.gd")
+const AgentAiApi = preload("res://modules/intelligence/agent_ai_api.gd")
 const OutpostOps = preload("res://scripts/controller/outpost.gd")
 
 
@@ -270,8 +271,12 @@ func _run_all() -> void:
 	await _run_arch17_production_tests(packed)
 	await _run_arch18_population_tests(packed)
 	await _run_arch25_lod_tests(packed)
+	await _run_arch27_agent_ai_tests(packed)
 	GameData.pending_load_save = false
 	GameData.cached_save_data = {}
+	if SfxManager != null:
+		SfxManager.stop_all()
+	await get_tree().process_frame
 
 	if _failures.is_empty():
 		print("ALL_02_TESTS_PASSED")
@@ -720,4 +725,114 @@ func _run_arch25_lod_tests(packed: PackedScene) -> void:
 	c_d._tick_time_and_seasons(c_d.SECONDS_PER_DAY)
 	_assert_eq("ARCH25_D_settled_day_2", int(c_d.total_days_survived), 2)
 	c_d.queue_free()
+	await get_tree().process_frame
+
+
+func _run_arch27_agent_ai_tests(packed: PackedScene) -> void:
+	# 1. Exact Amu baseline arithmetic: 55, 40, 30 -> flood news 65 -> +3 hysteresis hold
+	var cands: Array[Dictionary] = [
+		{"id": "continue_build", "label": "继续盖房", "need_gain": 25.0, "preference": 10.0, "commitment": 20.0, "travel_cost": 0.0, "feasible": true},
+		{"id": "check_river", "label": "去看河", "need_gain": 35.0, "preference": 15.0, "commitment": 0.0, "travel_cost": 10.0, "feasible": true, "message_topic": "flood_upstream"},
+		{"id": "eat_food", "label": "去吃饭", "need_gain": 30.0, "preference": 5.0, "commitment": 0.0, "travel_cost": 5.0, "feasible": true},
+	]
+	var dec_base: Dictionary = AgentAiApi.decide_normal_work({"current_task_id": "", "known_messages": [], "commitments": {}}, cands, 10.0)
+	var by_id: Dictionary = {}
+	for row in dec_base["candidates"]:
+		by_id[str(row["id"])] = float(row["score"])
+	_assert_approx("ARCH27_amu_build_55", float(by_id.get("continue_build", -1.0)), 55.0)
+	_assert_approx("ARCH27_amu_river_40", float(by_id.get("check_river", -1.0)), 40.0)
+	_assert_approx("ARCH27_amu_eat_30", float(by_id.get("eat_food", -1.0)), 30.0)
+	_assert_eq("ARCH27_amu_initial_pick", str(dec_base["chosen_id"]), "continue_build")
+	_assert_approx("ARCH27_next_reeval_after_now", float(dec_base["next_reeval_time"]), 10.0 + AgentAiApi.NORMAL_REEVAL_SEC)
+
+	# Upstream flood news (+25, relayed twice with same event_id -> counted once -> 65 >= 55 + 8 -> switches)
+	var flood_msgs: Array[Dictionary] = [
+		{"event_id": "evt_flood_01", "topic": "flood_upstream", "boost": 25.0, "source": "watchtower"},
+		{"event_id": "evt_flood_01", "topic": "flood_upstream", "boost": 25.0, "source": "neighbor_relay"},
+	]
+	var dec_flood: Dictionary = AgentAiApi.decide_normal_work({"current_task_id": "continue_build", "known_messages": flood_msgs, "commitments": {}}, cands, 12.0)
+	var by_id_f: Dictionary = {}
+	for row in dec_flood["candidates"]:
+		by_id_f[str(row["id"])] = float(row["score"])
+	_assert_approx("ARCH27_amu_river_flood_65", float(by_id_f.get("check_river", -1.0)), 65.0)
+	_assert_eq("ARCH27_amu_switches_on_10pt_gain", str(dec_flood["chosen_id"]), "check_river")
+	_assert_eq("ARCH27_amu_switched_true", bool(dec_flood["switched"]), true)
+	_assert_true("ARCH27_reason_cites_inputs", str(dec_flood["reason"]).contains("65.0") and str(dec_flood["reason"]).contains("evt_flood_01"), str(dec_flood["reason"]))
+
+	# Hysteresis guard: +3 pts (58 vs 55) must NOT switch
+	var cands_small: Array[Dictionary] = [
+		{"id": "continue_build", "label": "继续盖房", "need_gain": 25.0, "preference": 10.0, "commitment": 20.0, "travel_cost": 0.0, "feasible": true},
+		{"id": "minor_chore", "label": "顺手杂活", "need_gain": 38.0, "preference": 10.0, "commitment": 10.0, "travel_cost": 0.0, "feasible": true},
+	]
+	var dec_hold: Dictionary = AgentAiApi.decide_normal_work({"current_task_id": "continue_build", "known_messages": [], "commitments": {}}, cands_small, 14.0)
+	_assert_eq("ARCH27_hysteresis_hold_plus3", str(dec_hold["chosen_id"]), "continue_build")
+	_assert_eq("ARCH27_hysteresis_switched_false", bool(dec_hold["switched"]), false)
+
+	# 2. Contention reservation & release
+	var resv: Dictionary = {}
+	var c1: Dictionary = AgentAiApi.claim_slot(resv, "warehouse:wood_last4", 1, 4, 4)
+	var c2: Dictionary = AgentAiApi.claim_slot(resv, "warehouse:wood_last4", 2, 4, 4)
+	_assert_eq("ARCH27_contention_first_ok", bool(c1["ok"]), true)
+	_assert_eq("ARCH27_contention_second_blocked", bool(c2["ok"]), false)
+	var freed: int = AgentAiApi.release_slot(resv, "warehouse:wood_last4", 1)
+	_assert_eq("ARCH27_contention_release_4", freed, 4)
+	var c2_after: Dictionary = AgentAiApi.claim_slot(resv, "warehouse:wood_last4", 2, 4, 4)
+	_assert_eq("ARCH27_contention_second_after_release_ok", bool(c2_after["ok"]), true)
+
+	# 3. Path failure wait condition + real scene offline & reload + rate telemetry
+	GameData.pending_load_save = false
+	GameData.cached_save_data = {}
+	var ctrl: Node = packed.instantiate()
+	add_child(ctrl)
+	ctrl.time_scale = 1.0
+	var v1: Node2D = ctrl.get_villager_by_resident_id(1)
+	v1.ai_known_messages.append({"event_id": "evt_bridge", "topic": "flood_upstream", "boost": 15.0})
+	v1.ai_commitments["gather_res"] = 10.0
+	AgentAiApi.mark_waiting_condition(v1.ai_wait_state, "node_999", int(ctrl.surface_version), 2.0)
+	_assert_eq("ARCH27_wait_blocked_same_ver", AgentAiApi.can_retry_wait(v1.ai_wait_state, "node_999", int(ctrl.surface_version)), false)
+	_assert_eq("ARCH27_wait_unblocked_new_ver", AgentAiApi.can_retry_wait(v1.ai_wait_state, "node_999", int(ctrl.surface_version) + 1), true)
+	AgentAiApi.claim_slot(ctrl.people_state.get("reservations", {}), "bridge_repair", 1, 1, 1)
+	if not ctrl.people_state.has("reservations"):
+		ctrl.people_state["reservations"] = {"bridge_repair": {"1": 1}}
+
+	# Simulate 10.0s across town villagers and measure decisions/s and pathfinds/s
+	for _tick in range(20):
+		for v in ctrl.villagers:
+			if is_instance_valid(v):
+				v._process(0.5)
+	var total_dec: int = 0
+	var total_path: int = 0
+	for v in ctrl.villagers:
+		if is_instance_valid(v):
+			total_dec += int(v.decision_count)
+			total_path += int(v.route_search_count)
+	print("ARCH27_PERF_RATE | sim_sec=10.0 | decisions=%d | pathfinds=%d | decisions_per_sec=%.2f | pathfinds_per_sec=%.2f" % [
+		total_dec, total_path, float(total_dec) / 10.0, float(total_path) / 10.0
+	])
+	_assert_true("ARCH27_decisions_recorded", total_dec >= 1, "dec=%d" % total_dec)
+	_assert_true("ARCH27_last_decision_has_reason", not str(v1.last_ai_decision.get("reason", "")).is_empty(), str(v1.last_ai_decision))
+
+	# Emergency interrupt keeps priority over normal AI work
+	var camp_bid: int = ctrl.get_buildings_of_type("campfire")[0]
+	ctrl.buildings[camp_bid]["on_fire"] = true
+	ctrl.resources["water"] = 10
+	v1._pick_next_task()
+	_assert_eq("ARCH27_emergency_fire_interrupts_normal", int(v1.state), int(v1.State.EXTINGUISHING))
+	ctrl.buildings[camp_bid]["on_fire"] = false
+
+	# Save & reload preserves AI state, long-wait marker, known messages, and reservations
+	v1.ai_long_wait_sec = 7.5
+	var snap27: Dictionary = JSON.parse_string(JSON.stringify(ctrl._build_save_dict())) as Dictionary
+	ctrl.queue_free()
+	await get_tree().process_frame
+
+	var c_rel27: Node = _instantiate_from_save(packed, snap27)
+	var v1_rel: Node2D = c_rel27.get_villager_by_resident_id(1)
+	_assert_approx("ARCH27_reload_long_wait", float(v1_rel.ai_long_wait_sec), 7.5)
+	_assert_eq("ARCH27_reload_known_msgs", int(v1_rel.ai_known_messages.size()), 1)
+	_assert_approx("ARCH27_reload_commitment", float(v1_rel.ai_commitments.get("gather_res", 0.0)), 10.0)
+	var rel_resv: Dictionary = c_rel27.people_state.get("reservations", {})
+	var rel_c2: Dictionary = AgentAiApi.claim_slot(rel_resv, "bridge_repair", 2, 1, 1)
+	_assert_eq("ARCH27_reload_reservation_still_blocks_other", bool(rel_c2["ok"]), false)
+	c_rel27.queue_free()
 	await get_tree().process_frame

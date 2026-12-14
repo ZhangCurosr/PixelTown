@@ -4,6 +4,7 @@ extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
 const EconomyApi = preload("res://modules/economy/economy_api.gd")
+const LedgerApi = preload("res://modules/finance/ledger_api.gd")
 
 
 # --- Dynamic Market & Wandering Caravan System ---
@@ -45,7 +46,9 @@ static func _append_trade_record(scene: TownScene, entry: Dictionary) -> void:
 		scene.trade_records.pop_front()
 
 
-static func market_buy_item(scene: TownScene, item_id: String) -> bool:
+static func market_buy_item(scene: TownScene, item_id: String, request_id: String = "") -> bool:
+	if not request_id.is_empty() and LedgerApi.is_duplicate(scene.finance_ledger, request_id):
+		return false
 	var quote: Dictionary = get_market_quote(scene, item_id)
 	var res: Dictionary = EconomyApi.buy_item(
 		scene.resources,
@@ -66,7 +69,22 @@ static func market_buy_item(scene: TownScene, item_id: String) -> bool:
 		return false
 	var new_m: float = float(res["new_mult"])
 	scene.market_price_trends[item_id] = 1 if new_m >= 1.12 else (-1 if new_m <= 0.90 else 0)
-	_append_trade_record(scene, {"day": scene.total_days_survived, "kind": "buy", "item_id": item_id, "qty": int(res["qty"]), "gold": -int(res["paid_gold"])})
+	var qty_bought: int = int(res["qty"])
+	var paid_gold: int = int(res["paid_gold"])
+	LedgerApi.record_committed_entry(scene.finance_ledger, {
+		"request_id": request_id,
+		"sim_time": float(scene.total_days_survived) + float(scene.day_progress),
+		"day": scene.total_days_survived,
+		"buyer": "town",
+		"seller": "caravan_market",
+		"item_id": item_id,
+		"qty": qty_bought,
+		"unit": "批",
+		"unit_price": float(paid_gold) / float(maxi(1, qty_bought)),
+		"total": paid_gold,
+		"fee": 0,
+	})
+	_append_trade_record(scene, {"day": scene.total_days_survived, "kind": "buy", "item_id": item_id, "qty": qty_bought, "gold": -paid_gold})
 	var dock_pos := _get_caravan_dock_pos(scene)
 	scene._spawn_floating_text("+%d %s" % [int(res["qty"]), GameData.get_resource_name(item_id)], dock_pos + Vector2(0, -18), Color(0.65, 0.96, 0.72))
 	SfxManager.play_sfx("resource")
@@ -74,7 +92,9 @@ static func market_buy_item(scene: TownScene, item_id: String) -> bool:
 	return true
 
 
-static func market_sell_item(scene: TownScene, item_id: String) -> bool:
+static func market_sell_item(scene: TownScene, item_id: String, request_id: String = "") -> bool:
+	if not request_id.is_empty() and LedgerApi.is_duplicate(scene.finance_ledger, request_id):
+		return false
 	var quote: Dictionary = get_market_quote(scene, item_id)
 	var res: Dictionary = EconomyApi.sell_item(
 		scene.resources,
@@ -90,7 +110,22 @@ static func market_sell_item(scene: TownScene, item_id: String) -> bool:
 		return false
 	var new_m: float = float(res["new_mult"])
 	scene.market_price_trends[item_id] = 1 if new_m >= 1.12 else (-1 if new_m <= 0.90 else 0)
-	_append_trade_record(scene, {"day": scene.total_days_survived, "kind": "sell", "item_id": item_id, "qty": int(res["qty"]), "gold": int(res["earned_gold"])})
+	var qty_sold: int = int(res["qty"])
+	var earned_gold: int = int(res["earned_gold"])
+	LedgerApi.record_committed_entry(scene.finance_ledger, {
+		"request_id": request_id,
+		"sim_time": float(scene.total_days_survived) + float(scene.day_progress),
+		"day": scene.total_days_survived,
+		"buyer": "caravan_market",
+		"seller": "town",
+		"item_id": item_id,
+		"qty": qty_sold,
+		"unit": "批",
+		"unit_price": float(earned_gold) / float(maxi(1, qty_sold)),
+		"total": earned_gold,
+		"fee": 0,
+	})
+	_append_trade_record(scene, {"day": scene.total_days_survived, "kind": "sell", "item_id": item_id, "qty": qty_sold, "gold": earned_gold})
 	var dock_pos := _get_caravan_dock_pos(scene)
 	scene._spawn_floating_text("+%d 金币" % int(res["earned_gold"]), dock_pos + Vector2(0, -18), Color(1.0, 0.92, 0.38))
 	SfxManager.play_sfx("resource")
@@ -222,7 +257,9 @@ static func count_ready_caravan_orders(scene: TownScene) -> int:
 	return c
 
 
-static func complete_caravan_order(scene: TownScene, order_id: int) -> bool:
+static func complete_caravan_order(scene: TownScene, order_id: int, request_id: String = "") -> bool:
+	if not request_id.is_empty() and LedgerApi.is_duplicate(scene.finance_ledger, request_id):
+		return false
 	var res: Dictionary = EconomyApi.complete_caravan_order(
 		scene.caravan_active,
 		scene.caravan_orders,
@@ -242,6 +279,19 @@ static func complete_caravan_order(scene: TownScene, order_id: int) -> bool:
 	var all_done: bool = bool(res["all_done"])
 	var ord_title: String = str(res["title"])
 	scene.earned_prestige += r_prest
+	LedgerApi.record_committed_entry(scene.finance_ledger, {
+		"request_id": request_id,
+		"sim_time": float(scene.total_days_survived) + float(scene.day_progress),
+		"day": scene.total_days_survived,
+		"buyer": "caravan",
+		"seller": "town",
+		"item_id": "caravan_order:%d" % order_id,
+		"qty": 1,
+		"unit": "单",
+		"unit_price": float(r_gold),
+		"total": r_gold,
+		"fee": 0,
+	})
 	_append_trade_record(scene, {"day": scene.total_days_survived, "kind": "caravan_order", "order_id": order_id, "gold": r_gold, "prestige": r_prest})
 	scene._spawn_floating_text("+%d金 +%d声望★" % [r_gold, r_prest], scene.caravan_world_pos + Vector2(0, -44), Color(1.0, 0.92, 0.38))
 	scene._spawn_heart_particles(scene.caravan_world_pos, 5, Color(1.0, 0.88, 0.36, 1.0))

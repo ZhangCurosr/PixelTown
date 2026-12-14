@@ -1,6 +1,7 @@
 extends Node2D
 
 const PopulationApi = preload("res://modules/population/population_api.gd")
+const AgentAiApi = preload("res://modules/intelligence/agent_ai_api.gd")
 
 @export var villager_name: String = "阿木"
 @export var move_speed: float = 82.0
@@ -76,7 +77,16 @@ var _route_goal_cell: Vector2i = Vector2i(999999, 999999)
 var _route_surface_ver: int = -1
 var _route_is_unreachable: bool = false
 var route_search_count: int = 0
+var decision_count: int = 0
 var _unreachable_nodes: Dictionary = {} # rid -> surface_version
+var last_ai_decision: Dictionary = {}
+var ai_known_messages: Array[Dictionary] = []
+var ai_commitments: Dictionary = {}
+var ai_next_reeval_time: float = 0.0
+var ai_current_task_id: String = ""
+var ai_wait_state: Dictionary = {}
+var ai_long_wait_sec: float = 0.0
+var ai_sim_clock_sec: float = 0.0
 
 const WALK_FRAMES: Array[int] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
 const WALK_FPS: float = 11.0
@@ -624,6 +634,7 @@ func _exit_hiding_to_work() -> void:
 
 
 func _tick_ai(dt: float) -> void:
+	ai_sim_clock_sec += dt
 	var speed_mult: float = controller.get_villager_speed_mult() * get_bond_speed_mult()
 	if is_sick or hunger < 15.0 or thirst < 15.0:
 		speed_mult *= 0.65
@@ -782,9 +793,15 @@ func _tick_ai(dt: float) -> void:
 			if position.distance_to(target_pos) > 28.0:
 				if _follow_route_towards(target_pos, dt * speed_mult):
 					is_moving = true
+					ai_long_wait_sec = 0.0
+					ai_wait_state.erase("hauling_dropoff")
 				else:
+					ai_long_wait_sec += dt
+					AgentAiApi.mark_waiting_condition(ai_wait_state, "hauling_dropoff", int(controller.surface_version), ai_sim_clock_sec)
 					_set_status("等待路通", Color(1.0, 0.78, 0.36))
 			else:
+				ai_long_wait_sec = 0.0
+				ai_wait_state.erase("hauling_dropoff")
 				var carry_box := {"type": carry_type, "amount": carry_amount}
 				carry_type = ""
 				carry_amount = 0
@@ -809,7 +826,9 @@ func _tick_ai(dt: float) -> void:
 					if _follow_route_towards(rpos, dt * speed_mult):
 						is_moving = true
 					else:
-						_unreachable_nodes[target_node_id] = int(controller.surface_version)
+						var s_ver_fail: int = int(controller.surface_version)
+						_unreachable_nodes[target_node_id] = s_ver_fail
+						AgentAiApi.mark_waiting_condition(ai_wait_state, "node_%d" % target_node_id, s_ver_fail, ai_sim_clock_sec)
 						var alt_id: int = controller.find_best_reachable_resource_node_id(position, _get_job_pref_res(), _get_active_unreachable_nodes(), position)
 						if alt_id != -1 and alt_id != target_node_id:
 							target_node_id = alt_id
@@ -922,35 +941,81 @@ func _pick_next_task() -> void:
 		_set_status("回家休息", Color(0.85, 0.92, 1.0))
 		return
 
-	# 5. Assigned workplace tending (Townsmen-style civic/craft job presence)
-	var pref_res := ""
-	match job_type:
-		"lumber_camp": pref_res = "wood"
-		"quarry": pref_res = "stone"
-		"iron_mine": pref_res = "ore"
-		"orchard", "farm": pref_res = "berry"
-	if job_building_id != -1 and pref_res.is_empty() and randf() < 0.42:
-		var jb: Dictionary = controller.get_building_by_id(job_building_id)
-		if not jb.is_empty() and not bool(jb.get("on_fire", false)):
-			var jpos: Vector2 = jb["world_pos"]
-			target_pos = jpos + Vector2(randf_range(-34.0, 34.0), randf_range(-20.0, 26.0))
-			state = State.MOVING
-			_set_status(get_job_title() + "值守")
-			return
+	# 5-7. Normal work scored through AgentAiApi (need_gain + preference + commitment - travel_cost with hysteresis)
+	var pref_res := _get_job_pref_res()
+	var normal_cands: Array[Dictionary] = []
 
-	# 6. Priority-marked resource node or nearest available resource node (prefers job resource)
+	var tend_jb: Dictionary = {}
+	var tend_pos: Vector2 = Vector2.ZERO
+	if job_building_id != -1 and pref_res.is_empty():
+		tend_jb = controller.get_building_by_id(job_building_id)
+		if not tend_jb.is_empty() and not bool(tend_jb.get("on_fire", false)):
+			tend_pos = tend_jb["world_pos"]
+			normal_cands.append({
+				"id": "work_tend",
+				"label": get_job_title() + "值守",
+				"need_gain": 16.0,
+				"preference": 10.0,
+				"travel_cost": clampf(position.distance_to(tend_pos) / 48.0, 0.0, 12.0),
+				"feasible": true,
+			})
+
 	var search_origin := position
 	if job_building_id != -1 and not pref_res.is_empty():
 		var jb2: Dictionary = controller.get_building_by_id(job_building_id)
 		if not jb2.is_empty():
 			search_origin = jb2["world_pos"]
 	var node_id: int = controller.find_best_resource_node_id(search_origin, pref_res, _get_active_unreachable_nodes())
+	var gather_node: Dictionary = {}
 	if node_id != -1:
+		gather_node = controller.get_resource_node_by_id(node_id)
+		var gpos: Vector2 = gather_node.get("world_pos", position)
+		var g_key := "node_%d" % node_id
+		var g_feasible: bool = AgentAiApi.can_retry_wait(ai_wait_state, g_key, int(controller.surface_version))
+		normal_cands.append({
+			"id": "gather_res",
+			"label": "采集资源",
+			"need_gain": 24.0 if not pref_res.is_empty() else 20.0,
+			"preference": 8.0 if not pref_res.is_empty() else 4.0,
+			"travel_cost": clampf(position.distance_to(gpos) / 48.0, 0.0, 18.0),
+			"feasible": g_feasible,
+			"blocked_reason": "" if g_feasible else "waiting_condition_change",
+		})
+
+	normal_cands.append({
+		"id": "stroll",
+		"label": "巡逻",
+		"need_gain": 4.0,
+		"preference": 2.0,
+		"travel_cost": 1.0,
+		"feasible": true,
+	})
+
+	var dec: Dictionary = AgentAiApi.decide_normal_work({
+		"current_task_id": ai_current_task_id,
+		"known_messages": ai_known_messages,
+		"commitments": ai_commitments,
+		"wait_state": ai_wait_state,
+		"condition_version": int(controller.surface_version),
+	}, normal_cands, ai_sim_clock_sec)
+	decision_count += 1
+	last_ai_decision = dec
+	ai_next_reeval_time = float(dec.get("next_reeval_time", ai_sim_clock_sec + AgentAiApi.NORMAL_REEVAL_SEC))
+	var chosen_id: String = str(dec.get("chosen_id", ""))
+	if not chosen_id.is_empty():
+		ai_current_task_id = chosen_id
+
+	if chosen_id == "work_tend" and not tend_jb.is_empty():
+		target_pos = tend_pos + Vector2(randf_range(-34.0, 34.0), randf_range(-20.0, 26.0))
+		state = State.MOVING
+		_set_status(get_job_title() + "值守")
+		return
+
+	if chosen_id == "gather_res" and node_id != -1:
 		target_node_id = node_id
 		work_timer = 0.0
 		state = State.GATHERING
-		var rnode: Dictionary = controller.get_resource_node_by_id(node_id)
-		var rtype := str(rnode.get("type", "wood"))
+		var rtype := str(gather_node.get("type", "wood"))
 		match rtype:
 			"wood": _set_status("伐木")
 			"stone": _set_status("采石")
@@ -961,7 +1026,7 @@ func _pick_next_task() -> void:
 			_: _set_status("采集")
 		return
 
-	# 7. Gentle stroll near workplace or campfire/town center
+	# Fallback stroll near workplace or campfire/town center
 	var anchor: Vector2 = controller.get_town_center_pos()
 	if job_building_id != -1:
 		var jb3: Dictionary = controller.get_building_by_id(job_building_id)

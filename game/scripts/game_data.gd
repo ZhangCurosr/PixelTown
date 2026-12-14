@@ -13,6 +13,7 @@ const IconsCatalog = preload("res://content/icons.gd")
 const CropsCatalog = preload("res://content/crops.gd")
 const RanksCatalog = preload("res://content/ranks.gd")
 const ContentRegistry = preload("res://content/content_registry.gd")
+const PackLoader = preload("res://content/pack_loader.gd")
 
 const TILE_SIZE: int = 48
 const CHUNK_SIZE: int = 12 # 12x12 tiles = 576x576 px per procedural chunk
@@ -209,6 +210,7 @@ func check_has_save() -> bool:
 var SEASONAL_CROP_ORDER: Array[String] = CropsCatalog.SEASONAL_CROP_ORDER.duplicate()
 
 var SEASONAL_CROPS: Dictionary = CropsCatalog.SEASONAL_CROPS.duplicate(true)
+var active_content_packs: Array[Dictionary] = []
 
 
 ## Registers a validated crop definition into the runtime registry without adding special production branches.
@@ -219,18 +221,57 @@ func register_crop_def(crop_def: Dictionary, source_file: String = "test_pack") 
 	var val: Dictionary = ContentRegistry.validate_crop(crop_def, source_file)
 	if not bool(val.get("ok", false)):
 		return val
-	SEASONAL_CROPS[cid] = crop_def.duplicate(true)
+	var normalized: Dictionary = crop_def.duplicate(true)
+	if not normalized.has("season_label"):
+		var s_arr: Array = normalized.get("seasons", [0])
+		var first_s: int = clampi(int(s_arr[0]) if not s_arr.is_empty() else 0, 0, 3)
+		normalized["season_label"] = str(SEASONS[first_s]["name"])
+	if not normalized.has("sell_gold"):
+		normalized["sell_gold"] = maxi(1, int(normalized.get("gold_price", 5)))
+	if not normalized.has("crop_yield"):
+		normalized["crop_yield"] = 3
+	if not normalized.has("food_mult"):
+		normalized["food_mult"] = 1.1
+	if not normalized.has("color"):
+		normalized["color"] = Color(0.75, 0.90, 0.45, 1.0)
+	if not normalized.has("bonus_res"):
+		normalized["bonus_res"] = ""
+	if not normalized.has("bonus_amt"):
+		normalized["bonus_amt"] = 0
+	if not normalized.has("desc"):
+		normalized["desc"] = str(normalized.get("name", cid))
+	SEASONAL_CROPS[cid] = normalized
 	if not SEASONAL_CROP_ORDER.has(cid):
 		SEASONAL_CROP_ORDER.append(cid)
 	_icon_cache.erase(cid)
 	return {"ok": true, "errors": [], "id": cid}
 
 
-## Resets runtime crops back to the built-in static CropsCatalog.
+## Resets runtime crops and loaded optional content packs back to base catalog.
 func reset_custom_crops() -> void:
 	SEASONAL_CROP_ORDER = CropsCatalog.SEASONAL_CROP_ORDER.duplicate()
 	SEASONAL_CROPS = CropsCatalog.SEASONAL_CROPS.duplicate(true)
+	active_content_packs.clear()
 	_icon_cache.clear()
+
+
+## Registers a validated pure-data content pack (and its crops if valid).
+func register_content_packs(packs: Array) -> Dictionary:
+	var val: Dictionary = PackLoader.validate_pack_set(packs)
+	if not bool(val.get("ok", false)):
+		return val
+	reset_custom_crops()
+	for pid in val.get("load_order", []):
+		var p: Dictionary = (val["packs_by_id"] as Dictionary)[pid]
+		active_content_packs.append(p.duplicate(true))
+		var data_d: Dictionary = p.get("data", {}) if p.get("data") is Dictionary else {}
+		if data_d.get("crops") is Array:
+			for c_v in data_d["crops"] as Array:
+				if c_v is Dictionary:
+					var cid: String = str((c_v as Dictionary).get("id", ""))
+					if not cid.is_empty() and not SEASONAL_CROPS.has(cid):
+						register_crop_def(c_v as Dictionary, pid)
+	return val
 
 
 func get_default_crop_for_season(s_idx: int) -> String:

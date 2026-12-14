@@ -305,6 +305,7 @@ func _start_fresh_settlement() -> void:
 	_recalc_caps()
 	market_supply_shift.clear()
 	trade_records.clear()
+	finance_ledger = {"next_tx_num": 1, "committed": [], "dedup_ids": []}
 	market_quote_version = 1
 	_refresh_market_prices(false)
 	caravan_active = false
@@ -1055,12 +1056,12 @@ func get_market_quote(item_id: String) -> Dictionary:
 	return MarketOps.get_market_quote(self, item_id)
 
 
-func market_buy_item(item_id: String) -> bool:
-	return MarketOps.market_buy_item(self, item_id)
+func market_buy_item(item_id: String, request_id: String = "") -> bool:
+	return MarketOps.market_buy_item(self, item_id, request_id)
 
 
-func market_sell_item(item_id: String) -> bool:
-	return MarketOps.market_sell_item(self, item_id)
+func market_sell_item(item_id: String, request_id: String = "") -> bool:
+	return MarketOps.market_sell_item(self, item_id, request_id)
 
 
 func _get_caravan_dock_pos() -> Vector2:
@@ -1095,8 +1096,8 @@ func count_ready_caravan_orders() -> int:
 	return MarketOps.count_ready_caravan_orders(self)
 
 
-func complete_caravan_order(order_id: int) -> bool:
-	return MarketOps.complete_caravan_order(self, order_id)
+func complete_caravan_order(order_id: int, request_id: String = "") -> bool:
+	return MarketOps.complete_caravan_order(self, order_id, request_id)
 
 
 func _open_caravan_market_modal(tab_idx: int = -1) -> void:

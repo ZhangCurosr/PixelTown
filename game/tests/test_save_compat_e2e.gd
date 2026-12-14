@@ -7,6 +7,7 @@
 extends Node
 
 const SavePipeline = preload("res://infrastructure/persistence/save_pipeline.gd")
+const PackLoader = preload("res://content/pack_loader.gd")
 
 const FIXTURES := [
 	"res://tests/fixtures/save_compat/save_v7_legacy.json",
@@ -210,6 +211,7 @@ func _run_all() -> void:
 
 	# --- 6. ARCH-14: future version guard, corrupted sample, write failure non-overwrite, Web 64K/256K budget ---
 	await _run_arch14_pipeline_tests(packed, v8_data)
+	await _run_arch29_content_pack_tests(packed)
 
 	if _failures.is_empty():
 		print("ALL_ARCH04_SAVE_COMPAT_TESTS_PASSED")
@@ -281,4 +283,101 @@ func _run_arch14_pipeline_tests(packed: PackedScene, valid_v8: Dictionary) -> vo
 	var b_total := SavePipeline.check_web_payload_budget(GameData.SAVE_KEY, {"blob": mid_blob}, 230000)
 	_assert_eq("ARCH14_web_256k_total_exceeded", bool(b_total["ok"]), false)
 	_assert_eq("ARCH14_web_256k_reason", str(b_total["reason"]), "web_total_limit")
+	await PillowfortStorage.clear()
+
+
+func _run_arch29_content_pack_tests(packed: PackedScene) -> void:
+	# 1. Base pack alone is playable and produces valid save
+	GameData.reset_custom_crops()
+	var base_only_reg: Dictionary = GameData.register_content_packs([PackLoader.make_base_manifest()])
+	_assert_eq("ARCH29_base_only_valid", bool(base_only_reg["ok"]), true)
+	var c_base_only: Node = _make_ctrl(packed)
+	c_base_only.time_scale = 1.0
+	c_base_only.step_world_simulation(1.0)
+	_assert_true("ARCH29_base_only_playable", c_base_only.villagers.size() >= 4 and int(c_base_only.resources["gold"]) > 0)
+	c_base_only.queue_free()
+	await get_tree().process_frame
+
+	# 2. Build save using [base + addon_rice v1] and compute original save SHA-256 hash
+	var addon_v1: Dictionary = {
+		"id": "addon_rice",
+		"version": 1,
+		"max_version": 1,
+		"compat_range": [7, 8],
+		"dependencies": ["base"],
+		"data": {
+			"crops": [{
+				"id": "pack_terrace_rice",
+				"name": "梯田香稻",
+				"seasons": [0, 1],
+				"food_mult": 1.2,
+				"gold_price": 15,
+				"icon": "res://assets/sprites/icon_crop_wheat.png",
+				"desc": "内容包测试作物",
+			}],
+		},
+	}
+	var base_p: Dictionary = PackLoader.make_base_manifest()
+	var reg1: Dictionary = GameData.register_content_packs([base_p, addon_v1])
+	_assert_eq("ARCH29_addon_v1_registered", bool(reg1["ok"]), true)
+
+	var c_orig: Node = _make_ctrl(packed)
+	var f_bid: int = c_orig._spawn_building("farm", Vector2i(3, 2), true)
+	c_orig.set_farm_crop(f_bid, "pack_terrace_rice", true)
+	c_orig.resources["gold"] = 321
+	var orig_save_res: Dictionary = await c_orig._save_checkpoint()
+	_assert_eq("ARCH29_orig_save_written", bool(orig_save_res.get("ok", false)), true)
+	var orig_disk_res: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	var orig_save_json: String = JSON.stringify(orig_disk_res.get("data", {}))
+	var orig_hash: String = orig_save_json.sha256_text()
+	var save_snapshot: Dictionary = JSON.parse_string(orig_save_json) as Dictionary
+	c_orig.queue_free()
+	await get_tree().process_frame
+
+	# State 1: Full matching packs [base, addon_rice v1] -> loads cleanly with gold=321 & pack crop
+	var c_s1: Node = _make_ctrl(packed, save_snapshot)
+	_assert_eq("ARCH29_state1_full_packs_ok", bool(c_s1.save_overwrite_blocked), false)
+	_assert_eq("ARCH29_state1_gold_321", int(c_s1.resources["gold"]), 321)
+	var rel_fb1: int = c_s1._find_building_by_cell_and_type(Vector2i(3, 2), "farm")
+	_assert_eq("ARCH29_state1_crop_preserved", str(c_s1.buildings[rel_fb1]["crop_id"]), "pack_terrace_rice")
+	c_s1.queue_free()
+	await get_tree().process_frame
+
+	# State 2: Missing addon_rice ([base] only) -> blocks overwrite, lists missing pack, preserves disk save hash
+	GameData.register_content_packs([base_p])
+	var c_s2: Node = _make_ctrl(packed, save_snapshot)
+	_assert_eq("ARCH29_state2_missing_blocks_overwrite", bool(c_s2.save_overwrite_blocked), true)
+	_assert_true("ARCH29_state2_alert_lists_missing", str(c_s2.alert_label.text).contains("addon_rice"), str(c_s2.alert_label.text))
+	var attempt2: Dictionary = await c_s2._save_checkpoint()
+	_assert_eq("ARCH29_state2_save_rejected", bool(attempt2.get("ok", true)), false)
+	var disk2: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("ARCH29_state2_hash_unchanged", JSON.stringify(disk2.get("data", {})).sha256_text(), orig_hash)
+	c_s2.queue_free()
+	await get_tree().process_frame
+
+	# State 3: Reinstall addon_rice v1 -> same save restores cleanly & hash stays identical before saving
+	GameData.register_content_packs([base_p, addon_v1])
+	var disk3_pre: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("ARCH29_state3_pre_hash_unchanged", JSON.stringify(disk3_pre.get("data", {})).sha256_text(), orig_hash)
+	var c_s3: Node = _make_ctrl(packed, disk3_pre["data"] as Dictionary)
+	_assert_eq("ARCH29_state3_reinstalled_ok", bool(c_s3.save_overwrite_blocked), false)
+	_assert_eq("ARCH29_state3_reinstalled_gold_321", int(c_s3.resources["gold"]), 321)
+	c_s3.queue_free()
+	await get_tree().process_frame
+
+	# State 4: Pack version too high (addon_rice v99 > max_version 1) -> rejects, blocks overwrite, preserves hash
+	var addon_v99: Dictionary = addon_v1.duplicate(true)
+	addon_v99["version"] = 99
+	GameData.register_content_packs([base_p, addon_v99])
+	var c_s4: Node = _make_ctrl(packed, save_snapshot)
+	_assert_eq("ARCH29_state4_too_high_blocks_overwrite", bool(c_s4.save_overwrite_blocked), true)
+	_assert_eq("ARCH29_state4_too_high_reason", str(c_s4.last_pack_recovery_info.get("reason", "")), "pack_version_too_high")
+	var attempt4: Dictionary = await c_s4._save_checkpoint()
+	_assert_eq("ARCH29_state4_save_rejected", bool(attempt4.get("ok", true)), false)
+	var disk4: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("ARCH29_state4_hash_unchanged", JSON.stringify(disk4.get("data", {})).sha256_text(), orig_hash)
+	c_s4.queue_free()
+	await get_tree().process_frame
+
+	GameData.reset_custom_crops()
 	await PillowfortStorage.clear()
