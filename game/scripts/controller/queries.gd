@@ -162,13 +162,19 @@ static func find_burning_building_id(scene: TownScene, from_pos: Vector2) -> int
 	return best_id
 
 
+## Returns true when a building's hp is below the repair threshold (90% of max).
+## Shared by the repair scan and the residents tick flag so both use one rule.
+static func is_building_damaged(b: Dictionary) -> bool:
+	return float(b["hp"]) < float(b["max_hp"]) * 0.9
+
+
 static func find_damaged_building_id(scene: TownScene, from_pos: Vector2) -> int:
 	var best_id := -1
 	var best_dist := INF
 	var buildings := scene.buildings
 	for bid in buildings:
 		var b: Dictionary = buildings[bid]
-		if not bool(b["on_fire"]) and float(b["hp"]) < float(b["max_hp"]) * 0.9:
+		if not bool(b["on_fire"]) and is_building_damaged(b):
 			var d := from_pos.distance_to(b["world_pos"])
 			if d < best_dist:
 				best_dist = d

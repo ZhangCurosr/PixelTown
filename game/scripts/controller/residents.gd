@@ -5,6 +5,7 @@ extends RefCounted
 const TownScene = preload("res://scripts/controller/scene_state.gd")
 const IdAllocator = preload("res://core/identity/id_allocator.gd")
 const ResidentSimulation = preload("res://scripts/controller/resident_simulation.gd")
+const QueriesOps = preload("res://scripts/controller/queries.gd")
 
 
 ## Advances every living resident through the one shared scheduler tick.
@@ -12,12 +13,28 @@ const ResidentSimulation = preload("res://scripts/controller/resident_simulation
 static func tick_residents(scene: TownScene, sim_dt: float) -> int:
 	if scene == null or sim_dt <= 0.0:
 		return 0
+	# Scan the building list once per tick so each resident decision can skip the
+	# two full-list searches for fires and damage when neither can exist.
+	# Damage is checked independently of fire: a burning damaged building can be
+	# extinguished earlier in this tick, and later decisions must still repair it.
+	var any_fire: bool = false
+	var any_damage: bool = false
+	for b_v in scene.buildings.values():
+		var b: Dictionary = b_v
+		if bool(b["on_fire"]):
+			any_fire = true
+		if QueriesOps.is_building_damaged(b):
+			any_damage = true
+		if any_fire and any_damage:
+			break
+	scene.set_meta("_resident_damage_scan", {"fire": any_fire, "damage": any_damage})
 	var stepped: int = 0
 	for v in scene.villagers:
 		if not is_instance_valid(v) or v.is_queued_for_deletion() or bool(v.is_dead):
 			continue
 		v.sim_step(sim_dt)
 		stepped += 1
+	scene.set_meta("_resident_damage_scan", {})
 	var day: int = int(scene.total_days_survived)
 	if int(scene.get_meta("_last_resident_lease_prune_day", -1)) != day:
 		scene.set_meta("_last_resident_lease_prune_day", day)

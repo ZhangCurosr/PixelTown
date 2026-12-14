@@ -51,7 +51,16 @@ func _ready() -> void:
 			_capture_dir = arg.substr("--capture-dir=".length())
 	if PillowfortStorage != null:
 		PillowfortStorage.set_process(false)
+	_stop_audio()
 	call_deferred("_run_all")
+
+
+## Mutes and releases the shared BGM/SFX streams so the headless test exits without audio leaks.
+func _stop_audio() -> void:
+	if SfxManager == null:
+		return
+	SfxManager.set_muted(true)
+	SfxManager.stop_all()
 
 
 func _instantiate_from_save(packed: PackedScene, save_dict: Dictionary) -> Node:
@@ -274,9 +283,9 @@ func _run_all() -> void:
 	await _run_arch27_agent_ai_tests(packed)
 	GameData.pending_load_save = false
 	GameData.cached_save_data = {}
-	if SfxManager != null:
-		SfxManager.stop_all()
-	await get_tree().process_frame
+	_stop_audio()
+	for _i in range(3):
+		await get_tree().process_frame
 
 	if _failures.is_empty():
 		print("ALL_02_TESTS_PASSED")

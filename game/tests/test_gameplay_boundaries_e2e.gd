@@ -8,6 +8,7 @@
 # 12-D 40-day complete candidate table, day-17 save/continue equality and ordinary-letter spacing,
 # 14-E mid-run surface switch + save/load map/population + real-button path + actual claim delta,
 # 15-E recall family/memory/gifts and 15-F day-4 in-transit & day-7 full-outpost double reload with per-item conservation.
+# 16-A/B enclosed haul goals, adjacent start, passable goal, and repair after same-tick extinguish.
 # Does not: Overwrite player saves when launched from an isolated test project copy, or repair production code.
 extends Node
 
@@ -233,6 +234,7 @@ func _run_all() -> void:
 	await _run_director_12()
 	await _run_cave_14()
 	await _run_outpost_15()
+	await _run_resident_paths_and_repair_16()
 
 	GameData.pending_load_save = false
 	GameData.cached_save_data = {}
@@ -1322,4 +1324,140 @@ func _run_outpost_conservation_15f() -> void:
 	_assert_eq("15F_recall_xp_7", int(restored.job_xp.get("iron_mine", 0)), 7)
 	print("OUTPOST_15F | max_save_bytes=%d | day4_saved=%s | day7_saved=%s" % [max_bytes, str(not save_d4.is_empty()), str(not save_d7.is_empty())])
 	_assert_true("15F_save_bytes_reasonable", max_bytes < 200000, "bytes=%d" % max_bytes)
+	await _free_ctrl(ctrl)
+
+
+# ============================================================================
+# 16 · 围死目标/紧贴起步/可通行目标 + 扑灭后修缮
+# ============================================================================
+
+func _run_resident_paths_and_repair_16() -> void:
+	await _run_haul_goal_edges_16()
+	await _run_repair_after_extinguish_16()
+
+
+func _run_haul_goal_edges_16() -> void:
+	var ctrl: Node = _make_ctrl()
+	_clear_area_for_surface_test(ctrl)
+	var start := Vector2i(10, 6)
+
+	# Enclosed goal: all four neighbours are occupied, so no step can enter it.
+	var enclosed_goal := Vector2i(6, 6)
+	ctrl.occupancy[enclosed_goal] = 900
+	for nb in [Vector2i(7, 6), Vector2i(5, 6), Vector2i(6, 5), Vector2i(6, 7)]:
+		ctrl.occupancy[nb] = 901
+	var enclosed: Array = HaulRoute.find_route(ctrl, start, enclosed_goal)
+	_assert_eq("16A_enclosed_goal_empty", enclosed.is_empty(), true)
+
+	# Start touching the goal: it may step in from an occupied start cell, as before.
+	var adjacent_start := Vector2i(7, 6)
+	var adjacent: Array = HaulRoute.find_route(ctrl, adjacent_start, enclosed_goal)
+	var adjacent_ok: bool = adjacent.size() == 2 and adjacent[0] == adjacent_start and adjacent[1] == enclosed_goal
+	_assert_true("16A_adjacent_start_two_cells", adjacent_ok, str(adjacent))
+
+	# Occupied goal with one free neighbour (a warehouse/campfire-like cell) stays reachable.
+	var open_goal := Vector2i(6, 10)
+	ctrl.occupancy[open_goal] = 910
+	for nb in [Vector2i(5, 10), Vector2i(6, 9), Vector2i(6, 11)]:
+		ctrl.occupancy[nb] = 911
+	var open_route: Array = HaulRoute.find_route(ctrl, start, open_goal)
+	var open_ok: bool = not open_route.is_empty() and open_route[0] == start and open_route[-1] == open_goal
+	_assert_true("16A_open_goal_route", open_ok, "len=%d" % open_route.size())
+
+	# Plain passable goal: the new precheck must not reject a normal route.
+	var free_goal := Vector2i(8, 2)
+	var free_route: Array = HaulRoute.find_route(ctrl, start, free_goal)
+	var free_ok: bool = not free_route.is_empty() and free_route[0] == start and free_route[-1] == free_goal
+	_assert_true("16A_passable_goal_route", free_ok, "len=%d" % free_route.size())
+	await _free_ctrl(ctrl)
+
+
+func _run_repair_after_extinguish_16() -> void:
+	var ctrl: Node = _make_ctrl()
+	ctrl.morale = 80.0
+	ctrl.resources["wood"] = 50
+	ctrl.resources["water"] = 0
+	ctrl.enemies.clear()
+	ctrl.active_spawn_queue.clear()
+	ctrl.raid_warning_timer = 0.0
+	for bid_v in ctrl.buildings:
+		var b_norm: Dictionary = ctrl.buildings[bid_v]
+		b_norm["hp"] = float(b_norm["max_hp"])
+		b_norm["on_fire"] = false
+	var free_cells: Array[Vector2i] = []
+	for gy in range(-8, 9):
+		for gx in range(-8, 9):
+			var c := Vector2i(gx, gy)
+			if ctrl.can_place_building("house", c):
+				free_cells.append(c)
+				if free_cells.size() >= 2:
+					break
+		if free_cells.size() >= 2:
+			break
+	_assert_true("16B_found_house_cells", free_cells.size() >= 2, "cells=%d" % free_cells.size())
+	if free_cells.size() < 2:
+		await _free_ctrl(ctrl)
+		return
+	var bid: int = ctrl._spawn_building("house", free_cells[0], true)
+	var other_bid: int = ctrl._spawn_building("house", free_cells[1], true)
+	_assert_true("16B_houses_spawned", bid != -1 and other_bid != -1, "bid=%d other=%d" % [bid, other_bid])
+	if bid == -1 or other_bid == -1:
+		await _free_ctrl(ctrl)
+		return
+	var bpos: Vector2 = ctrl.buildings[bid]["world_pos"]
+	var b: Dictionary = ctrl.buildings[bid]
+	b["hp"] = float(b["max_hp"]) * 0.4
+	b["on_fire"] = true
+	# Keep a second fire burning: this prevents the campfire celebration from
+	# overriding every villager state, and matches a multi-fire frame.
+	var other_b: Dictionary = ctrl.buildings[other_bid]
+	other_b["hp"] = float(other_b["max_hp"])
+	other_b["on_fire"] = true
+
+	# Need an extinguisher earlier in the list than the repairer.
+	var adults: Array[Node2D] = []
+	for v in ctrl.villagers:
+		if is_instance_valid(v) and not v.is_child():
+			adults.append(v)
+	_assert_true("16B_two_adults", adults.size() >= 2, "adults=%d" % adults.size())
+	if adults.size() < 2:
+		await _free_ctrl(ctrl)
+		return
+	var v_ext: Node2D = adults[0]
+	var v_repair: Node2D = adults[1]
+	ctrl.villagers.erase(v_ext)
+	ctrl.villagers.erase(v_repair)
+	ctrl.villagers.insert(0, v_ext)
+	ctrl.villagers.insert(1, v_repair)
+	for v in ctrl.villagers:
+		v.state = v.State.IDLE
+		v.idle_timer = 999.0
+		v.target_building_id = -1
+		v.is_dead = false
+		v.is_sick = false
+		v.is_hiding = false
+		v.hunger = 100.0
+		v.thirst = 100.0
+		v.energy = 100.0
+		v.hp = v.max_hp
+		v.clothing_need = 100.0
+	v_ext.position = bpos + Vector2(-12.0, 0.0)
+	v_ext.state = v_ext.State.EXTINGUISHING
+	v_ext.target_building_id = bid
+	v_ext.work_timer = 0.9
+	v_repair.position = bpos + Vector2(12.0, 0.0)
+	v_repair.idle_timer = 0.0
+
+	_assert_eq("16B_burning_before", bool(ctrl.buildings[bid]["on_fire"]), true)
+	_assert_eq("16B_other_fire_before", bool(ctrl.buildings[other_bid]["on_fire"]), true)
+	_assert_eq("16B_scan_hides_burning_damage", ctrl.find_damaged_building_id(bpos), -1)
+	ctrl._tick_residents(0.5)
+	_assert_eq("16B_fire_out", bool(ctrl.buildings[bid]["on_fire"]), false)
+	_assert_eq("16B_other_fire_still_burning", bool(ctrl.buildings[other_bid]["on_fire"]), true)
+	var hp_after: float = float(ctrl.buildings[bid]["hp"])
+	var max_hp: float = float(ctrl.buildings[bid]["max_hp"])
+	_assert_true("16B_still_damaged_after_extinguish", hp_after < max_hp * 0.9, "hp=%.1f max=%.1f" % [hp_after, max_hp])
+	_assert_eq("16B_damage_scan_now_finds_it", ctrl.find_damaged_building_id(bpos), bid)
+	_assert_eq("16B_repair_state", int(v_repair.state), int(v_repair.State.REPAIRING))
+	_assert_eq("16B_repair_target", int(v_repair.target_building_id), bid)
 	await _free_ctrl(ctrl)

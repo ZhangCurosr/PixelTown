@@ -24,6 +24,12 @@ static func find_route(controller: Node, start_cell: Vector2i, goal_cell: Vector
 		return [start_cell]
 	if not _is_chunk_loaded(controller, start_cell) or not _is_chunk_loaded(controller, goal_cell):
 		return []
+	# A* can only enter the goal from an orthogonal neighbor, so an enclosed goal is unreachable.
+	# Checking that up front avoids exploring the whole connected area (up to max_expansions cells).
+	# A start adjacent to the goal is exempt: A* may step in from that start even if the start cell is occupied.
+	var adjacent_start: bool = absi(start_cell.x - goal_cell.x) + absi(start_cell.y - goal_cell.y) == 1
+	if not adjacent_start and not _goal_has_enterable_neighbor(controller, goal_cell):
+		return []
 
 	var g_score: Dictionary = {start_cell: 0.0}
 	var came_from: Dictionary = {}
@@ -64,6 +70,18 @@ static func find_route(controller: Node, start_cell: Vector2i, goal_cell: Vector
 static func _is_chunk_loaded(controller: Node, cell: Vector2i) -> bool:
 	var cpos: Vector2i = controller._cell_to_chunk(cell)
 	return controller.chunks.has(cpos)
+
+
+## True when at least one orthogonal neighbor of goal can be walked into.
+## The goal itself may be an occupied building cell; its neighbors must still be free.
+static func _goal_has_enterable_neighbor(controller: Node, goal_cell: Vector2i) -> bool:
+	for d in _DIRS:
+		var nb: Vector2i = goal_cell + d
+		if not _is_chunk_loaded(controller, nb):
+			continue
+		if not is_inf(_cell_enter_cost(controller, nb, goal_cell)):
+			return true
+	return false
 
 
 static func _cell_enter_cost(controller: Node, cell: Vector2i, goal_cell: Vector2i) -> float:

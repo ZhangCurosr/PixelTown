@@ -757,6 +757,15 @@ static func tick_ai(v: Node2D, ctrl: Node, dt: float) -> void:
 
 static func pick_next_task(v: Node2D, ctrl: Node) -> void:
 	release_resource_lease(v, ctrl)
+	# The residents tick publishes whether any building is on fire or damaged.
+	# Outside that tick the keys are absent, so both searches run as before.
+	var scan_flags: Dictionary = {}
+	if ctrl.has_meta("_resident_damage_scan"):
+		var flags_v: Variant = ctrl.get_meta("_resident_damage_scan")
+		if flags_v is Dictionary:
+			scan_flags = flags_v
+	var any_fire: bool = bool(scan_flags.get("fire", true))
+	var any_damage: bool = bool(scan_flags.get("damage", true))
 	# 0. Safety first: if any threat is active, flee to shelter immediately (never fight!)
 	var near_enemy: Node2D = ctrl.find_nearest_enemy(v.position, 360.0)
 	if near_enemy != null or ctrl.is_threat_active():
@@ -791,7 +800,7 @@ static func pick_next_task(v: Node2D, ctrl: Node) -> void:
 		return
 
 	# 2. Fire emergency
-	var burning_id: int = ctrl.find_burning_building_id(v.position)
+	var burning_id: int = ctrl.find_burning_building_id(v.position) if any_fire else -1
 	if burning_id != -1 and int(ctrl.resources.get("water", 0)) >= 2:
 		v.target_building_id = burning_id
 		v.work_timer = 0.0
@@ -800,7 +809,7 @@ static func pick_next_task(v: Node2D, ctrl: Node) -> void:
 		return
 
 	# 3. Repair damaged buildings when safe
-	if ctrl.enemies.is_empty():
+	if ctrl.enemies.is_empty() and any_damage:
 		var dmg_bid: int = ctrl.find_damaged_building_id(v.position)
 		if dmg_bid != -1 and int(ctrl.resources.get("wood", 0)) >= 2:
 			v.target_building_id = dmg_bid
