@@ -167,7 +167,12 @@ func _run() -> void:
 		var daily_rows: Array[Dictionary] = []
 		var applied_cmds: Dictionary = {}
 		var start_day: int = int(ctrl.total_days_survived)
-		var remaining_days: int = maxi(0, _days - (start_day - 1)) if (init_save_raw is Dictionary and not (init_save_raw as Dictionary).is_empty()) else _days
+		var loaded_from_save: bool = init_save_raw is Dictionary and not (init_save_raw as Dictionary).is_empty()
+		if loaded_from_save:
+			for cidx in range(cmds.size()):
+				if int(cmds[cidx].get("day", 1)) < start_day:
+					applied_cmds[cidx] = true
+		var remaining_days: int = maxi(0, _days - (start_day - 1)) if loaded_from_save else _days
 		var total_sim_us: int = 0
 		var steps_per_day: int = int(round(ctrl.SECONDS_PER_DAY / _step_sec))
 		var dt_per_step: float = ctrl.SECONDS_PER_DAY / float(maxi(1, steps_per_day))

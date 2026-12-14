@@ -324,8 +324,8 @@ func _start_fresh_settlement() -> void:
 	show_alert("欢迎来到无尽边境！【%s】模式：种植四季作物、完成流浪商队订单积累声望晋升爵位 [R]，与队长「%s」共建繁荣小镇！" % [str(diff_cfg["name"]), GameData.HERO_NAME], Color(0.42, 0.92, 0.62), 8.0)
 
 
-func _spawn_villager(vname: String, pos: Vector2, trait_id: String = "", init_affinity: int = 0, p_resident_id: int = 0, p_talent_id: String = "", p_job_xp: Dictionary = {}, p_birth_day: int = -1) -> Node2D:
-	return ResidentsOps._spawn_villager(self, vname, pos, trait_id, init_affinity, p_resident_id, p_talent_id, p_job_xp, p_birth_day)
+func _spawn_villager(vname: String, pos: Vector2, trait_id: String = "", init_affinity: int = 0, p_resident_id: int = 0, p_talent_id: String = "", p_job_xp: Dictionary = {}, p_birth_day: int = -1, p_roll_needs: bool = true) -> Node2D:
+	return ResidentsOps._spawn_villager(self, vname, pos, trait_id, init_affinity, p_resident_id, p_talent_id, p_job_xp, p_birth_day, p_roll_needs)
 
 
 func _spawn_hero(pos: Vector2) -> Node2D:

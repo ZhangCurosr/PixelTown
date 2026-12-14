@@ -151,7 +151,7 @@ func _setup_visuals() -> void:
 	hp_bar_bg.add_child(hp_bar_fill)
 
 
-func setup(p_controller: Node, p_name: String, start_pos: Vector2, p_trait_id: String = "", p_affinity: int = 0, p_resident_id: int = 0, p_talent_id: String = "", p_job_xp: Dictionary = {}, p_birth_day: int = -1) -> void:
+func setup(p_controller: Node, p_name: String, start_pos: Vector2, p_trait_id: String = "", p_affinity: int = 0, p_resident_id: int = 0, p_talent_id: String = "", p_job_xp: Dictionary = {}, p_birth_day: int = -1, p_roll_needs: bool = true) -> void:
 	controller = p_controller
 	villager_name = p_name
 	position = start_pos
@@ -169,12 +169,22 @@ func setup(p_controller: Node, p_name: String, start_pos: Vector2, p_trait_id: S
 		trait_id = p_trait_id
 	affinity = clampi(p_affinity, 0, 500)
 	gifts_today = 0
-	hunger = randf_range(85.0, 100.0)
-	thirst = randf_range(85.0, 100.0)
-	clothing_need = randf_range(76.0, 92.0)
-	entertainment_need = randf_range(74.0, 90.0)
-	faith_need = randf_range(74.0, 90.0)
-	energy = randf_range(85.0, 100.0)
+	if p_roll_needs:
+		var streams_v: Variant = controller.get("rng_streams") if controller != null else null
+		if streams_v != null:
+			hunger = streams_v.randf_range_stream("residents", 85.0, 100.0)
+			thirst = streams_v.randf_range_stream("residents", 85.0, 100.0)
+			clothing_need = streams_v.randf_range_stream("residents", 76.0, 92.0)
+			entertainment_need = streams_v.randf_range_stream("residents", 74.0, 90.0)
+			faith_need = streams_v.randf_range_stream("residents", 74.0, 90.0)
+			energy = streams_v.randf_range_stream("residents", 85.0, 100.0)
+		else:
+			hunger = randf_range(85.0, 100.0)
+			thirst = randf_range(85.0, 100.0)
+			clothing_need = randf_range(76.0, 92.0)
+			entertainment_need = randf_range(74.0, 90.0)
+			faith_need = randf_range(74.0, 90.0)
+			energy = randf_range(85.0, 100.0)
 	hp = max_hp
 	_refresh_appearance()
 	_refresh_name_label()

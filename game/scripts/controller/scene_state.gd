@@ -549,7 +549,7 @@ var game_over_stats_label: Label
 @abstract func _spawn_hero(pos: Vector2) -> Node2D
 @abstract func _spawn_pushcart(workshop_pos: Vector2) -> void
 @abstract func _spawn_resource_node(rtype: String, cell: Vector2i, amount: int) -> int
-@abstract func _spawn_villager(vname: String, pos: Vector2, trait_id: String = "", init_affinity: int = 0, p_resident_id: int = 0, p_talent_id: String = "", p_job_xp: Dictionary = {}, p_birth_day: int = -1) -> Node2D
+@abstract func _spawn_villager(vname: String, pos: Vector2, trait_id: String = "", init_affinity: int = 0, p_resident_id: int = 0, p_talent_id: String = "", p_job_xp: Dictionary = {}, p_birth_day: int = -1, p_roll_needs: bool = true) -> Node2D
 @abstract func _sync_caravan_visual() -> void
 @abstract func _sync_cat_node_from_state() -> void
 @abstract func _sync_rank_territory_radius() -> void

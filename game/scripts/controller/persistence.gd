@@ -51,6 +51,13 @@ static func _build_save_dict(scene: TownScene) -> Dictionary:
 				"pos_y": snappedf(float(v.position.y), 0.1),
 				"target_x": snappedf(float(v.target_pos.x), 0.1),
 				"target_y": snappedf(float(v.target_pos.y), 0.1),
+				"hunger": float(v.hunger),
+				"thirst": float(v.thirst),
+				"clothing_need": float(v.clothing_need),
+				"entertainment_need": float(v.entertainment_need),
+				"faith_need": float(v.faith_need),
+				"energy": float(v.energy),
+				"hp": float(v.hp),
 			})
 
 	var c_list: Array = []
@@ -261,8 +268,23 @@ static func _hydrate_from_save(scene: TownScene, raw_data: Dictionary) -> void:
 				var vtalent := str(vd.get("talent_id", ""))
 				var vxp: Dictionary = vd.get("job_xp", {}) if vd.get("job_xp") is Dictionary else {}
 				var vbirth: int = int(vd.get("birth_day", -1))
-				var vnode := scene._spawn_villager(vn, vpos, vt, va, rid, vtalent, vxp, vbirth)
+				var roll_needs: bool = not vd.has("hunger")
+				var vnode := scene._spawn_villager(vn, vpos, vt, va, rid, vtalent, vxp, vbirth, roll_needs)
 				vnode.gifts_today = clampi(int(vd.get("gifts_today", 0)), 0, 2)
+				if vd.has("hunger"):
+					vnode.hunger = clampf(float(vd["hunger"]), 0.0, 100.0)
+				if vd.has("thirst"):
+					vnode.thirst = clampf(float(vd["thirst"]), 0.0, 100.0)
+				if vd.has("clothing_need"):
+					vnode.clothing_need = clampf(float(vd["clothing_need"]), 0.0, 100.0)
+				if vd.has("entertainment_need"):
+					vnode.entertainment_need = clampf(float(vd["entertainment_need"]), 0.0, 100.0)
+				if vd.has("faith_need"):
+					vnode.faith_need = clampf(float(vd["faith_need"]), 0.0, 100.0)
+				if vd.has("energy"):
+					vnode.energy = clampf(float(vd["energy"]), 0.0, 100.0)
+				if vd.has("hp"):
+					vnode.hp = clampf(float(vd["hp"]), 0.0, vnode.max_hp)
 				if vd.has("pos_x") and vd.has("pos_y"):
 					vnode.position = Vector2(float(vd["pos_x"]), float(vd["pos_y"]))
 				var saved_ctype: String = str(vd.get("carry_type", ""))
@@ -371,6 +393,12 @@ static func _build_extensions_save_dict(scene: TownScene) -> Dictionary:
 	out["weather"] = {"daily_weather_id": scene.daily_weather_id}
 	out["economy"] = {"trade_records": scene.trade_records.duplicate(true), "quote_version": scene.market_quote_version}
 	out["history"] = scene.history_state.duplicate(true)
+	out["sim_clock"] = {
+		"day_progress": float(scene.day_progress),
+		"tax_timer": float(scene.tax_timer),
+		"villager_growth_timer": float(scene.villager_growth_timer),
+		"morale_exact": float(scene.morale),
+	}
 	if not scene.active_expedition.is_empty():
 		out["exploration"] = ExplorationApi.make_expedition_save(scene.active_expedition)
 	else:
@@ -437,6 +465,13 @@ static func _hydrate_extensions(scene: TownScene, data: Dictionary) -> void:
 
 	if scene.save_extensions.get("history") is Dictionary:
 		scene.history_state = HistoryApi.sanitize_state(scene.save_extensions["history"] as Dictionary)
+	if scene.save_extensions.get("sim_clock") is Dictionary:
+		var sc: Dictionary = scene.save_extensions["sim_clock"]
+		scene.day_progress = clampf(float(sc.get("day_progress", scene.day_progress)), 0.0, 0.9999)
+		scene.tax_timer = clampf(float(sc.get("tax_timer", scene.tax_timer)), 0.0, 12.0)
+		scene.villager_growth_timer = clampf(float(sc.get("villager_growth_timer", scene.villager_growth_timer)), 0.0, 28.0)
+		if sc.has("morale_exact"):
+			scene.morale = clampf(float(sc["morale_exact"]), 0.0, 100.0)
 	var restored_exp: Dictionary = ExplorationApi.restore_expedition_save(scene.save_extensions.get("exploration", {}))
 	if not restored_exp.is_empty():
 		scene.active_expedition = restored_exp
