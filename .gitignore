@@ -5,6 +5,7 @@
 # Exports and archives
 *.zip
 builds/
+art_tests/
 
 # OS / editor noise
 .DS_Store
