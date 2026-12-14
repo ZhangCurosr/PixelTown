@@ -14,6 +14,8 @@ static func _spawn_villager(scene: TownScene, vname: String, pos: Vector2, trait
 	v.set_meta("runtime_node_id", IdAllocator.allocate_runtime_node_id(scene.runtime_id_state))
 	scene.entities_root.add_child(v)
 	v.setup(scene, vname, pos, trait_id, init_affinity, rid, chosen_talent, p_job_xp, p_birth_day)
+	if scene.is_headless_sim:
+		v.set_process(false)
 	scene.villagers.append(v)
 	if scene.family_state.is_empty():
 		scene.family_state = Households.make_default_state()

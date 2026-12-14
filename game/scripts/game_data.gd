@@ -23,6 +23,7 @@ const BEST_KEY: String = "frontier_town_best_v2"
 var pending_load_save: bool = false
 var cached_save_data: Dictionary = {}
 var selected_difficulty: int = 1 # 0=休闲, 1=标准生存(默认), 2=严酷荒野
+var force_world_seed: int = -1
 
 const DIFFICULTIES: Array[Dictionary] = TownCatalog.DIFFICULTIES
 

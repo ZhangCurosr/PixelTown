@@ -199,8 +199,12 @@ func _get_cached_tex(cache: Dictionary, path: String) -> Texture2D:
 
 
 func _start_fresh_settlement() -> void:
-	randomize()
-	_init_noise(randi_range(10000, 999999))
+	if GameData.force_world_seed > 0:
+		seed(GameData.force_world_seed)
+		_init_noise(GameData.force_world_seed)
+	else:
+		randomize()
+		_init_noise(randi_range(10000, 999999))
 	_reset_landmarks_state()
 	_reset_pet_state()
 	_reset_neighborhood_cache()
