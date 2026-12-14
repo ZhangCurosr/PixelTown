@@ -282,6 +282,105 @@ func _bake_plaza_tile(img: Image, px: int, py: int, c: int, r: int, th: int, s_i
 	_feather_biome_edges(img, px, py, 3, c, r)
 
 
+func clear_terrain_cache() -> void:
+	_terrain_chunk_cache.clear()
+	queue_redraw()
+
+
+func invalidate_terrain_chunk_around(cell: Vector2i) -> void:
+	var cs: int = GameData.CHUNK_SIZE
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			var nc := Vector2i(cell.x + dx, cell.y + dy)
+			var cpos := Vector2i(int(floor(float(nc.x) / float(cs))), int(floor(float(nc.y) / float(cs))))
+			_terrain_chunk_cache.erase(cpos)
+	queue_redraw()
+
+
+func _is_road_connectable(cell: Vector2i) -> bool:
+	if int(controller.get_road_at(cell)) > 0:
+		return true
+	if int(controller.get_terrain_at(cell)) == 3:
+		return true
+	return int(controller.occupancy.get(cell, 0)) > 0
+
+
+func _bake_road_tile(img: Image, px: int, py: int, c: int, r: int, rtier: int, th: int, s_idx: int) -> void:
+	var cl := _is_road_connectable(Vector2i(c - 1, r))
+	var cr := _is_road_connectable(Vector2i(c + 1, r))
+	var cu := _is_road_connectable(Vector2i(c, r - 1))
+	var cd := _is_road_connectable(Vector2i(c, r + 1))
+	var s := _BAKE_TILE_PX
+	var half_w := 5 if rtier == 1 else 6
+	var mid := s / 2
+
+	# Warm medieval dirt path vs hand-cut cobblestone street palettes
+	var edge_col := Color(0.46, 0.34, 0.20, 0.92) if rtier == 1 else Color(0.32, 0.28, 0.24, 0.96)
+	var base_col := Color(0.72, 0.58, 0.38, 0.96) if rtier == 1 else Color(0.64, 0.60, 0.54, 0.98)
+	var hi_col := Color(0.84, 0.72, 0.50, 0.96) if rtier == 1 else Color(0.80, 0.76, 0.68, 0.98)
+	var sh_col := Color(0.56, 0.44, 0.28, 0.94) if rtier == 1 else Color(0.46, 0.42, 0.38, 0.96)
+	if s_idx == 3:
+		edge_col = edge_col.lerp(Color(0.66, 0.74, 0.82, 0.92), 0.30)
+		base_col = base_col.lerp(Color(0.82, 0.88, 0.94, 0.96), 0.22)
+		hi_col = hi_col.lerp(Color(0.95, 0.98, 1.0, 0.96), 0.28)
+
+	for ly in range(s):
+		var wy := r * s + ly
+		for lx in range(s):
+			var wx := c * s + lx
+			var dx := absf(float(lx) + 0.5 - float(mid))
+			var dy := absf(float(ly) + 0.5 - float(mid))
+			var in_road := (dx * dx + dy * dy) <= float(half_w * half_w) + 1.5
+			if cl and lx < mid and dy <= float(half_w):
+				in_road = true
+			if cr and lx >= mid and dy <= float(half_w):
+				in_road = true
+			if cu and ly < mid and dx <= float(half_w):
+				in_road = true
+			if cd and ly >= mid and dx <= float(half_w):
+				in_road = true
+			if not in_road:
+				continue
+
+			# Distance to nearest road border for crisp curb / worn dirt rim
+			var on_edge := false
+			if not cl and lx < mid and dx >= float(half_w) - 1.1:
+				on_edge = true
+			if not cr and lx >= mid and dx >= float(half_w) - 1.1:
+				on_edge = true
+			if not cu and ly < mid and dy >= float(half_w) - 1.1:
+				on_edge = true
+			if not cd and ly >= mid and dy >= float(half_w) - 1.1:
+				on_edge = true
+			if dx >= float(half_w) - 1.1 and dy >= float(half_w) - 1.1:
+				on_edge = true
+
+			var ph := _tile_hash(wx, wy)
+			if rtier == 1:
+				if on_edge:
+					if ph % 4 != 0:
+						img.set_pixel(px + lx, py + ly, edge_col)
+				elif ph % 9 == 0:
+					img.set_pixel(px + lx, py + ly, hi_col)
+				elif ph % 11 == 0:
+					img.set_pixel(px + lx, py + ly, sh_col)
+				else:
+					img.set_pixel(px + lx, py + ly, base_col)
+			else:
+				if on_edge:
+					img.set_pixel(px + lx, py + ly, edge_col)
+				else:
+					# Staggered medieval flagstones with subtle top-left highlight & mortar
+					var gy := wy % 4
+					var gx := (wx + (wy / 4) * 3) % 6
+					if gy == 0 or gx == 0:
+						img.set_pixel(px + lx, py + ly, sh_col)
+					elif gy == 1 and gx <= 2:
+						img.set_pixel(px + lx, py + ly, hi_col)
+					else:
+						img.set_pixel(px + lx, py + ly, base_col if ((ph + th) % 3 != 0) else base_col.lerp(hi_col, 0.35))
+
+
 func _bake_riverbank_detail(img: Image, px: int, py: int, c: int, r: int, th: int, s_idx: int) -> bool:
 	var wl: bool = int(controller.get_terrain_at(Vector2i(c - 1, r))) == 1
 	var wr: bool = int(controller.get_terrain_at(Vector2i(c + 1, r))) == 1
@@ -378,36 +477,41 @@ func _bake_terrain_chunk(cpos: Vector2i, s_idx: int, is_drought: bool) -> Dictio
 						var pby := py + 6 + ((th / 3) % 12)
 						_fill_px(img, pbx, pby + 1, 3, 1, Color(0.24, 0.28, 0.22, 0.45))
 						_fill_px(img, pbx, pby, 2, 1, Color(0.66, 0.68, 0.62, 0.70))
-				continue
+			else:
+				has_content = true
+				if btype == 1:
+					_bake_water_tile(img, px, py, c, r, s_idx, is_drought)
+					if (c + r) % 2 == 0:
+						anim_cells.append(Vector3i(c, r, 1))
+				elif btype == 2:
+					_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, Color(0.48, 0.46, 0.43, 0.52))
+					var rox := (th % 4)
+					var roy := ((th / 4) % 4)
+					if th % 2 == 0:
+						_fill_px(img, px + 3 + rox, py + 4 + roy, 6, 3, Color(0.62, 0.60, 0.56, 0.44))
+						_fill_px(img, px + 3 + rox, py + 7 + roy, 6, 1, Color(0.28, 0.26, 0.25, 0.36))
+					if s_idx != 3 and th % 5 == 2:
+						_fill_px(img, px + 14, py + 14, 4, 3, Color(0.38, 0.58, 0.30, 0.48))
+					_feather_biome_edges(img, px, py, 2, c, r)
+				elif btype == 3:
+					_bake_plaza_tile(img, px, py, c, r, th, s_idx)
+				elif btype == 4:
+					_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, Color(0.26, 0.30, 0.42, 0.58))
+					if th % 3 == 0:
+						_fill_px(img, px + 6, py + 8, 5, 3, Color(0.38, 0.48, 0.60, 0.48))
+						anim_cells.append(Vector3i(c, r, 4))
+					_feather_biome_edges(img, px, py, 4, c, r)
+				elif btype == 5:
+					_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, Color(0.45, 0.30, 0.23, 0.58))
+					if th % 4 == 0:
+						anim_cells.append(Vector3i(c, r, 5))
+					_feather_biome_edges(img, px, py, 5, c, r)
 
-			has_content = true
-			if btype == 1:
-				_bake_water_tile(img, px, py, c, r, s_idx, is_drought)
-				if (c + r) % 2 == 0:
-					anim_cells.append(Vector3i(c, r, 1))
-			elif btype == 2:
-				_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, Color(0.48, 0.46, 0.43, 0.52))
-				var rox := (th % 4)
-				var roy := ((th / 4) % 4)
-				if th % 2 == 0:
-					_fill_px(img, px + 3 + rox, py + 4 + roy, 6, 3, Color(0.62, 0.60, 0.56, 0.44))
-					_fill_px(img, px + 3 + rox, py + 7 + roy, 6, 1, Color(0.28, 0.26, 0.25, 0.36))
-				if s_idx != 3 and th % 5 == 2:
-					_fill_px(img, px + 14, py + 14, 4, 3, Color(0.38, 0.58, 0.30, 0.48))
-				_feather_biome_edges(img, px, py, 2, c, r)
-			elif btype == 3:
-				_bake_plaza_tile(img, px, py, c, r, th, s_idx)
-			elif btype == 4:
-				_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, Color(0.26, 0.30, 0.42, 0.58))
-				if th % 3 == 0:
-					_fill_px(img, px + 6, py + 8, 5, 3, Color(0.38, 0.48, 0.60, 0.48))
-					anim_cells.append(Vector3i(c, r, 4))
-				_feather_biome_edges(img, px, py, 4, c, r)
-			elif btype == 5:
-				_fill_px(img, px, py, _BAKE_TILE_PX, _BAKE_TILE_PX, Color(0.45, 0.30, 0.23, 0.58))
-				if th % 4 == 0:
-					anim_cells.append(Vector3i(c, r, 5))
-				_feather_biome_edges(img, px, py, 5, c, r)
+			if btype != 1:
+				var rtier: int = controller.get_road_at(Vector2i(c, r))
+				if rtier > 0:
+					has_content = true
+					_bake_road_tile(img, px, py, c, r, rtier, th, s_idx)
 
 	var tex: ImageTexture = ImageTexture.create_from_image(img) if has_content else null
 	return {
@@ -676,7 +780,7 @@ func _draw() -> void:
 		if controller.demolish_mode:
 			draw_rect(hrect, Color(0.95, 0.25, 0.2, 0.45))
 			draw_rect(hrect, Color(1.0, 0.4, 0.3, 0.95), false, 2.0)
-		elif controller.selected_build_id == "wall" and controller.is_dragging_wall and not controller.wall_preview_cells.is_empty():
+		elif controller.is_batch_build_id(controller.selected_build_id) and controller.is_dragging_wall and not controller.wall_preview_cells.is_empty():
 			_draw_wall_batch_preview(ts)
 		else:
 			var can_place: bool = controller.can_place_building(controller.selected_build_id, hover_cell)
@@ -705,7 +809,10 @@ func _draw() -> void:
 
 
 func _draw_wall_batch_preview(ts: int) -> void:
-	var info: Dictionary = controller.get_wall_batch_preview_info(controller.wall_preview_cells)
+	var btype: String = str(controller.selected_build_id) if controller.is_batch_build_id(controller.selected_build_id) else "wall"
+	var is_road: bool = controller.is_road_build_id(btype)
+	var bname: String = str(GameData.BUILDINGS[btype]["name"])
+	var info: Dictionary = controller.get_wall_batch_preview_info(controller.wall_preview_cells, btype)
 	var statuses: Dictionary = info["statuses"]
 	var valid_set: Dictionary = {}
 	for c in info["valid_cells"]:
@@ -715,9 +822,13 @@ func _draw_wall_batch_preview(ts: int) -> void:
 		var st: String = str(statuses.get(cell, "blocked"))
 		var rect := Rect2(cell.x * ts, cell.y * ts, ts, ts)
 		if st == "valid":
-			draw_rect(rect, Color(0.24, 0.90, 0.42, 0.38))
+			draw_rect(rect, Color(0.24, 0.90, 0.42, 0.34))
 			draw_rect(rect, Color(0.42, 1.0, 0.56, 0.95), false, 2.0)
-			_draw_wall_preview_cell_connectors(cell, valid_set, ts, true)
+			if is_road:
+				var rcol := Color(0.84, 0.68, 0.42, 0.78) if btype == "dirt_road" else Color(0.76, 0.78, 0.82, 0.82)
+				draw_rect(Rect2(rect.position.x + 12.0, rect.position.y + 12.0, ts - 24.0, ts - 24.0), rcol)
+			else:
+				_draw_wall_preview_cell_connectors(cell, valid_set, ts, true)
 		elif st == "no_res":
 			draw_rect(rect, Color(0.96, 0.58, 0.16, 0.40))
 			draw_rect(rect, Color(1.0, 0.72, 0.28, 0.95), false, 2.0)
@@ -734,11 +845,11 @@ func _draw_wall_batch_preview(ts: int) -> void:
 	var total_cost: Dictionary = info["total_cost"]
 	var cost_txt := ""
 	if valid_cnt > 0:
-		cost_txt = "石墙 ×%d (%s)" % [valid_cnt, controller._format_cost_short(total_cost)]
+		cost_txt = "%s ×%d (%s)" % [bname, valid_cnt, controller._format_cost_short(total_cost)]
 		if short_cnt > 0:
 			cost_txt += " 缺料×%d" % short_cnt
 	elif short_cnt > 0:
-		cost_txt = "资源不足 (需 %s)" % controller._format_cost_short(GameData.BUILDINGS["wall"]["cost"])
+		cost_txt = "资源不足 (需 %s)" % controller._format_cost_short(GameData.BUILDINGS[btype]["cost"])
 	else:
 		cost_txt = "无法建造"
 

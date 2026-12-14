@@ -138,6 +138,7 @@ var _river_phase2: float = 0.0
 var _river_m0: float = 0.0
 
 var chunks: Dictionary = {} # Vector2i(cx, cy) -> PackedInt32Array (CHUNK_SIZE * CHUNK_SIZE)
+var roads: Dictionary = {} # Vector2i(cell_x, cell_y) -> int (1=dirt_road, 2=stone_road)
 var occupancy: Dictionary = {} # Vector2i(cell_x, cell_y) -> int (>0 building_id, <0 resource_node_id)
 var buildings: Dictionary = {} # id -> Dict
 var resource_nodes: Dictionary = {} # id -> Dict
@@ -753,6 +754,99 @@ func get_buildings_of_type(btype: String) -> Array:
 	return buildings_by_type.get(btype, [])
 
 
+func is_road_build_id(btype: String) -> bool:
+	return btype == "dirt_road" or btype == "stone_road"
+
+
+func is_batch_build_id(btype: String) -> bool:
+	return btype == "wall" or is_road_build_id(btype)
+
+
+func get_road_at(cell: Vector2i) -> int:
+	return int(roads.get(cell, 0))
+
+
+func has_road_adjacent(cell: Vector2i) -> int:
+	var best: int = get_road_at(cell)
+	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		best = maxi(best, get_road_at(cell + (d as Vector2i)))
+	return best
+
+
+func get_road_speed_mult(world_pos: Vector2) -> float:
+	var cell := _world_to_cell(world_pos)
+	var rtier := get_road_at(cell)
+	if rtier >= 2:
+		return 1.55
+	if rtier == 1:
+		return 1.35
+	if get_terrain_at(cell) == 3:
+		return 1.18
+	return 1.0
+
+
+func get_roadside_tax_mult(cell: Vector2i) -> float:
+	var rtier := has_road_adjacent(cell)
+	if rtier >= 2:
+		return 1.15
+	if rtier == 1:
+		return 1.08
+	return 1.0
+
+
+func _invalidate_road_visuals(cell: Vector2i) -> void:
+	if world_renderer != null and world_renderer.has_method("invalidate_terrain_chunk_around"):
+		world_renderer.invalidate_terrain_chunk_around(cell)
+
+
+func _place_road_tile(btype: String, cell: Vector2i, free_placement: bool = false) -> bool:
+	var bdef: Dictionary = GameData.BUILDINGS.get(btype, {})
+	if bdef.is_empty():
+		return false
+	var target_tier: int = int(bdef.get("road_tier", 1))
+	if not free_placement:
+		if not can_place_building(btype, cell):
+			return false
+		if not _consume_resources(bdef.get("cost", {})):
+			return false
+	elif get_terrain_at(cell) == 1 or occupancy.has(cell):
+		return false
+	roads[cell] = target_tier
+	_invalidate_road_visuals(cell)
+	return true
+
+
+func _demolish_road_at(cell: Vector2i) -> bool:
+	if not roads.has(cell):
+		return false
+	var tier: int = int(roads[cell])
+	roads.erase(cell)
+	_invalidate_road_visuals(cell)
+	if tier >= 2:
+		add_resource("stone", 1, _cell_to_world(cell))
+	SfxManager.play_sfx("demolish", 0.06, -4.0)
+	_spawn_floating_text("拆除道路", _cell_to_world(cell) + Vector2(0, -18), Color(0.96, 0.72, 0.42))
+	_refresh_hud()
+	return true
+
+
+func _spawn_starter_roads() -> void:
+	# Lay two clean 4-connected starter dirt lanes straight out from the plaza edge
+	var dir_river := (_river_perp if _river_offset >= 0.0 else -_river_perp).normalized()
+	var step_dir := Vector2i(1 if dir_river.x >= 0.0 else -1, 0) if absf(dir_river.x) >= absf(dir_river.y) else Vector2i(0, 1 if dir_river.y >= 0.0 else -1)
+	for axis_dir in [step_dir, -step_dir]:
+		var d: Vector2i = axis_dir
+		for dist in range(3, 6):
+			var c := d * dist
+			var bt := get_terrain_at(c)
+			if bt == 1 or occupancy.has(c):
+				break
+			if bt != 3:
+				roads[c] = 1
+	if world_renderer != null and world_renderer.has_method("clear_terrain_cache"):
+		world_renderer.clear_terrain_cache()
+
+
 func _index_building_add(bid: int, btype: String) -> void:
 	if not buildings_by_type.has(btype):
 		buildings_by_type[btype] = []
@@ -882,9 +976,11 @@ func _start_fresh_settlement() -> void:
 	}
 
 	# Place initial Campfire Plaza at center (0,0), starting Warehouse, and Town Notice Board
+	roads.clear()
 	_spawn_building("campfire", Vector2i(0, 0), true)
 	_spawn_building("warehouse", Vector2i(-2, -1), true)
 	_spawn_building("notice_board", Vector2i(2, 0), true)
+	_spawn_starter_roads()
 
 	# Spawn 4 starting villagers with distinct personalities
 	for i in range(4):
@@ -1687,6 +1783,11 @@ func can_place_building_terrain_only(btype: String, cell: Vector2i) -> bool:
 		return false
 	if occupancy.has(cell):
 		return false
+	if is_road_build_id(btype):
+		var target_tier: int = int(GameData.BUILDINGS[btype].get("road_tier", 1))
+		if get_terrain_at(cell) == 3:
+			return target_tier >= 2 and get_road_at(cell) < target_tier
+		return get_road_at(cell) < target_tier
 	return GameData.BUILDINGS.has(btype)
 
 
@@ -1784,8 +1885,9 @@ func _compute_wall_drag_cells(start_cell: Vector2i, end_cell: Vector2i, horiz_fi
 	return out
 
 
-func get_wall_batch_preview_info(cells: Array[Vector2i]) -> Dictionary:
-	var unit_cost: Dictionary = GameData.BUILDINGS["wall"]["cost"]
+func get_wall_batch_preview_info(cells: Array[Vector2i], btype: String = "") -> Dictionary:
+	var target_type := btype if not btype.is_empty() else (selected_build_id if is_batch_build_id(selected_build_id) else "wall")
+	var unit_cost: Dictionary = GameData.BUILDINGS[target_type]["cost"]
 	var running_cost: Dictionary = {}
 	var statuses: Dictionary = {}
 	var valid_cells: Array[Vector2i] = []
@@ -1794,7 +1896,7 @@ func get_wall_batch_preview_info(cells: Array[Vector2i]) -> Dictionary:
 	var fog_blocked: bool = false
 
 	for cell in cells:
-		if not can_place_building_terrain_only("wall", cell):
+		if not can_place_building_terrain_only(target_type, cell):
 			statuses[cell] = "blocked"
 			blocked_count += 1
 			if not is_cell_unlocked(cell):
@@ -1823,6 +1925,7 @@ func get_wall_batch_preview_info(cells: Array[Vector2i]) -> Dictionary:
 		"blocked_count": blocked_count,
 		"short_count": short_count,
 		"fog_blocked": fog_blocked,
+		"build_type": target_type,
 	}
 
 
@@ -1836,30 +1939,33 @@ func _cancel_wall_drag() -> void:
 func _update_wall_drag_tooltip() -> void:
 	if not is_dragging_wall or wall_preview_cells.is_empty():
 		return
-	var info := get_wall_batch_preview_info(wall_preview_cells)
+	var target_type := selected_build_id if is_batch_build_id(selected_build_id) else "wall"
+	var bname := str(GameData.BUILDINGS[target_type]["name"])
+	var info := get_wall_batch_preview_info(wall_preview_cells, target_type)
 	var vcnt: int = int(info["valid_count"])
 	var scnt: int = int(info["short_count"])
 	var bcnt: int = int(info["blocked_count"])
 	var total_cost: Dictionary = info["total_cost"]
 	if tooltip_panel != null:
 		tooltip_panel.visible = true
-		tooltip_title.text = "批量建造石墙 · 预计建造 %d 段" % vcnt
+		tooltip_title.text = "批量铺设%s · 预计 %d 格" % [bname, vcnt] if is_road_build_id(target_type) else "批量建造石墙 · 预计建造 %d 段" % vcnt
 		if vcnt > 0:
 			var cost_str := _format_cost_full(total_cost)
 			if scnt > 0:
-				cost_str += "（另有 %d 段资源不足）" % scnt
+				cost_str += "（另有 %d 格资源不足）" % scnt
 			tooltip_cost.text = cost_str
 			tooltip_cost.add_theme_color_override("font_color", Color(0.55, 1.0, 0.72) if scnt == 0 else Color(1.0, 0.76, 0.35))
 		else:
 			tooltip_cost.text = "当前选区无法建造（资源不足 %d · 不可建 %d）" % [scnt, bcnt]
 			tooltip_cost.add_theme_color_override("font_color", Color(1.0, 0.45, 0.38))
-		tooltip_desc.text = "松开鼠标左键即可一键建造所有绿色格，相邻石墙将自动连接；右键或 ESC 取消。"
+		tooltip_desc.text = "松开鼠标左键即可一键铺设所有绿色格，自动拼接拐角与路口；右键或 ESC 取消。" if is_road_build_id(target_type) else "松开鼠标左键即可一键建造所有绿色格，相邻石墙将自动连接；右键或 ESC 取消。"
 
 
 func _commit_wall_batch(cells: Array[Vector2i]) -> void:
 	if cells.is_empty():
 		return
-	var info := get_wall_batch_preview_info(cells)
+	var target_type := selected_build_id if is_batch_build_id(selected_build_id) else "wall"
+	var info := get_wall_batch_preview_info(cells, target_type)
 	var valid_cells: Array = info["valid_cells"]
 	if valid_cells.is_empty():
 		SfxManager.play_sfx("click", 0.05, -2.0)
@@ -1870,21 +1976,29 @@ func _commit_wall_batch(cells: Array[Vector2i]) -> void:
 		return
 
 	var placed_cells: Array[Vector2i] = []
-	for c_raw in valid_cells:
-		var cell: Vector2i = c_raw
-		var bid := _spawn_building("wall", cell, false, 1, true)
-		if bid != -1:
-			placed_cells.append(cell)
+	if is_road_build_id(target_type):
+		for c_raw in valid_cells:
+			var cell: Vector2i = c_raw
+			if _place_road_tile(target_type, cell, false):
+				placed_cells.append(cell)
+	else:
+		for c_raw in valid_cells:
+			var cell: Vector2i = c_raw
+			var bid := _spawn_building("wall", cell, false, 1, true)
+			if bid != -1:
+				placed_cells.append(cell)
 
 	if placed_cells.is_empty():
 		return
 
-	for cell in placed_cells:
-		_refresh_wall_connections_around(cell)
+	if not is_road_build_id(target_type):
+		for cell in placed_cells:
+			_refresh_wall_connections_around(cell)
 
 	SfxManager.play_sfx("build")
 	var mid_cell: Vector2i = placed_cells[int(placed_cells.size() / 2)]
-	var txt := "建造石墙" if placed_cells.size() == 1 else "批量建造 %d 段石墙" % placed_cells.size()
+	var bname := str(GameData.BUILDINGS[target_type]["name"])
+	var txt := ("铺设%s" % bname if placed_cells.size() == 1 else "铺设 %d 格%s" % [placed_cells.size(), bname]) if is_road_build_id(target_type) else ("建造石墙" if placed_cells.size() == 1 else "批量建造 %d 段石墙" % placed_cells.size())
 	_spawn_floating_text(txt, _cell_to_world(mid_cell) + Vector2(0, -28), Color(0.65, 1.0, 0.65))
 	_recalc_caps()
 	_check_milestones()
@@ -2107,7 +2221,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
 				var wpos := get_global_mouse_position()
-				if selected_build_id == "wall" and not demolish_mode:
+				if is_batch_build_id(selected_build_id) and not demolish_mode:
 					var scell := _world_to_cell(wpos)
 					is_dragging_wall = true
 					wall_drag_start = scell
@@ -2127,7 +2241,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	elif event is InputEventScreenTouch:
 		if event.pressed:
-			if selected_build_id == "wall" and not demolish_mode:
+			if is_batch_build_id(selected_build_id) and not demolish_mode:
 				var wpos: Vector2 = get_canvas_transform().affine_inverse() * event.position
 				var scell := _world_to_cell(wpos)
 				is_dragging_wall = true
@@ -2182,14 +2296,22 @@ func _handle_world_click(wpos: Vector2) -> void:
 		var occ: int = int(occupancy.get(cell, 0))
 		if occ > 0 and buildings.has(occ):
 			_demolish_building(occ)
+		elif roads.has(cell):
+			_demolish_road_at(cell)
 		return
 
 	# 2. Build placement mode
 	if not selected_build_id.is_empty():
 		if can_place_building(selected_build_id, cell):
-			_spawn_building(selected_build_id, cell, false)
-			if selected_build_id != "wall" and not Input.is_key_pressed(KEY_SHIFT):
-				_clear_build_selection()
+			if is_road_build_id(selected_build_id):
+				if _place_road_tile(selected_build_id, cell, false):
+					SfxManager.play_sfx("build")
+					_refresh_hud()
+					_refresh_build_bar()
+			else:
+				_spawn_building(selected_build_id, cell, false)
+				if not is_batch_build_id(selected_build_id) and not Input.is_key_pressed(KEY_SHIFT):
+					_clear_build_selection()
 		else:
 			SfxManager.play_sfx("click", 0.05, -2.0)
 			if not is_cell_unlocked(cell):
@@ -2423,11 +2545,11 @@ func _tick_taxes(dt: float) -> void:
 
 	# Unhappy villagers refuse to pay full tax; high happiness boosts tax income
 	var morale_pay := get_happiness_tax_mult()
-	var house_levels := 0
+	var house_tax := 0.0
 	for b in buildings.values():
 		if b["type"] == "house":
-			house_levels += int(b.get("level", 1))
-	var base_gold := float(villagers.size()) * 1.4 + float(house_levels) * 2.5
+			house_tax += float(int(b.get("level", 1))) * 2.5 * get_roadside_tax_mult(b["cell"])
+	var base_gold := float(villagers.size()) * 1.4 + house_tax
 	var tech_gold_mult := get_rank_tax_mult()
 	if has_tech("tech_automation"):
 		tech_gold_mult += 0.20
@@ -2724,9 +2846,11 @@ func _tick_buildings(dt: float) -> void:
 							v.entertainment_need = minf(100.0, float(v.entertainment_need) + 28.0 * lv_mult)
 							served += 1
 					adjust_morale(4.5 * lv_mult)
-					var gold_gain := int(round((12.0 + float(villagers.size()) * 1.5) * lv_mult * market_gold_mult))
+					var rtax := get_roadside_tax_mult(b["cell"])
+					var gold_gain := int(round((12.0 + float(villagers.size()) * 1.5) * lv_mult * market_gold_mult * rtax))
 					add_resource("gold", gold_gain, b["world_pos"])
-					b["status_note"] = "麦酒飘香 (娱乐大幅提升, +%d金)" % gold_gain
+					var rnote := "·临路+%d%%" % int(round((rtax - 1.0) * 100.0)) if rtax > 1.01 else ""
+					b["status_note"] = "麦酒飘香 (娱乐大幅提升, +%d金%s)" % [gold_gain, rnote]
 				elif int(resources.get("food", 0)) >= 2 and int(resources.get("water", 0)) >= 1:
 					resources["food"] -= 2
 					resources["water"] -= 1
@@ -2764,9 +2888,11 @@ func _tick_buildings(dt: float) -> void:
 			b["prod_timer"] = float(b["prod_timer"]) + dt * morale_mult
 			if float(b["prod_timer"]) >= 10.5:
 				b["prod_timer"] = 0.0
-				var mgold := int(round((11.0 + float(villagers.size()) * 1.4) * lv_mult * market_gold_mult))
+				var mrtax := get_roadside_tax_mult(b["cell"])
+				var mgold := int(round((11.0 + float(villagers.size()) * 1.4) * lv_mult * market_gold_mult * mrtax))
 				add_resource("gold", mgold, b["world_pos"])
-				b["status_note"] = "商队往来 (+%d金币/轮)" % mgold
+				var mrnote := " · 临路+%d%%" % int(round((mrtax - 1.0) * 100.0)) if mrtax > 1.01 else ""
+				b["status_note"] = "商队往来 (+%d金币/轮%s)" % [mgold, mrnote]
 
 		# Irrigation Sprinkler: reads cached covered farms & orchards count
 		elif btype == "sprinkler":
@@ -5307,7 +5433,16 @@ func _build_save_dict() -> Dictionary:
 		"garrison_xp": garrison_xp,
 		"guard_gear_tier": guard_gear_tier,
 		"buildings": b_list,
+		"roads": _serialize_roads(),
 	}
+
+
+func _serialize_roads() -> Array:
+	var out: Array = []
+	for cell_v in roads.keys():
+		var c: Vector2i = cell_v
+		out.append([c.x, c.y, int(roads[c])])
+	return out
 
 
 func _setup_auto_save() -> void:
@@ -5391,6 +5526,16 @@ func _hydrate_from_save(data: Dictionary) -> void:
 						_update_farm_crop_badge(buildings[bid])
 					_update_building_hp_visual(buildings[bid])
 	_refresh_all_wall_connections()
+
+	roads.clear()
+	if data.get("roads") is Array:
+		for r_item in data["roads"]:
+			if r_item is Array and (r_item as Array).size() >= 3:
+				var rcell := Vector2i(int(r_item[0]), int(r_item[1]))
+				var rtier := clampi(int(r_item[2]), 1, 2)
+				roads[rcell] = rtier
+	if world_renderer != null and world_renderer.has_method("clear_terrain_cache"):
+		world_renderer.clear_terrain_cache()
 
 	_ensure_chunks_around(get_town_center_pos(), 2, 30)
 
@@ -6388,6 +6533,8 @@ func _build_hud() -> void:
 	UITheme.style_button(commissions_btn, "hud_btn")
 	commissions_btn.pressed.connect(func() -> void: _open_pastoral_modal(1))
 	dock_hb.add_child(commissions_btn)
+
+	# --- 6D. BOTTOM-RIGHT INTERACTIVE PIXEL MINIMAP ---
 
 	# --- 6C. BOTTOM-LEFT COMPACT MILESTONE CHIP + MINI HERO SKILL POD ---
 	var bl_col := VBoxContainer.new()

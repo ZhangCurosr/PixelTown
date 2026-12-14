@@ -505,7 +505,8 @@ func _exit_hiding_to_work() -> void:
 
 
 func _tick_ai(dt: float) -> void:
-	var speed_mult: float = controller.get_villager_speed_mult() * get_bond_speed_mult()
+	var road_mult: float = controller.get_road_speed_mult(position)
+	var speed_mult: float = controller.get_villager_speed_mult() * get_bond_speed_mult() * road_mult
 	if is_sick or hunger < 15.0 or thirst < 15.0:
 		speed_mult *= 0.65
 	var is_moving := false

@@ -256,6 +256,26 @@ const BUILDINGS: Dictionary = {
 	},
 
 	# --- 民生 (Town) ---
+	"dirt_road": {
+		"id": "dirt_road",
+		"name": "乡间土路",
+		"category": "town",
+		"sprite": "res://assets/sprites/icon_dirt_road.png",
+		"cost": {"wood": 1},
+		"is_road": true,
+		"road_tier": 1,
+		"desc": "左键拖拽批量铺路！走在土路上移速 +35%，临路民居/集市/酒馆收益 +8%，可升级为青石板路。",
+	},
+	"stone_road": {
+		"id": "stone_road",
+		"name": "青石板路",
+		"category": "town",
+		"sprite": "res://assets/sprites/icon_stone_road.png",
+		"cost": {"stone": 1, "gold": 1},
+		"is_road": true,
+		"road_tier": 2,
+		"desc": "左键拖拽铺设（可直接覆盖升级土路）！走在青石板路上移速 +55%，临路民居/集市/酒馆收益 +15%。",
+	},
 	"house": {
 		"id": "house",
 		"name": "温暖民居",

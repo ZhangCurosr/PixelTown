@@ -213,12 +213,13 @@ func _process(delta: float) -> void:
 			target_enemy = controller.find_nearest_enemy(home_pos, 480.0)
 
 	var warcry_mult: float = 1.35 if float(controller.hero_warcry_timer) > 0.0 else 1.0
+	var road_mult: float = controller.get_road_speed_mult(position)
 
 	if target_enemy != null:
 		var dir := target_enemy.position - position
 		var dist := dir.length()
 		if dist > 34.0:
-			position += (dir / dist) * move_speed * (1.15 if warcry_mult > 1.0 else 1.0) * dt
+			position += (dir / dist) * move_speed * road_mult * (1.15 if warcry_mult > 1.0 else 1.0) * dt
 			if sprite != null:
 				sprite.flip_h = dir.x < 0.0
 				sprite.position.y = -absf(sin(Time.get_ticks_msec() * 0.017)) * 4.0
@@ -253,7 +254,7 @@ func _process(delta: float) -> void:
 		var pdir := patrol_pos - position
 		var pdist := pdir.length()
 		if pdist > 12.0:
-			position += (pdir / pdist) * (move_speed * 0.65) * dt
+			position += (pdir / pdist) * (move_speed * 0.65 * road_mult) * dt
 			if sprite != null:
 				sprite.flip_h = pdir.x < 0.0
 				sprite.position.y = -absf(sin(Time.get_ticks_msec() * 0.012)) * 2.5

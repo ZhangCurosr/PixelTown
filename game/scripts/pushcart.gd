@@ -57,7 +57,8 @@ func _process(delta: float) -> void:
 	var dir := dest - position
 	var dist := dir.length()
 	if dist > 10.0:
-		position += (dir / dist) * move_speed * dt
+		var road_mult: float = controller.get_road_speed_mult(position)
+		position += (dir / dist) * move_speed * road_mult * dt
 		if sprite != null:
 			sprite.flip_h = dir.x < 0.0
 			sprite.position.y = sin(Time.get_ticks_msec() * 0.025) * 1.5
