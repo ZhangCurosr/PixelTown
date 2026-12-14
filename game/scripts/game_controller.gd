@@ -313,6 +313,7 @@ var tech_tree_modal: TechTreeModal
 var hero_garrison_modal: HeroGarrisonModal
 var pastoral_modal: PastoralModal
 var noble_rank_modal: NobleRankModal
+var minimap_widget: MinimapWidget = null
 var caravan_market_modal: CaravanMarketModal
 var expedition_modal: Control
 var expedition_list_box: VBoxContainer
@@ -6535,6 +6536,9 @@ func _build_hud() -> void:
 	dock_hb.add_child(commissions_btn)
 
 	# --- 6D. BOTTOM-RIGHT INTERACTIVE PIXEL MINIMAP ---
+	minimap_widget = MinimapWidget.new()
+	root.add_child(minimap_widget)
+	minimap_widget.setup(self)
 
 	# --- 6C. BOTTOM-LEFT COMPACT MILESTONE CHIP + MINI HERO SKILL POD ---
 	var bl_col := VBoxContainer.new()
