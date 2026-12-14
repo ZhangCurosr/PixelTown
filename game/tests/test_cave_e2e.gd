@@ -35,7 +35,16 @@ func _ready() -> void:
 			_capture_dir = arg.substr("--capture-dir=".length())
 	if PillowfortStorage != null:
 		PillowfortStorage.set_process(false)
+	_stop_audio()
 	call_deferred("_run_all")
+
+
+## Mutes and releases the shared BGM/SFX streams so the headless test exits without audio leaks.
+func _stop_audio() -> void:
+	if SfxManager == null:
+		return
+	SfxManager.set_muted(true)
+	SfxManager.stop_all()
 
 
 func _make_ctrl(packed: PackedScene, save_dict: Dictionary = {}, probe_saves: bool = false) -> Node:
@@ -361,6 +370,11 @@ func _run_all() -> void:
 	_assert_eq("14E_gameover_closes_cave_modal", ctrl_e.cave_modal.is_open(), false)
 	ctrl_e.queue_free()
 	await get_tree().process_frame
+	GameData.pending_load_save = false
+	GameData.cached_save_data = {}
+	_stop_audio()
+	for _i in range(3):
+		await get_tree().process_frame
 
 	if _failures.is_empty():
 		print("ALL_14_TESTS_PASSED")
