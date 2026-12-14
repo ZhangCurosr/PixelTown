@@ -1,5 +1,7 @@
 # 文档首页
 
+当前代码先看[控制器拆分地图](architecture/current.md)。接后续开发看[第二阶段任务卡和工单](workorders/next/README.md)。
+
 想看玩法方向，读[六轮策划讨论](design/README.md)。要分派开发，读[15 张任务卡与 70 张工单](workorders/README.md)。下面的代码说明按原提交记录。
 
 改村民、地图、界面或经济模拟前，先查[本机流畅度与实测记录](performance.md)。

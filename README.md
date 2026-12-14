@@ -76,7 +76,7 @@
 
 ## 建筑（34 种，四类）
 
-定义全在 `game_data.gd` 的 `BUILDINGS` 表：造价、耐久、
+`game/content/buildings.gd` 的 `BUILDINGS` 表定义造价、耐久、
 产出和间隔都写死在表里。改数值改这张表。
 
 采集类（自动产出）：
@@ -178,7 +178,7 @@
 ## 商队和市场
 
 商队没到时按 55 秒计时，到了停留 75 秒（`CARAVAN_INTERVAL` 和
-`CARAVAN_STAY_DURATION`，在 `game_controller.gd` 里）。
+`CARAVAN_STAY_DURATION`，在 `game/scripts/controller/scene_state.gd` 里）。
 停留期交订单拿金币和声望。集市建好后，多一条动态行情买卖：
 价格随季节和趋势涨跌，库存不够时按钮点不了，卖出价为 0 时不显示卖钮。
 
@@ -266,9 +266,12 @@ game/
     title_screen.tscn  标题画面
     main.tscn          主场景（游戏本体）
     entities/          卫兵、英雄、推车、镇民、野兽的实体场景
+  content/              建筑、四季、科技、敌人、军阶等静态表
+  modules/governance/   政策切换和工程建造
   scripts/
-    game_controller.gd  总控制器：生成、 tick、战斗、HUD、存档接线
-    game_data.gd        数据表：建筑、四季、科技、敌人、军阶（自动加载）
+    game_controller.gd  主场景生命周期、新局、帧调度与旧接口
+    controller/         场景状态、分项逻辑、HUD 和存读档
+    game_data.gd        自动加载，转发静态表并保留查询入口
     world_renderer.gd   地形和迷雾图块烘焙、贴地绘制
     world_overlay.gd    灯光、烟、喷淋、水面等特效层
     villager.gd         镇民：需求、干活、躲怪、受伤
@@ -290,9 +293,11 @@ game/LICENSES.txt       第三方包许可清单
 
 ## 开发
 
+先读[拆分后的代码地图与验证命令](docs/architecture/current.md)。接新任务看[第二阶段派工台](docs/workorders/next/README.md)。
+
 - 改数值先找表：建筑 `BUILDINGS`、季节 `SEASONS`、科技
   `TECHNOLOGIES`、敌人 `ENEMY_DEFS`、军阶 `NOBLE_RANKS`，
-  都在 `game/scripts/game_data.gd`。
+  依次在 `game/content/` 下的 `buildings.gd`、`town.gd`、`research.gd`、`encounters.gd`、`ranks.gd`。
 - 加一种建筑：在 `BUILDINGS` 里加一条（id、name、category、
   sprite、cost、max_hp、产出字段），备好精灵图，跑导入。
   上限类建筑还要看它有没有现成字段（pop_cap、storage_cap）。
@@ -300,7 +305,7 @@ game/LICENSES.txt       第三方包许可清单
   在 `_RESOURCE_ICON_PATHS` 里登记路径，不然图标拿不到。
 - 改图前读 `ART_STYLE_GUIDE.md`：新图要对基准图的视角、描边色
   （#2B1C14）、色板值和尺寸，换图后跑导入、截实机图、亲眼核白边。
-- 已知问题：`game_controller.gd` 的按键 match 里 KEY_B 出现两次，
+- 已知问题：`game/scripts/controller/input.gd` 的按键 match 里 KEY_B 出现两次，
   第一个开关建造抽屉，第二个（田园面板变体）走不到。
 - `.godot/`、`builds/`、`.zip` 已在 `.gitignore` 里，别提交导出包。
 

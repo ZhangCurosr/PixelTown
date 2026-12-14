@@ -11,3 +11,4 @@ builds/
 Thumbs.db
 *.tmp
 *.bak
+__pycache__/
