@@ -12,6 +12,7 @@ const GarrisonCatalog = preload("res://content/garrison.gd")
 const IconsCatalog = preload("res://content/icons.gd")
 const CropsCatalog = preload("res://content/crops.gd")
 const RanksCatalog = preload("res://content/ranks.gd")
+const ContentRegistry = preload("res://content/content_registry.gd")
 
 const TILE_SIZE: int = 48
 const CHUNK_SIZE: int = 12 # 12x12 tiles = 576x576 px per procedural chunk
@@ -204,9 +205,31 @@ func check_has_save() -> bool:
 
 # --- Pastoral Feature 1: Seasonal Specialty Crops ---
 
-const SEASONAL_CROP_ORDER: Array[String] = CropsCatalog.SEASONAL_CROP_ORDER
+var SEASONAL_CROP_ORDER: Array[String] = CropsCatalog.SEASONAL_CROP_ORDER.duplicate()
 
-const SEASONAL_CROPS: Dictionary = CropsCatalog.SEASONAL_CROPS
+var SEASONAL_CROPS: Dictionary = CropsCatalog.SEASONAL_CROPS.duplicate(true)
+
+
+## Registers a validated crop definition into the runtime registry without adding special production branches.
+func register_crop_def(crop_def: Dictionary, source_file: String = "test_pack") -> Dictionary:
+	var cid: String = str(crop_def.get("id", "")).strip_edges()
+	if SEASONAL_CROPS.has(cid):
+		return {"ok": false, "errors": [{"file": source_file, "field": "id", "id": cid, "code": "duplicate_id", "message": "作物编号重复: %s" % cid}]}
+	var val: Dictionary = ContentRegistry.validate_crop(crop_def, source_file)
+	if not bool(val.get("ok", false)):
+		return val
+	SEASONAL_CROPS[cid] = crop_def.duplicate(true)
+	if not SEASONAL_CROP_ORDER.has(cid):
+		SEASONAL_CROP_ORDER.append(cid)
+	_icon_cache.erase(cid)
+	return {"ok": true, "errors": [], "id": cid}
+
+
+## Resets runtime crops back to the built-in static CropsCatalog.
+func reset_custom_crops() -> void:
+	SEASONAL_CROP_ORDER = CropsCatalog.SEASONAL_CROP_ORDER.duplicate()
+	SEASONAL_CROPS = CropsCatalog.SEASONAL_CROPS.duplicate(true)
+	_icon_cache.clear()
 
 
 func get_default_crop_for_season(s_idx: int) -> String:

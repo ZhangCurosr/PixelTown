@@ -122,6 +122,8 @@ var next_caravan_order_id: int = 1
 var market_price_mults: Dictionary = {}
 var market_price_trends: Dictionary = {}
 var market_supply_shift: Dictionary = {}
+var market_quote_version: int = 1
+var trade_records: Array[Dictionary] = []
 var caravan_node: Node2D = null
 var caravan_label: Label = null
 var caravan_world_pos: Vector2 = Vector2.ZERO
@@ -132,12 +134,20 @@ var last_save_result: Dictionary = {}
 var last_save_bytes: int = 0
 var event_state: Dictionary = {}
 var people_state: Dictionary = {"next_id": 1, "assignments": []}
+var id_state: Dictionary = {"next_pet_id": 1}
+var runtime_id_state: Dictionary = {"next_runtime_node_id": 1}
+var rng_streams: RefCounted = null
+var daily_weather_id: String = "clear"
+var weather_history: Array[String] = []
+var weather_particles_enabled: bool = true
+var last_season_transition_order: Array[String] = []
 var periodic_event_picker: Callable = Callable()
 const EVENT_PENDING_CAP: int = 3
 const EVENT_HISTORY_CAP: int = 20
 
 # Infinite Procedural Chunk World
 var world_seed: int = 202612
+var terrain_ctx: Dictionary = {}
 var noise_elev: FastNoiseLite
 var noise_moist: FastNoiseLite
 var noise_river: FastNoiseLite
@@ -384,8 +394,11 @@ var director_state: Dictionary = {}
 var diplomacy_state: Dictionary = {}
 var cave_state: Dictionary = {}
 var outpost_state: Dictionary = {}
+var history_state: Dictionary = {}
 var is_settling_new_day: bool = false
 var day_scheduler: RefCounted = null
+var world_scheduler: RefCounted = null
+var is_headless_sim: bool = false
 var last_day_settlement_order: Array[String] = []
 var town_cats: Array[Node2D] = []
 var town_ducks: Array[Node2D] = []
@@ -585,7 +598,6 @@ var game_over_stats_label: Label
 @abstract func get_academy_total_levels() -> int
 @abstract func get_average_house_neighborhood_score() -> float
 @abstract func get_building_neighborhood_info(bid: int) -> Dictionary
-@abstract func get_building_production_speed_info(bid: int) -> Dictionary
 @abstract func get_building_required_tech_id(btype: String) -> String
 @abstract func get_buildings_of_type(btype: String) -> Array
 @abstract func get_diplomacy_met_factions() -> Array[Dictionary]
@@ -625,7 +637,6 @@ var game_over_stats_label: Label
 @abstract func place_surface_line(surface_id: String, start_cell: Vector2i, end_cell: Vector2i) -> Dictionary
 @abstract func remove_surface_at(cell: Vector2i, confirm: bool = false) -> Dictionary
 @abstract func request_remove_surface_at(cell: Vector2i) -> Dictionary
-@abstract func subscribe_policy_changed(cb: Callable) -> Callable
 @abstract func set_farm_crop(bid: int, crop_id: String, manual_pick: bool = true) -> void
 @abstract func show_alert(msg: String, col: Color = Color(1.0, 0.92, 0.65), duration: float = 4.0) -> void
 @abstract func surface_at(cell: Vector2i) -> String

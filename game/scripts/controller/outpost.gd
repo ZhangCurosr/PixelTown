@@ -3,6 +3,8 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const IdAllocator = preload("res://core/identity/id_allocator.gd")
+const PopulationApi = preload("res://modules/population/population_api.gd")
 
 
 # ============================================================================
@@ -20,12 +22,11 @@ static func _hydrate_outpost_from_data(scene: TownScene, data: Dictionary) -> vo
 		scene.outpost_state = Outpost.make_default_state()
 
 	# Keep next resident ID above any resident currently stationed at the outpost
-	var max_orid: int = 0
+	var orids: Array = []
 	for r in scene.outpost_state.get("residents", []):
 		if r is Dictionary:
-			max_orid = maxi(max_orid, int((r as Dictionary).get("resident_id", 0)))
-	if max_orid > 0:
-		scene.people_state["next_id"] = maxi(int(scene.people_state.get("next_id", 1)), max_orid + 1)
+			orids.append(int((r as Dictionary).get("resident_id", 0)))
+	IdAllocator.raise_resident_floor(scene.people_state, orids)
 
 
 static func _count_in_town_adults(scene: TownScene) -> int:
@@ -256,7 +257,9 @@ static func recall_villager_from_outpost(scene: TownScene, rid: int) -> Dictiona
 
 	o_res.remove_at(found_idx)
 	scene.outpost_state["residents"] = o_res
-	var spawn_pos: Vector2 = scene.get_town_center_pos() + Vector2(randf_range(-36.0, 36.0), randf_range(18.0, 48.0))
+	var dx: float = scene.rng_streams.randf_range_stream("residents", -36.0, 36.0) if scene.rng_streams != null else randf_range(-36.0, 36.0)
+	var dy: float = scene.rng_streams.randf_range_stream("residents", 18.0, 48.0) if scene.rng_streams != null else randf_range(18.0, 48.0)
+	var spawn_pos: Vector2 = scene.get_town_center_pos() + Vector2(dx, dy)
 	var vnode: Node2D = scene._spawn_villager(
 		str(snap.get("name", "")),
 		spawn_pos,
@@ -275,6 +278,29 @@ static func recall_villager_from_outpost(scene: TownScene, rid: int) -> Dictiona
 	scene._refresh_hud()
 	scene._save_checkpoint()
 	return {"ok": true, "message": "已将 #%d %s 接回主镇！" % [rid, str(snap.get("name", ""))]}
+
+
+## Returns standardized L3 LOD handoff records for all outpost residents.
+static func get_outpost_handoff_records(scene: TownScene) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var settled_day: int = int(scene.outpost_state.get("last_settled_day", 0))
+	var route_id: String = str(scene.outpost_state.get("route", ""))
+	for r_v in scene.outpost_state.get("residents", []):
+		if not (r_v is Dictionary):
+			continue
+		var r: Dictionary = r_v
+		out.append(PopulationApi.build_lod_handoff(
+			int(r.get("resident_id", 0)),
+			PopulationApi.LOD_L3_OUTPOST,
+			settled_day,
+			{"outpost_route": route_id},
+			"",
+			0,
+			"OUTPOST_DAILY",
+			-1,
+			0.0
+		))
+	return out
 
 
 static func open_outpost_modal(scene: TownScene) -> void:

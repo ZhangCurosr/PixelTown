@@ -3,78 +3,45 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const RngStreams = preload("res://core/random/rng_streams.gd")
+const GeographyApi = preload("res://modules/geography/geography_api.gd")
 
 
 static func get_town_center_pos() -> Vector2:
-	var ts := float(GameData.TILE_SIZE)
-	return Vector2(0.5 * ts, 0.5 * ts)
+	return GeographyApi.get_town_center_pos(float(GameData.TILE_SIZE))
 
 
 static func _cell_to_world(cell: Vector2i) -> Vector2:
-	var ts := float(GameData.TILE_SIZE)
-	return Vector2((cell.x + 0.5) * ts, (cell.y + 0.5) * ts)
+	return GeographyApi.cell_to_world(cell, float(GameData.TILE_SIZE))
 
 
 static func _world_to_cell(wpos: Vector2) -> Vector2i:
-	var ts := float(GameData.TILE_SIZE)
-	return Vector2i(int(floor(wpos.x / ts)), int(floor(wpos.y / ts)))
+	return GeographyApi.world_to_cell(wpos, float(GameData.TILE_SIZE))
 
 
 static func _cell_to_chunk(cell: Vector2i) -> Vector2i:
-	var cs := float(GameData.CHUNK_SIZE)
-	return Vector2i(int(floor(float(cell.x) / cs)), int(floor(float(cell.y) / cs)))
+	return GeographyApi.cell_to_chunk(cell, GameData.CHUNK_SIZE)
 
 
 static func _init_noise(scene: TownScene, seed_val: int) -> void:
 	scene.world_seed = seed_val
-	scene.noise_elev = FastNoiseLite.new()
-	scene.noise_elev.seed = scene.world_seed
-	scene.noise_elev.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	scene.noise_elev.frequency = 0.026
-	scene.noise_elev.fractal_octaves = 3
-
-	scene.noise_moist = FastNoiseLite.new()
-	scene.noise_moist.seed = scene.world_seed + 1337
-	scene.noise_moist.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	scene.noise_moist.frequency = 0.024
-	scene.noise_moist.fractal_octaves = 3
-
-	scene.noise_river = FastNoiseLite.new()
-	scene.noise_river.seed = scene.world_seed + 4242
-	scene.noise_river.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	scene.noise_river.frequency = 0.042
-	scene.noise_river.fractal_octaves = 2
-
-	scene.noise_magic = FastNoiseLite.new()
-	scene.noise_magic.seed = scene.world_seed + 9001
-	scene.noise_magic.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	scene.noise_magic.frequency = 0.032
-	scene.noise_magic.fractal_octaves = 2
-
-	scene.noise_forest = FastNoiseLite.new()
-	scene.noise_forest.seed = scene.world_seed + 5511
-	scene.noise_forest.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	scene.noise_forest.frequency = 0.105
-	scene.noise_forest.fractal_octaves = 2
-
-	scene.noise_ore = FastNoiseLite.new()
-	scene.noise_ore.seed = scene.world_seed + 7733
-	scene.noise_ore.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	scene.noise_ore.frequency = 0.155
-	scene.noise_ore.fractal_octaves = 2
-
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(Vector2i(scene.world_seed, 314159))
-	# Choose a scenic diagonal or flowing river angle so it sweeps visibly across the 16:9 viewport
-	var angle := rng.randf_range(0.45, 1.25) if rng.randf() < 0.65 else rng.randf_range(-1.25, -0.45)
-	scene._river_dir = Vector2(cos(angle), sin(angle))
-	scene._river_perp = Vector2(-sin(angle), cos(angle))
-	var abs_y := absf(scene._river_perp.y)
-	var base_dist := rng.randf_range(5.8, 6.6) if abs_y > 0.72 else rng.randf_range(6.4, 7.6)
-	scene._river_offset = base_dist * (1.0 if rng.randf() < 0.5 else -1.0)
-	scene._river_phase1 = rng.randf_range(0.0, TAU)
-	scene._river_phase2 = rng.randf_range(0.0, TAU)
-	scene._river_m0 = _river_meander_raw(scene, 0.0, 0)
+	var streams := RngStreams.new()
+	streams.init_from_world_seed(scene.world_seed)
+	scene.rng_streams = streams
+	var ctx: Dictionary = GeographyApi.create_terrain_context(seed_val)
+	scene.terrain_ctx = ctx
+	scene.noise_elev = ctx["noise_elev"]
+	scene.noise_moist = ctx["noise_moist"]
+	scene.noise_river = ctx["noise_river"]
+	scene.noise_magic = ctx["noise_magic"]
+	scene.noise_forest = ctx["noise_forest"]
+	scene.noise_ore = ctx["noise_ore"]
+	scene._river_dir = ctx["river_dir"]
+	scene._river_perp = ctx["river_perp"]
+	scene._river_offset = float(ctx["river_offset"])
+	scene._river_phase1 = float(ctx["river_phase1"])
+	scene._river_phase2 = float(ctx["river_phase2"])
+	scene._river_m0 = float(ctx["river_m0"])
 
 
 static func _river_meander_raw(scene: TownScene, u: float, band_idx: int) -> float:
@@ -153,24 +120,9 @@ static func _is_pond_cell(scene: TownScene, cell: Vector2i) -> bool:
 
 
 static func _compute_terrain_type(scene: TownScene, cell: Vector2i) -> int:
-	var fx := float(cell.x)
-	var fy := float(cell.y)
-	var dist_center := Vector2(fx, fy).length()
-	var plaza_edge := 3.55 + 0.32 * scene.noise_moist.get_noise_2d(fx * 4.0, fy * 4.0)
-	if dist_center < plaza_edge:
-		return 3 # Town dirt & cobblestone plaza
-	if _is_river_cell(scene, cell) or _is_pond_cell(scene, cell):
-		return 1 # Continuous river or natural valley pond
-	var elev := scene.noise_elev.get_noise_2d(fx, fy)
-	var moist := scene.noise_moist.get_noise_2d(fx, fy)
-	var magic := scene.noise_magic.get_noise_2d(fx, fy)
-	if magic > 0.34 and dist_center > 10.5:
-		return 4 # Crystal Ruins (distinct mid/outer zone)
-	if elev > 0.24 and moist < -0.14 and dist_center > 12.5:
-		return 5 # Volcanic / Arid Frontier (outer rich ore zone)
-	if elev > 0.20 and dist_center > 7.2:
-		return 2 # Rocky Highlands (clustered stone/iron hills)
-	return 0 # Lush Meadow / Forest Valley
+	if scene.terrain_ctx.is_empty():
+		scene.terrain_ctx = GeographyApi.create_terrain_context(scene.world_seed)
+	return GeographyApi.compute_terrain_type(scene.terrain_ctx, cell)
 
 
 static func _is_adjacent_to_water_raw(scene: TownScene, cell: Vector2i) -> bool:

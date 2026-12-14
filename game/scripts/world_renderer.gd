@@ -33,6 +33,15 @@ var _last_surface_version: int = -1
 var _last_ground_mod: Color = Color.TRANSPARENT
 
 
+func invalidate_render_caches() -> void:
+	_terrain_chunk_cache.clear()
+	_fog_chunk_cache.clear()
+	_terrain_cache_season = -1
+	_fog_cache_version = -1
+	_last_cam_pos = Vector2(INF, INF)
+	queue_redraw()
+
+
 func _ready() -> void:
 	grass_tex = load("res://assets/backgrounds/tile_grass.png")
 

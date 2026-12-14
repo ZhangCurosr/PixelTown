@@ -1,5 +1,7 @@
 extends Node2D
 
+const PopulationApi = preload("res://modules/population/population_api.gd")
+
 @export var villager_name: String = "阿木"
 @export var move_speed: float = 82.0
 @export var max_energy: float = 100.0
@@ -63,6 +65,8 @@ var work_timer: float = 0.0
 var idle_timer: float = 0.4
 var anim_timer: float = 0.0
 var anim_frame_idx: int = 0
+var _lod_tier: String = "L1"
+var _lod_accum_dt: float = 0.0
 var celebration_timer: float = 0.0
 var _status_text: String = ""
 var _warn_cooldown: float = 0.0
@@ -181,6 +185,21 @@ func assign_job(bid: int, btype: String) -> void:
 		return
 	job_building_id = bid
 	job_type = btype
+
+
+func export_resident_record() -> Dictionary:
+	return PopulationApi.make_resident_record(
+		resident_id,
+		villager_name,
+		trait_id,
+		affinity,
+		talent_id,
+		job_xp,
+		birth_day,
+		carry_type,
+		carry_amount,
+		str(State.keys()[int(state)])
+	)
 	_refresh_appearance()
 	_refresh_name_label()
 
@@ -366,6 +385,50 @@ func _update_carry_visual() -> void:
 			tool_overlay.visible = not is_hiding
 
 
+func _compute_lod_tier() -> String:
+	if controller == null:
+		return PopulationApi.LOD_L1_VISIBLE
+	var is_focused := false
+	if controller.pastoral_modal != null and controller.pastoral_modal.is_open():
+		is_focused = int(controller.pastoral_modal.selected_resident_id) == resident_id
+	if is_focused:
+		return PopulationApi.LOD_L0_FOCUSED
+	if controller.camera == null:
+		return PopulationApi.LOD_L1_VISIBLE
+	var cam: Camera2D = controller.camera
+	var vp_size: Vector2 = controller.get_viewport_rect().size
+	var hw: float = (vp_size.x * 0.5) / maxf(0.25, cam.zoom.x) + 120.0
+	var hh: float = (vp_size.y * 0.5) / maxf(0.25, cam.zoom.y) + 120.0
+	var in_view: bool = absf(position.x - cam.position.x) <= hw and absf(position.y - cam.position.y) <= hh
+	return PopulationApi.classify_lod_tier(false, in_view, true, false)
+
+
+func _has_emergency_interrupt() -> bool:
+	if is_sick or is_hiding:
+		return true
+	if state == State.FLEEING or state == State.HIDING or state == State.EXTINGUISHING or state == State.HEALING:
+		return true
+	if hunger < 42.0 or thirst < 42.0:
+		return true
+	return false
+
+
+func export_lod_handoff() -> Dictionary:
+	var cur_day: int = int(controller.total_days_survived) if controller != null else 1
+	var resv := {"job_building_id": job_building_id, "target_node_id": target_node_id, "target_building_id": target_building_id}
+	return PopulationApi.build_lod_handoff(
+		resident_id,
+		_lod_tier,
+		cur_day,
+		resv,
+		carry_type,
+		carry_amount,
+		str(State.keys()[int(state)]),
+		job_building_id,
+		_lod_accum_dt
+	)
+
+
 func _process(delta: float) -> void:
 	if controller == null or state == State.ON_EXPEDITION or is_dead:
 		return
@@ -378,10 +441,24 @@ func _process(delta: float) -> void:
 		if _hit_flash_timer <= 0.0 and sprite != null:
 			sprite.modulate = Color.WHITE
 
-	_tick_needs(sim_dt)
+	var next_tier: String = _compute_lod_tier()
+	_lod_tier = next_tier
+	var eff_dt: float = sim_dt
+	if next_tier == PopulationApi.LOD_L2_OFFSCREEN_TOWN and not _has_emergency_interrupt():
+		_lod_accum_dt += sim_dt
+		if _lod_accum_dt < PopulationApi.L2_INTERVAL_SEC:
+			return
+		eff_dt = _lod_accum_dt
+		_lod_accum_dt = 0.0
+	elif _lod_accum_dt > 0.0:
+		# Returning to L0/L1 or emergency interrupt: flush accumulated unsettled time exactly once.
+		eff_dt = sim_dt + _lod_accum_dt
+		_lod_accum_dt = 0.0
+
+	_tick_needs(eff_dt)
 	if is_dead:
 		return
-	_tick_ai(sim_dt)
+	_tick_ai(eff_dt)
 
 
 func _tick_needs(dt: float) -> void:
@@ -411,25 +488,21 @@ func _tick_needs(dt: float) -> void:
 
 	# Automatic eating when hungry
 	if hunger < 38.0:
-		if int(controller.resources.get("ration", 0)) >= 1:
-			controller.resources["ration"] -= 1
+		if controller._consume_resources({"ration": 1}):
 			hunger = minf(100.0, hunger + 72.0)
 			energy = minf(max_energy, energy + 14.0)
 			controller.adjust_morale(1.2)
-		elif int(controller.resources.get("food", 0)) >= 2:
-			controller.resources["food"] -= 2
+		elif controller._consume_resources({"food": 2}):
 			hunger = minf(100.0, hunger + 46.0)
 
 	# Automatic drinking when thirsty
 	if thirst < 38.0:
-		if int(controller.resources.get("water", 0)) >= 2:
-			controller.resources["water"] -= 2
+		if controller._consume_resources({"water": 2}):
 			thirst = minf(100.0, thirst + 64.0)
 
 	# Automatic dressing when clothing wears out
 	if clothing_need < 42.0:
-		if int(controller.resources.get("clothes", 0)) >= 1:
-			controller.resources["clothes"] -= 1
+		if controller._consume_resources({"clothes": 1}):
 			clothing_need = minf(100.0, clothing_need + 68.0)
 			controller.adjust_morale(1.0)
 
@@ -702,10 +775,12 @@ func _tick_ai(dt: float) -> void:
 				else:
 					_set_status("等待路通", Color(1.0, 0.78, 0.36))
 			else:
-				if carry_amount > 0 and not carry_type.is_empty():
-					controller.add_resource(carry_type, carry_amount, position)
+				var carry_box := {"type": carry_type, "amount": carry_amount}
 				carry_type = ""
 				carry_amount = 0
+				PopulationApi.deliver_carry(carry_box, controller.resources, controller.resource_cap, func(rtype: String, amt: int) -> void:
+					controller.add_resource(rtype, amt, position)
+				)
 				_clear_route_cache()
 				_update_carry_visual()
 				state = State.IDLE

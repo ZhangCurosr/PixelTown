@@ -48,6 +48,7 @@ const DiplomacyOps = preload("res://scripts/controller/diplomacy.gd")
 const CaveOps = preload("res://scripts/controller/cave.gd")
 const OutpostOps = preload("res://scripts/controller/outpost.gd")
 const SimClock = preload("res://core/clock/sim_clock.gd")
+const WorldScheduler = preload("res://core/scheduler/world_scheduler.gd")
 
 
 func _ready() -> void:
@@ -55,6 +56,7 @@ func _ready() -> void:
 		PillowfortGamepad.clear_controls()
 	world_renderer.controller = self
 	fx_root.controller = self
+	_init_world_scheduler()
 
 	_build_hud()
 
@@ -82,6 +84,34 @@ func _exit_tree() -> void:
 	if _unsub_auto_save.is_valid():
 		_unsub_auto_save.call()
 	PolicyOps.clear_policy_listeners(self)
+	if world_scheduler != null:
+		(world_scheduler as WorldScheduler).reset()
+
+
+func _init_world_scheduler() -> void:
+	if world_scheduler == null or not (world_scheduler is WorldScheduler):
+		world_scheduler = WorldScheduler.new()
+	var ws := world_scheduler as WorldScheduler
+	ws.reset()
+	ws.register_phase("calendar", func(s_dt: float) -> void: _tick_time_and_seasons(s_dt))
+	ws.register_phase("welfare", func(s_dt: float) -> void: _tick_happiness(s_dt))
+	ws.register_phase("taxes", func(s_dt: float) -> void: _tick_taxes(s_dt))
+	ws.register_phase("buildings", func(s_dt: float) -> void: _tick_buildings(s_dt))
+	ws.register_phase("research", func(s_dt: float) -> void: _tick_research(s_dt))
+	ws.register_phase("hero", func(s_dt: float) -> void: _tick_hero_and_abilities(s_dt))
+	ws.register_phase("projectiles", func(s_dt: float) -> void: _tick_projectiles(s_dt))
+	ws.register_phase("vfx", func(s_dt: float) -> void: _tick_vfx(s_dt))
+	ws.register_phase("expedition", func(s_dt: float) -> void: _tick_expedition(s_dt))
+	ws.register_phase("caravan", func(s_dt: float) -> void: _tick_caravan(s_dt))
+	ws.register_phase("events", func(s_dt: float) -> void: _tick_events(s_dt))
+	ws.register_phase("weather", func(s_dt: float) -> void: _tick_weather(s_dt))
+	ws.register_phase("animals", func(s_dt: float) -> void: _tick_town_animals(s_dt))
+
+
+func step_world_simulation(sim_dt: float, measure_perf: bool = false) -> Dictionary:
+	if world_scheduler == null or not (world_scheduler is WorldScheduler):
+		_init_world_scheduler()
+	return (world_scheduler as WorldScheduler).run_step(sim_dt, measure_perf)
 
 
 func get_town_center_pos() -> Vector2:
@@ -223,6 +253,10 @@ func _start_fresh_settlement() -> void:
 	_spawn_building("notice_board", Vector2i(2, 0), true)
 
 	people_state = {"next_id": 1, "assignments": []}
+	id_state = {"next_pet_id": 1}
+	runtime_id_state = {"next_runtime_node_id": 1}
+	daily_weather_id = "clear"
+	weather_history.clear()
 	festival_state = Festivals.make_season_state(year, season_index, day_in_season)
 	PolicyOps.init_fresh_policy(self)
 	family_state = Households.make_default_state()
@@ -231,6 +265,7 @@ func _start_fresh_settlement() -> void:
 	diplomacy_state = Diplomacy.make_default_state()
 	cave_state = CaveRun.make_default_state()
 	outpost_state = Outpost.make_default_state()
+	history_state.clear()
 	surfaces.clear()
 	bridges.clear()
 	next_bridge_id = 1
@@ -265,6 +300,8 @@ func _start_fresh_settlement() -> void:
 	_sync_rank_territory_radius()
 	_recalc_caps()
 	market_supply_shift.clear()
+	trade_records.clear()
+	market_quote_version = 1
 	_refresh_market_prices(false)
 	caravan_active = false
 	caravan_timer = 14.0
@@ -477,23 +514,25 @@ func _process(delta: float) -> void:
 		perf_gathering_usec = 0
 		perf_gathering_calls = 0
 
-	_handle_camera_keyboard(delta)
+	var chunks_us: int = 0
+	if not is_headless_sim:
+		_handle_camera_keyboard(delta)
 
-	var t_chunks0: int = Time.get_ticks_usec() if perf_on else 0
-	_chunk_check_timer += delta
-	if _chunk_check_timer >= 0.18:
-		_chunk_check_timer = 0.0
-		_ensure_chunks_around(camera.position, 2, 2)
-		_sync_visible_resource_chunks(false)
-	_process_pending_chunks(2)
-	var chunks_us: int = (Time.get_ticks_usec() - t_chunks0) if perf_on else 0
+		var t_chunks0: int = Time.get_ticks_usec() if perf_on else 0
+		_chunk_check_timer += delta
+		if _chunk_check_timer >= 0.18:
+			_chunk_check_timer = 0.0
+			_ensure_chunks_around(camera.position, 2, 2)
+			_sync_visible_resource_chunks(false)
+		_process_pending_chunks(2)
+		chunks_us = (Time.get_ticks_usec() - t_chunks0) if perf_on else 0
 
-	if _alert_hide_timer > 0.0:
-		_alert_hide_timer -= delta
-		if _alert_hide_timer <= 0.0 and alert_panel != null:
-			alert_panel.visible = false
-	if _inbox_flash_timer > 0.0:
-		_inbox_flash_timer = maxf(0.0, _inbox_flash_timer - delta)
+		if _alert_hide_timer > 0.0:
+			_alert_hide_timer -= delta
+			if _alert_hide_timer <= 0.0 and alert_panel != null:
+				alert_panel.visible = false
+		if _inbox_flash_timer > 0.0:
+			_inbox_flash_timer = maxf(0.0, _inbox_flash_timer - delta)
 
 	var cal_us: int = 0
 	var wel_us: int = 0
@@ -502,37 +541,22 @@ func _process(delta: float) -> void:
 	var other_us: int = 0
 	var sim_dt: float = SimClock.compute_sim_dt(delta, time_scale)
 	if sim_dt > 0.0:
-		var t_cal: int = Time.get_ticks_usec() if perf_on else 0
-		_tick_time_and_seasons(sim_dt)
+		var step_res: Dictionary = step_world_simulation(sim_dt, perf_on)
 		if perf_on:
-			cal_us = Time.get_ticks_usec() - t_cal
-		var t_wel: int = Time.get_ticks_usec() if perf_on else 0
-		_tick_happiness(sim_dt)
-		_tick_taxes(sim_dt)
-		if perf_on:
-			wel_us = Time.get_ticks_usec() - t_wel
-		var t_prod: int = Time.get_ticks_usec() if perf_on else 0
-		_tick_buildings(sim_dt)
-		if perf_on:
-			prod_us = Time.get_ticks_usec() - t_prod
-		var t_oth: int = Time.get_ticks_usec() if perf_on else 0
-		_tick_research(sim_dt)
-		_tick_hero_and_abilities(sim_dt)
-		_tick_projectiles(sim_dt)
-		_tick_vfx(sim_dt)
-		_tick_expedition(sim_dt)
-		_tick_caravan(sim_dt)
-		if perf_on:
-			other_us = Time.get_ticks_usec() - t_oth
-		var t_evt: int = Time.get_ticks_usec() if perf_on else 0
-		_tick_events(sim_dt)
-		if perf_on:
-			evt_us = Time.get_ticks_usec() - t_evt
-		var t_oth2: int = Time.get_ticks_usec() if perf_on else 0
-		_tick_weather(sim_dt)
-		_tick_town_animals(sim_dt)
-		if perf_on:
-			other_us += Time.get_ticks_usec() - t_oth2
+			var tmap: Dictionary = step_res.get("timings_us", {})
+			cal_us = int(tmap.get("calendar", 0))
+			wel_us = int(tmap.get("welfare", 0)) + int(tmap.get("taxes", 0))
+			prod_us = int(tmap.get("buildings", 0))
+			evt_us = int(tmap.get("events", 0))
+			other_us = (
+				int(tmap.get("research", 0)) + int(tmap.get("hero", 0))
+				+ int(tmap.get("projectiles", 0)) + int(tmap.get("vfx", 0))
+				+ int(tmap.get("expedition", 0)) + int(tmap.get("caravan", 0))
+				+ int(tmap.get("weather", 0)) + int(tmap.get("animals", 0))
+			)
+
+	if is_headless_sim:
+		return
 
 	if caravan_active and caravan_node != null and is_instance_valid(caravan_node):
 		caravan_node.position = caravan_world_pos + Vector2(0.0, sin(Time.get_ticks_msec() * 0.005) * 2.5)
@@ -1105,6 +1129,10 @@ func _init_weather_particles() -> void:
 
 func _tick_weather(dt: float) -> void:
 	WeatherOps._tick_weather(self, dt)
+
+
+func get_weather_snapshot() -> Dictionary:
+	return WeatherOps.get_weather_snapshot(self)
 
 
 func _build_save_dict() -> Dictionary:

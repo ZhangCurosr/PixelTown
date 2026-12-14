@@ -3,6 +3,7 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const IdAllocator = preload("res://core/identity/id_allocator.gd")
 
 
 # ============================================================================
@@ -344,14 +345,16 @@ static func _apply_family_child_accept(scene: TownScene, payload: Dictionary) ->
 	var ra: int = int(payload.get("rid_a", 0))
 	var rb: int = int(payload.get("rid_b", 0))
 	var pk: String = Households.pair_key(ra, rb)
-	var child_rid: int = int(scene.people_state.get("next_id", 1))
+	var child_rid: int = IdAllocator.allocate_resident_id(scene.people_state)
 	var va: Node2D = scene.get_villager_by_resident_id(ra)
 	var vb: Node2D = scene.get_villager_by_resident_id(rb)
 	var ta: String = str(va.talent_id) if va != null else ""
 	var tb: String = str(vb.talent_id) if vb != null else ""
 	var inherited_talent: String = Households.pick_inherited_talent(child_rid, ra, ta, rb, tb, scene.world_seed)
 	var cname: String = _pick_child_name(scene, child_rid)
-	var spawn_pos: Vector2 = scene.get_town_center_pos() + Vector2(randf_range(-42.0, 42.0), randf_range(24.0, 56.0))
+	var dx: float = scene.rng_streams.randf_range_stream("residents", -42.0, 42.0) if scene.rng_streams != null else randf_range(-42.0, 42.0)
+	var dy: float = scene.rng_streams.randf_range_stream("residents", 24.0, 56.0) if scene.rng_streams != null else randf_range(24.0, 56.0)
+	var spawn_pos: Vector2 = scene.get_town_center_pos() + Vector2(dx, dy)
 	var cnode: Node2D = scene._spawn_villager(cname, spawn_pos, "", 20, child_rid, inherited_talent, {}, scene.total_days_survived)
 
 	var parents_map: Dictionary = scene.family_state.get("parents", {})

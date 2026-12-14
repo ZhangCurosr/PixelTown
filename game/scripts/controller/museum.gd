@@ -3,6 +3,7 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const HistoryApi = preload("res://modules/history/history_api.gd")
 
 
 # ============================================================================
@@ -73,6 +74,7 @@ static func donate_collectible(scene: TownScene, item_id: String) -> Dictionary:
 		return res
 	var cname: String = str((CollectionCatalog.ITEMS[item_id] as Dictionary)["name"])
 	res["message"] = "已将【%s】永久捐入博物展柜！" % cname
+	HistoryApi.record_discovery(scene.history_state, "museum_donate", item_id, scene.total_days_survived, "博物捐赠：%s" % cname, item_id)
 	if scene.pastoral_modal != null and scene.pastoral_modal.is_open():
 		scene.pastoral_modal.refresh()
 	scene._save_checkpoint()

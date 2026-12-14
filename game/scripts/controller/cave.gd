@@ -3,6 +3,7 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const HistoryApi = preload("res://modules/history/history_api.gd")
 
 
 # ============================================================================
@@ -97,6 +98,9 @@ static func claim_cave_pending(scene: TownScene) -> Dictionary:
 		var camt: int = int(pcol[ck])
 		if camt > 0:
 			scene.grant_collectible(str(ck), camt)
+	var run_id_claim: int = int(pc.get("run_id", scene.cave_state.get("last_run_id", 0)))
+	var lm_id_claim: String = str(pc.get("landmark_id", ""))
+	HistoryApi.record_discovery(scene.history_state, "cave_claim", "%s#%d" % [lm_id_claim, run_id_claim], scene.total_days_survived, "矿洞探险结清：%s" % lm_id_claim)
 	scene.cave_state["pending_claim"] = {}
 	scene._refresh_hud()
 	scene._save_checkpoint()

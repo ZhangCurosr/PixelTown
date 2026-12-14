@@ -73,6 +73,7 @@ const PolicyApi = preload("res://modules/governance/policy_api.gd")
 const PersistenceOps = preload("res://scripts/controller/persistence.gd")
 const PolicyOps = preload("res://scripts/controller/policy.gd")
 const GameCommands = preload("res://app/game_commands.gd")
+const EconomyApi = preload("res://modules/economy/economy_api.gd")
 
 
 func _run_arch06_headless_api_tests() -> void:
@@ -682,6 +683,8 @@ func _run_all() -> void:
 	_assert_eq("09D_schol_order_unchanged_100", int(s_m["order_gold"]), 100)
 	_assert_approx("09D_schol_research_115x", float(s_m["res_dt"]) / float(b_m["res_dt"]), 1.15, 0.002)
 
+	await _run_arch21_trade_tests(packed)
+
 	GameData.pending_load_save = false
 	GameData.cached_save_data = {}
 
@@ -691,3 +694,94 @@ func _run_all() -> void:
 	else:
 		print("TESTS_FAILED_COUNT=%d" % _failures.size())
 		get_tree().quit(1)
+
+
+func _run_arch21_trade_tests(packed: PackedScene) -> void:
+	# 1. Headless pure rule tests: quote validity, rounding, full warehouse guard, buy & sell
+	var idef := {"unit_qty": 5, "base_buy": 15, "base_sell": 9}
+	var q_pure: Dictionary = EconomyApi.get_market_quote("wood", idef, 1.15, 1, 5, 3)
+	_assert_eq("ARCH21_rule_quote_buy_round_17", int(q_pure["buy_price"]), 17)
+	_assert_eq("ARCH21_rule_quote_sell_round_10", int(q_pure["sell_price"]), 10)
+	_assert_eq("ARCH21_rule_quote_valid_day_5", int(q_pure["valid_until_day"]), 5)
+
+	var p_inv := {"gold": 100, "wood": 20}
+	var p_mults := {"wood": 1.15}
+	var p_shift := {"wood": 0.0}
+	var r_exp: Dictionary = EconomyApi.buy_item(p_inv, 100, p_mults, p_shift, "wood", q_pure, 6, 3)
+	_assert_eq("ARCH21_rule_expired_quote_rejected", bool(r_exp["ok"]), false)
+	_assert_eq("ARCH21_rule_expired_gold_intact", int(p_inv["gold"]), 100)
+
+	var r_full: Dictionary = EconomyApi.buy_item({"gold": 100, "wood": 50}, 50, p_mults, p_shift, "wood", q_pure, 5, 3)
+	_assert_eq("ARCH21_rule_full_warehouse_rejected", bool(r_full["ok"]), false)
+	_assert_eq("ARCH21_rule_full_reason", str(r_full["reason"]), "warehouse_full")
+
+	var r_buy: Dictionary = EconomyApi.buy_item(p_inv, 100, p_mults, p_shift, "wood", q_pure, 5, 3)
+	_assert_eq("ARCH21_rule_buy_ok", bool(r_buy["ok"]), true)
+	_assert_eq("ARCH21_rule_buy_gold_83", int(p_inv["gold"]), 83)
+	_assert_eq("ARCH21_rule_buy_wood_25", int(p_inv["wood"]), 25)
+	var r_sell: Dictionary = EconomyApi.sell_item(p_inv, p_mults, p_shift, "wood", q_pure, 5, 3)
+	_assert_eq("ARCH21_rule_sell_ok", bool(r_sell["ok"]), true)
+	_assert_eq("ARCH21_rule_sell_gold_93", int(p_inv["gold"]), 93)
+	_assert_eq("ARCH21_rule_sell_wood_20", int(p_inv["wood"]), 20)
+
+	# 2. Real scene: rounding, buy/sell sample, full warehouse, depart preserves records/extensions, double click & reload
+	var c: Node = _make_ctrl(packed)
+	c.noble_rank_index = 1
+	c.dispatch_choose_policy("test", "arch21_comm", "commerce", "commit")
+	_assert_eq("ARCH21_scene_comm_round_101", c.get_policy_caravan_gold(101), 116)
+	c.resources["gold"] = 300
+	c.resources["wood"] = 20
+	c.save_extensions["custom_tag"] = "keep_me"
+
+	# Real buy & sell sample in main scene
+	var q_wood: Dictionary = c.get_market_quote("wood")
+	var g_b0: int = int(c.resources["gold"])
+	var w_b0: int = int(c.resources["wood"])
+	_assert_eq("ARCH21_scene_real_buy_ok", c.market_buy_item("wood"), true)
+	_assert_eq("ARCH21_scene_real_buy_gold", int(c.resources["gold"]), g_b0 - int(q_wood["buy_price"]))
+	_assert_eq("ARCH21_scene_real_buy_wood", int(c.resources["wood"]), w_b0 + int(q_wood["unit_qty"]))
+	var q_wood_after: Dictionary = c.get_market_quote("wood")
+	_assert_eq("ARCH21_scene_real_sell_ok", c.market_sell_item("wood"), true)
+	_assert_eq("ARCH21_scene_real_sell_gold", int(c.resources["gold"]), g_b0 - int(q_wood["buy_price"]) + int(q_wood_after["sell_price"]))
+	_assert_eq("ARCH21_scene_real_sell_wood", int(c.resources["wood"]), w_b0)
+	_assert_eq("ARCH21_scene_trade_records_2", c.trade_records.size(), 2)
+
+	# Full warehouse buy fails without spending gold
+	c.resources["wood"] = c.resource_cap
+	var g_full_pre: int = int(c.resources["gold"])
+	_assert_eq("ARCH21_scene_full_buy_rejected", c.market_buy_item("wood"), false)
+	_assert_eq("ARCH21_scene_full_buy_gold_intact", int(c.resources["gold"]), g_full_pre)
+
+	# Caravan order preview -> caravan departs -> completion rejected AND trade_records + save_extensions intact!
+	c._spawn_caravan_visit()
+	c.caravan_orders.clear()
+	c.caravan_orders.append({"id": 701, "template_id": "t_wood", "title": "木料急单", "desc": "", "req": {"wood": 10}, "reward_gold": 100, "reward_prestige": 15, "completed": false})
+	c.caravan_market_modal.open(0)
+	c._depart_caravan_visit()
+	_assert_eq("ARCH21_depart_blocks_order", c.complete_caravan_order(701), false)
+	_assert_eq("ARCH21_depart_keeps_trade_records", c.trade_records.size(), 2)
+	_assert_eq("ARCH21_depart_keeps_save_extensions", str(c.save_extensions.get("custom_tag", "")), "keep_me")
+	c.caravan_market_modal.close()
+
+	# Respawn caravan -> double-click same order completes once -> save & reload -> click again rejected
+	c._spawn_caravan_visit()
+	c.caravan_orders.clear()
+	c.caravan_orders.append({"id": 702, "template_id": "t_food", "title": "粮食订单", "desc": "", "req": {"food": 5}, "reward_gold": 100, "reward_prestige": 20, "completed": false})
+	c.resources["food"] = 50
+	var g_ord_pre: int = int(c.resources["gold"])
+	_assert_eq("ARCH21_order_first_click_ok", c.complete_caravan_order(702), true)
+	_assert_eq("ARCH21_order_double_click_rejected", c.complete_caravan_order(702), false)
+	_assert_eq("ARCH21_order_paid_once_115", int(c.resources["gold"]) - g_ord_pre, 115)
+	_assert_eq("ARCH21_order_records_3", c.trade_records.size(), 3)
+
+	var save21: Dictionary = JSON.parse_string(JSON.stringify(c._build_save_dict())) as Dictionary
+	c.queue_free()
+	await get_tree().process_frame
+
+	var c_rel: Node = _make_ctrl(packed, save21)
+	var g_rel_pre: int = int(c_rel.resources["gold"])
+	_assert_eq("ARCH21_reload_completed_order_rejected", c_rel.complete_caravan_order(702), false)
+	_assert_eq("ARCH21_reload_gold_intact", int(c_rel.resources["gold"]), g_rel_pre)
+	_assert_eq("ARCH21_reload_trade_records_3", c_rel.trade_records.size(), 3)
+	c_rel.queue_free()
+	await get_tree().process_frame

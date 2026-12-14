@@ -260,8 +260,7 @@ static func _on_inspector_action(scene: TownScene) -> void:
 		return
 	var b: Dictionary = scene.buildings[scene.selected_building_id]
 	if bool(b["on_fire"]):
-		if int(scene.resources["water"]) >= 5:
-			scene.resources["water"] -= 5
+		if scene._consume_resources({"water": 5}):
 			scene.extinguish_building(scene.selected_building_id, false)
 		else:
 			scene.show_alert("水源不足（需要 5 水源）！", Color(1.0, 0.45, 0.3), 2.5)

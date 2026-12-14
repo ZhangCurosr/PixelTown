@@ -3,6 +3,8 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const ExplorationApi = preload("res://modules/exploration/exploration_api.gd")
+const HistoryApi = preload("res://modules/history/history_api.gd")
 
 
 # --- Landmarks & Frontier Ruins (05-A..05-E) ---
@@ -330,6 +332,7 @@ static func resolve_landmark_action(scene: TownScene, landmark_id: String, actio
 			scene._flush_queued_diplomacy_letters(scene.total_days_survived)
 
 	_apply_landmark_visual_style(scene, lm)
+	HistoryApi.record_discovery(scene.history_state, "landmark", "%s:%s" % [landmark_id, new_outcome], scene.total_days_survived, Landmarks.get_display_name(str(lm["type"]), new_outcome))
 	if scene.world_renderer != null:
 		scene.world_renderer.queue_redraw()
 	scene._refresh_hud()
@@ -355,30 +358,15 @@ static func claim_landmark_rewards(scene: TownScene, landmark_id: String) -> Dic
 	var pending_r: Dictionary = lm.get("pending_rewards", {})
 	if not (pending_r is Dictionary) or pending_r.is_empty():
 		return {}
-	var claimed: Dictionary = {}
-	for rk in pending_r.keys().duplicate():
-		var rkey: String = str(rk)
-		var amt: int = int(pending_r[rk])
-		if amt <= 0:
-			pending_r.erase(rk)
-			continue
-		if rkey == "gold" or rkey == "blueprint":
-			scene.add_resource(rkey, amt, lm["world_pos"])
-			claimed[rkey] = amt
-			pending_r.erase(rk)
-		else:
-			var cur: int = int(scene.resources.get(rkey, 0))
-			var space: int = maxi(0, scene.resource_cap - cur)
-			if space > 0:
-				var give: int = mini(amt, space)
-				scene.add_resource(rkey, give, lm["world_pos"])
-				claimed[rkey] = give
-				if amt - give > 0:
-					pending_r[rkey] = amt - give
-				else:
-					pending_r.erase(rk)
+	var res: Dictionary = ExplorationApi.claim_pending_rewards(pending_r, scene.resources, scene.resource_cap)
+	var claimed: Dictionary = res.get("claimed", {})
 	lm["pending_rewards"] = pending_r
 	if not claimed.is_empty():
+		var parts: Array[String] = []
+		for rk in claimed.keys():
+			parts.append("+%d%s" % [int(claimed[rk]), GameData.get_resource_name(str(rk))])
+		scene._spawn_floating_text(" ".join(parts), lm["world_pos"], Color(0.68, 0.96, 0.72))
+		HistoryApi.record_discovery(scene.history_state, "landmark_claim", landmark_id, scene.total_days_survived, "领取遗迹待领奖励：%s" % landmark_id)
 		scene._refresh_hud()
 		scene._save_checkpoint()
 	return claimed

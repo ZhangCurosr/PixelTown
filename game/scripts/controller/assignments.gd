@@ -132,7 +132,7 @@ static func production_info(scene: TownScene, bid: int, worker: Node2D) -> Dicti
 	var pol_mult: float = scene.get_policy_prod_mult(btype)
 	var is_manual: bool = get_building_assignment_resident_id(scene, bid) > 0
 	if worker == null:
-		return {"mult": nb_mult * pol_mult, "worker": null, "on_duty": false, "reason": "空岗", "talent_name": "", "talent_bonus": 0.0, "mastery_title": "", "mastery_bonus": 0.0, "batches": 0, "is_manual": is_manual, "neighborhood_mult": nb_mult, "policy_mult": pol_mult}
+		return {"mult": nb_mult * pol_mult, "worker": null, "on_duty": false, "reason": "空岗", "talent_name": "", "talent_bonus": 0.0, "mastery_title": "", "mastery_bonus": 0.0, "batches": 0, "is_manual": is_manual, "worker_mult": 1.0, "neighborhood_mult": nb_mult, "policy_mult": pol_mult}
 
 	var duty: Dictionary = get_worker_duty_status(worker)
 	var on_duty: bool = bool(duty["on_duty"])
@@ -155,6 +155,7 @@ static func production_info(scene: TownScene, bid: int, worker: Node2D) -> Dicti
 		"mastery_bonus": float(minfo["bonus"]),
 		"batches": batches,
 		"is_manual": is_manual,
+		"worker_mult": worker_mult,
 		"neighborhood_mult": nb_mult,
 		"policy_mult": pol_mult,
 	}

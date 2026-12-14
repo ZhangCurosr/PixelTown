@@ -3,18 +3,15 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const IdAllocator = preload("res://core/identity/id_allocator.gd")
 
 
 static func _spawn_villager(scene: TownScene, vname: String, pos: Vector2, trait_id: String = "", init_affinity: int = 0, p_resident_id: int = 0, p_talent_id: String = "", p_job_xp: Dictionary = {}, p_birth_day: int = -1) -> Node2D:
-	var rid: int = p_resident_id
-	if rid <= 0:
-		rid = int(scene.people_state.get("next_id", 1))
-		scene.people_state["next_id"] = rid + 1
-	else:
-		scene.people_state["next_id"] = maxi(int(scene.people_state.get("next_id", 1)), rid + 1)
+	var rid: int = IdAllocator.allocate_resident_id(scene.people_state, p_resident_id)
 	var chosen_talent: String = p_talent_id if ProfessionRules.TALENTS.has(p_talent_id) else ProfessionRules.roll_talent(scene.world_seed, rid)
 	var v: Node2D = scene.VILLAGER_SCENE.instantiate()
 	v.appearance_variant = scene.villagers.size()
+	v.set_meta("runtime_node_id", IdAllocator.allocate_runtime_node_id(scene.runtime_id_state))
 	scene.entities_root.add_child(v)
 	v.setup(scene, vname, pos, trait_id, init_affinity, rid, chosen_talent, p_job_xp, p_birth_day)
 	scene.villagers.append(v)

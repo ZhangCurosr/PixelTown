@@ -3,6 +3,8 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const ExplorationApi = preload("res://modules/exploration/exploration_api.gd")
+const HistoryApi = preload("res://modules/history/history_api.gd")
 
 
 # --- Expeditions ---
@@ -18,6 +20,7 @@ static func _launch_expedition(scene: TownScene, exp_def: Dictionary) -> void:
 		return
 
 	var sent_indices: Array[int] = []
+	var sent_rids: Array[int] = []
 	for idx in range(scene.villagers.size()):
 		if sent_indices.size() >= 2:
 			break
@@ -25,6 +28,8 @@ static func _launch_expedition(scene: TownScene, exp_def: Dictionary) -> void:
 		if is_instance_valid(v) and not v.is_child() and v.state != v.State.ON_EXPEDITION:
 			v.send_on_expedition()
 			sent_indices.append(idx)
+			if int(v.resident_id) > 0:
+				sent_rids.append(int(v.resident_id))
 
 	var hero_b := scene.get_hero_expedition_bonuses()
 	var eff_dur := maxf(8.0, float(exp_def["duration"]) / float(hero_b["speed_mult"]))
@@ -42,6 +47,7 @@ static func _launch_expedition(scene: TownScene, exp_def: Dictionary) -> void:
 		"risk": risk_str,
 		"time_left": eff_dur,
 		"duration": eff_dur,
+		"resident_ids": sent_rids,
 		"villager_indices": sent_indices,
 		"rewards": exp_def["rewards"],
 		"villager_chance": clampf(float(exp_def["villager_chance"]) + float(hero_b["villager_bonus"]), 0.0, 0.98),
@@ -82,9 +88,17 @@ static func _complete_expedition(scene: TownScene) -> void:
 	var final_mult := loot_mult if full_success else (loot_mult * 0.65)
 	var spawn_pos := scene.get_nearest_building_pos("expedition_guild", scene.get_town_center_pos())
 
-	for idx in scene.active_expedition["villager_indices"]:
+	var returned_rids: Dictionary = {}
+	for rid in ExplorationApi.resolve_participant_rids(scene.active_expedition):
+		var vnode: Node2D = scene.get_villager_by_resident_id(rid)
+		if vnode != null and is_instance_valid(vnode):
+			vnode.return_from_expedition(spawn_pos)
+			returned_rids[rid] = true
+	for idx in scene.active_expedition.get("villager_indices", []):
 		if idx >= 0 and idx < scene.villagers.size() and is_instance_valid(scene.villagers[idx]):
-			scene.villagers[idx].return_from_expedition(spawn_pos)
+			var lv: Node2D = scene.villagers[idx]
+			if not returned_rids.has(int(lv.resident_id)):
+				lv.return_from_expedition(spawn_pos)
 
 	var reward_parts: Array[String] = []
 	for k in rewards.keys():
@@ -102,7 +116,9 @@ static func _complete_expedition(scene: TownScene) -> void:
 	scene.award_combat_xp(exp_hero_xp, exp_guard_xp, spawn_pos)
 	reward_parts.append("英雄+%d经验" % exp_hero_xp)
 
+	var exp_id_done: String = str(scene.active_expedition.get("id", "expedition"))
 	scene.expeditions_completed += 1
+	HistoryApi.record_discovery(scene.history_state, "expedition", "%s#%d" % [exp_id_done, scene.expeditions_completed], scene.total_days_survived, "远征归来：%s" % exp_name)
 	scene.active_expedition.clear()
 	SfxManager.play_sfx("celebrate")
 	if full_success:

@@ -9,6 +9,8 @@ extends Node
 var _failures: Array[String] = []
 var _capture_dir: String = ""
 
+const ContentRegistry = preload("res://content/content_registry.gd")
+
 
 func _assert_eq(label: String, actual: Variant, expected: Variant) -> void:
 	if actual == expected:
@@ -187,6 +189,8 @@ func _run_all() -> void:
 			img_rel.save_png(_capture_dir.path_join("04d_grid_reloaded.png"))
 
 	ctrl2.queue_free()
+	await get_tree().process_frame
+	await _run_arch24_registry_tests(packed)
 	GameData.pending_load_save = false
 	GameData.cached_save_data = {}
 
@@ -196,3 +200,100 @@ func _run_all() -> void:
 	else:
 		print("TESTS_FAILED_COUNT=%d" % _failures.size())
 		get_tree().quit(1)
+
+
+func _run_arch24_registry_tests(packed: PackedScene) -> void:
+	# 1. Built-in static catalog validates with 0 errors and keeps legacy building IDs intact
+	var base: Dictionary = ContentRegistry.build_base_bundle()
+	var base_val: Dictionary = ContentRegistry.validate_bundle(base)
+	_assert_eq("ARCH24_builtin_catalog_ok", bool(base_val["ok"]), true)
+	for legacy_id in ["campfire", "warehouse", "house", "farm", "windmill", "bakery"]:
+		_assert_eq("ARCH24_legacy_id_kept_%s" % legacy_id, GameData.BUILDINGS.has(legacy_id), true)
+
+	# 2. Fault injections: duplicate_id, missing_sprite, missing_recipe_ref, negative_duration (with file & field)
+	var b_dup: Dictionary = base.duplicate(true)
+	(b_dup["buildings"] as Array).append({"id": "house", "name": "重复小屋", "sprite": "res://assets/sprites/bld_house.png", "_source_file": "test_pack_dup.json"})
+	var r_dup: Dictionary = ContentRegistry.validate_bundle(b_dup)
+	_assert_eq("ARCH24_dup_rejected", bool(r_dup["ok"]), false)
+	var dup_err: Dictionary = (r_dup["errors"] as Array)[0]
+	_assert_eq("ARCH24_dup_code", str(dup_err["code"]), "duplicate_id")
+	_assert_eq("ARCH24_dup_file", str(dup_err["file"]), "test_pack_dup.json")
+	_assert_eq("ARCH24_dup_field", str(dup_err["field"]), "id")
+
+	var b_spr: Dictionary = base.duplicate(true)
+	(b_spr["buildings"] as Array).append({"id": "bad_bld", "name": "缺图建筑", "sprite": "res://assets/sprites/not_exist_999.png", "_source_file": "test_pack_spr.json"})
+	var r_spr: Dictionary = ContentRegistry.validate_bundle(b_spr)
+	_assert_eq("ARCH24_missing_sprite_rejected", bool(r_spr["ok"]), false)
+	var spr_err: Dictionary = (r_spr["errors"] as Array)[0]
+	_assert_eq("ARCH24_spr_code", str(spr_err["code"]), "missing_sprite")
+	_assert_eq("ARCH24_spr_file", str(spr_err["file"]), "test_pack_spr.json")
+	_assert_eq("ARCH24_spr_field", str(spr_err["field"]), "sprite")
+
+	var b_rec: Dictionary = base.duplicate(true)
+	(b_rec["recipes"] as Array).append({"id": "bad_rec", "building_id": "windmill", "inputs": {"ghost_grain": 2}, "output": "flour", "duration": 5.0, "_source_file": "test_pack_rec.json"})
+	var r_rec: Dictionary = ContentRegistry.validate_bundle(b_rec)
+	_assert_eq("ARCH24_broken_recipe_rejected", bool(r_rec["ok"]), false)
+	var rec_err: Dictionary = (r_rec["errors"] as Array)[0]
+	_assert_eq("ARCH24_rec_code", str(rec_err["code"]), "missing_recipe_ref")
+	_assert_eq("ARCH24_rec_file", str(rec_err["file"]), "test_pack_rec.json")
+	_assert_eq("ARCH24_rec_field", str(rec_err["field"]), "inputs.ghost_grain")
+
+	var b_dur: Dictionary = base.duplicate(true)
+	(b_dur["recipes"] as Array).append({"id": "bad_dur", "building_id": "windmill", "inputs": {"food": 2}, "output": "flour", "duration": -3.0, "_source_file": "test_pack_dur.json"})
+	var r_dur: Dictionary = ContentRegistry.validate_bundle(b_dur)
+	_assert_eq("ARCH24_neg_duration_rejected", bool(r_dur["ok"]), false)
+	var dur_err: Dictionary = (r_dur["errors"] as Array)[0]
+	_assert_eq("ARCH24_dur_code", str(dur_err["code"]), "negative_duration")
+	_assert_eq("ARCH24_dur_file", str(dur_err["file"]), "test_pack_dur.json")
+	_assert_eq("ARCH24_dur_field", str(dur_err["field"]), "duration")
+
+	# 3. Register valid test-pack crop following existing rules -> display, plant, harvest, save/reload
+	GameData.reset_custom_crops()
+	var reg_res: Dictionary = GameData.register_crop_def({
+		"id": "test_paddy_rice",
+		"name": "测试水稻",
+		"seasons": [0, 1],
+		"season_label": "春·夏",
+		"icon": "res://assets/sprites/icon_crop_wheat.png",
+		"color": Color(0.92, 0.90, 0.35, 1.0),
+		"food_mult": 1.10,
+		"crop_yield": 3,
+		"sell_gold": 6,
+		"bonus_res": "",
+		"bonus_amt": 0,
+		"desc": "沿用既有作物规则的登记水稻。",
+	}, "test_pack_rice.json")
+	_assert_eq("ARCH24_register_crop_ok", bool(reg_res["ok"]), true)
+	_assert_eq("ARCH24_crop_display_name", GameData.get_item_name("test_paddy_rice"), "测试水稻")
+	_assert_true("ARCH24_crop_display_icon", GameData.get_item_icon("test_paddy_rice") != null)
+
+	GameData.pending_load_save = false
+	GameData.cached_save_data = {}
+	var c1: Node = packed.instantiate()
+	add_child(c1)
+	c1.time_scale = 0.0
+	c1.season_index = 0
+	var f_bid: int = c1._spawn_building("farm", Vector2i(3, 2), true)
+	c1.set_farm_crop(f_bid, "test_paddy_rice", true)
+	_assert_eq("ARCH24_crop_planted", str(c1.buildings[f_bid]["crop_id"]), "test_paddy_rice")
+	c1.buildings[f_bid]["prod_timer"] = 5.95
+	c1._tick_buildings(1.0)
+	_assert_true("ARCH24_crop_harvested", int(c1.specialty_crops.get("test_paddy_rice", 0)) > 0, "yield=%d" % int(c1.specialty_crops.get("test_paddy_rice", 0)))
+	var h_qty: int = int(c1.specialty_crops.get("test_paddy_rice", 0))
+
+	var s24: Dictionary = JSON.parse_string(JSON.stringify(c1._build_save_dict())) as Dictionary
+	c1.queue_free()
+	await get_tree().process_frame
+
+	GameData.cached_save_data = s24
+	GameData.pending_load_save = true
+	var c2: Node = packed.instantiate()
+	add_child(c2)
+	c2.time_scale = 0.0
+	var rel_fbid: int = c2._find_building_by_cell_and_type(Vector2i(3, 2), "farm")
+	_assert_eq("ARCH24_reload_farm_crop", str(c2.buildings[rel_fbid]["crop_id"]), "test_paddy_rice")
+	_assert_eq("ARCH24_reload_crop_count", int(c2.specialty_crops.get("test_paddy_rice", 0)), h_qty)
+	_assert_true("ARCH24_reload_legacy_campfire", not c2.get_buildings_of_type("campfire").is_empty())
+	c2.queue_free()
+	await get_tree().process_frame
+	GameData.reset_custom_crops()

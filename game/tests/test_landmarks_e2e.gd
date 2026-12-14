@@ -9,6 +9,10 @@ extends Node
 var _failures: Array[String] = []
 var _capture_dir: String = ""
 
+const GeographyApi = preload("res://modules/geography/geography_api.gd")
+const ExplorationApi = preload("res://modules/exploration/exploration_api.gd")
+const HistoryApi = preload("res://modules/history/history_api.gd")
+
 
 func _assert_eq(label: String, actual: Variant, expected: Variant) -> void:
 	if actual == expected:
@@ -369,6 +373,9 @@ func _run_all() -> void:
 	var leg_fv_cell := Vector2i(int(c_leg_load.first_village_info["cx"]), int(c_leg_load.first_village_info["cy"]))
 	_assert_true("05E_legacy_fv_not_on_road", leg_fv_cell != road_cell)
 	c_leg_load.queue_free()
+	await get_tree().process_frame
+	await _run_arch19_geography_tests(packed)
+	await _run_arch22_exploration_history_tests(packed)
 
 	GameData.pending_load_save = false
 	GameData.cached_save_data = {}
@@ -379,3 +386,165 @@ func _run_all() -> void:
 	else:
 		print("TESTS_FAILED_COUNT=%d" % _failures.size())
 		get_tree().quit(1)
+
+
+func _run_arch19_geography_tests(packed: PackedScene) -> void:
+	# 1. Pure GeographyApi negative, origin, and chunk-seam coordinate & chunk checks
+	var cs: int = GameData.CHUNK_SIZE
+	var ts: float = float(GameData.TILE_SIZE)
+	var cells := [Vector2i(-1, -1), Vector2i(0, 0), Vector2i(cs - 1, cs)]
+	for cell in cells:
+		var w: Vector2 = GeographyApi.cell_to_world(cell, ts)
+		_assert_eq("ARCH19_coord_rt_%d_%d" % [cell.x, cell.y], GeographyApi.world_to_cell(w, ts), cell)
+	_assert_eq("ARCH19_neg_chunk", GeographyApi.cell_to_chunk(Vector2i(-1, -1), cs), Vector2i(-1, -1))
+	_assert_eq("ARCH19_neg_local", GeographyApi.local_in_chunk(Vector2i(-1, -1), cs), Vector2i(cs - 1, cs - 1))
+	_assert_eq("ARCH19_seam_chunk", GeographyApi.cell_to_chunk(Vector2i(cs - 1, cs), cs), Vector2i(0, 1))
+
+	var gctx: Dictionary = GeographyApi.create_terrain_context(334455)
+	var t_chunk_0: PackedInt32Array = GeographyApi.generate_chunk_tiles(gctx, Vector2i(0, 0), cs)
+	var t_chunk_neg: PackedInt32Array = GeographyApi.generate_chunk_tiles(gctx, Vector2i(-1, -1), cs)
+	_assert_eq("ARCH19_tile_origin_matches", int(t_chunk_0[0]), GeographyApi.compute_terrain_type(gctx, Vector2i(0, 0)))
+	_assert_eq("ARCH19_tile_neg_matches", int(t_chunk_neg[(cs - 1) * cs + (cs - 1)]), GeographyApi.compute_terrain_type(gctx, Vector2i(-1, -1)))
+
+	# 2. Real scene: zoom, pan out 2 rings, invalidate render cache, pan back -> terrain/harvested/bridge/landmark invariant
+	var c: Node = _make_empty_ctrl(packed)
+	c.time_scale = 0.0
+	var t_neg_b: int = int(c.get_terrain_at(Vector2i(-1, -1)))
+	var t_org_b: int = int(c.get_terrain_at(Vector2i(0, 0)))
+	var t_seam_b: int = int(c.get_terrain_at(Vector2i(cs - 1, cs)))
+
+	var target_rid: int = -1
+	for rid_v in c.resource_nodes.keys():
+		var rn: Dictionary = c.resource_nodes[rid_v]
+		if int(rn.get("amount", 0)) >= 10:
+			target_rid = int(rid_v)
+			break
+	_assert_true("ARCH19_found_resource_node", target_rid != -1, "rid=%d" % target_rid)
+	var amt_before: int = int(c.resource_nodes[target_rid]["amount"])
+	c.harvest_resource_node(target_rid, 4)
+	var amt_after: int = int(c.resource_nodes[target_rid]["amount"])
+	_assert_eq("ARCH19_harvested_minus_4", amt_after, amt_before - 4)
+
+	# Register a synthetic bridge state & capture landmark id
+	var br_cell := Vector2i(10, 10)
+	c.bridges[br_cell] = {"id": 999, "cell": br_cell, "world_pos": c._cell_to_world(br_cell)}
+	var lm_id_0: String = str(c.first_village_info.get("id", ""))
+	_assert_true("ARCH19_has_landmark_id", not lm_id_0.is_empty(), lm_id_0)
+
+	var nodes_home: int = c.entities_root.get_child_count()
+	var mem_home: int = OS.get_static_memory_usage()
+
+	# Zoom out & in, pan away 2+ chunk rings, invalidate visual caches
+	c.camera.zoom = Vector2(0.6, 0.6)
+	c._sync_visible_resource_chunks(true)
+	c.camera.position = Vector2(7200.0, 7200.0)
+	c._sync_visible_resource_chunks(true)
+	await get_tree().process_frame
+	var nodes_away: int = c.entities_root.get_child_count()
+	var mem_away: int = OS.get_static_memory_usage()
+	c.world_renderer.invalidate_render_caches()
+	await get_tree().process_frame
+
+	# Pan back to origin
+	c.camera.zoom = Vector2(1.0, 1.0)
+	c.camera.position = c.get_town_center_pos()
+	c._sync_visible_resource_chunks(true)
+	await get_tree().process_frame
+	var nodes_back: int = c.entities_root.get_child_count()
+	var mem_back: int = OS.get_static_memory_usage()
+	print("ARCH19_NODES_MEM | nodes_home=%d away=%d back=%d | mem_home=%d away=%d back=%d" % [nodes_home, nodes_away, nodes_back, mem_home, mem_away, mem_back])
+
+	_assert_eq("ARCH19_terrain_neg_invariant", int(c.get_terrain_at(Vector2i(-1, -1))), t_neg_b)
+	_assert_eq("ARCH19_terrain_org_invariant", int(c.get_terrain_at(Vector2i(0, 0))), t_org_b)
+	_assert_eq("ARCH19_terrain_seam_invariant", int(c.get_terrain_at(Vector2i(cs - 1, cs))), t_seam_b)
+	_assert_eq("ARCH19_harvested_amt_preserved_after_cache_invalidation", int(c.resource_nodes[target_rid]["amount"]), amt_after)
+	_assert_eq("ARCH19_bridge_id_preserved", int(c.bridges[br_cell]["id"]), 999)
+	_assert_eq("ARCH19_landmark_id_preserved", str(c.first_village_info.get("id", "")), lm_id_0)
+	_assert_true("ARCH19_nodes_bounded_on_return", nodes_back <= nodes_home + 4, "home=%d back=%d" % [nodes_home, nodes_back])
+
+	c.queue_free()
+	await get_tree().process_frame
+
+
+func _run_arch22_exploration_history_tests(packed: PackedScene) -> void:
+	# 1. Headless ExplorationApi & HistoryApi unit checks
+	var hist := HistoryApi.make_default_state()
+	_assert_eq("ARCH22_hist_add_1", HistoryApi.record_discovery(hist, "landmark", "lm_1", 1, "发现遗迹"), true)
+	_assert_eq("ARCH22_hist_dup_rejected", HistoryApi.record_discovery(hist, "landmark", "lm_1", 2, "重复发现"), false)
+	_assert_eq("ARCH22_hist_count_1", HistoryApi.get_entries_snapshot(hist).size(), 1)
+
+	# 2. Scene test: Save #1 before branch choice -> Save #2 after discovery & before claim -> Claim after full warehouse -> Donate & Reload
+	var c1: Node = _make_empty_ctrl(packed)
+	c1.time_scale = 0.0
+	c1.resources["food"] = 100
+	c1.resources["water"] = 100
+	c1.resources["wood"] = 100
+	var mine_cell := Vector2i(2, -4)
+	var mine_lm_id: String = Landmarks.make_landmark_id(c1._cell_to_chunk(mine_cell), mine_cell)
+	c1._register_landmark({"id": mine_lm_id, "type": "mine_shaft", "cell": mine_cell, "discovered": true})
+	c1.resolve_landmark_action(mine_lm_id, "survey")
+
+	# Launch expedition (uses stable resident_ids) and enter cave before branching
+	var exp_def: Dictionary = GameData.EXPEDITIONS[0]
+	c1._launch_expedition(exp_def)
+	_assert_true("ARCH22_exp_has_resident_ids", not (c1.active_expedition.get("resident_ids", []) as Array).is_empty())
+	var cave_start: Dictionary = c1.start_cave_run(mine_lm_id)
+	_assert_eq("ARCH22_cave_start_ok", bool(cave_start.get("ok", false)), true)
+
+	# Save #1 (before branch choice)
+	var save_pre_branch: Dictionary = JSON.parse_string(JSON.stringify(c1._build_save_dict())) as Dictionary
+	c1.queue_free()
+	await get_tree().process_frame
+
+	var c2: Node = _make_empty_ctrl(packed, save_pre_branch)
+	c2.time_scale = 0.0
+	_assert_true("ARCH22_reload1_exp_active", not c2.active_expedition.is_empty())
+	_assert_eq("ARCH22_reload1_cave_at_entrance", str((c2.cave_state.get("active_run", {}) as Dictionary).get("current_node", "")), "entrance")
+
+	# Step cave branches to crystal_chamber ("cluster": 1) -> retreat/safe return -> pending_claim; also try re-entering same site
+	_assert_eq("ARCH22_step_shallow", bool(c2.step_cave_run("shallow_mine")["ok"]), true)
+	_assert_eq("ARCH22_step_crystal", bool(c2.step_cave_run("crystal_chamber")["ok"]), true)
+	_assert_eq("ARCH22_ret_shallow", bool(c2.step_cave_run("shallow_mine")["ok"]), true)
+	_assert_eq("ARCH22_ret_entrance", bool(c2.step_cave_run("entrance")["ok"]), true)
+	_assert_eq("ARCH22_repeat_cave_while_pending_blocked", bool(c2.start_cave_run(mine_lm_id)["ok"]), false)
+	_assert_eq("ARCH22_repeat_landmark_blocked", bool(c2.resolve_landmark_action(mine_lm_id, "survey")["ok"]), false)
+
+	# Complete ongoing expedition cleanly
+	c2._tick_expedition(999.0)
+	_assert_true("ARCH22_exp_completed_cleared", c2.active_expedition.is_empty())
+
+	# Save #2 (discovered, pending_claim, before claiming)
+	var save_pre_claim: Dictionary = JSON.parse_string(JSON.stringify(c2._build_save_dict())) as Dictionary
+	c2.queue_free()
+	await get_tree().process_frame
+
+	# Reload #2: Full warehouse claim fails -> free space -> claim succeeds
+	var c3: Node = _make_empty_ctrl(packed, save_pre_claim)
+	c3.time_scale = 0.0
+	c3.resources["ore"] = c3.resource_cap
+	var claim_full: Dictionary = c3.claim_cave_pending()
+	_assert_eq("ARCH22_claim_full_blocked", bool(claim_full.get("ok", true)), false)
+	c3.resources["ore"] = 10
+	var claim_ok: Dictionary = c3.claim_cave_pending()
+	_assert_eq("ARCH22_claim_after_space_ok", bool(claim_ok.get("ok", false)), true)
+	_assert_eq("ARCH22_claim_ore_13", int(c3.resources["ore"]), 13)
+
+	# Donate discovered collectible ("cluster") & check history
+	var don_res: Dictionary = c3.donate_collectible("cluster")
+	_assert_eq("ARCH22_donate_cluster_ok", bool(don_res.get("ok", false)), true)
+	var hist_cnt_pre: int = HistoryApi.get_entries_snapshot(c3.history_state).size()
+	_assert_true("ARCH22_history_has_entries", hist_cnt_pre >= 3, "cnt=%d" % hist_cnt_pre)
+
+	# Save #3 (post donation) & reload -> verify site, history, and rewards intact
+	var save_post_don: Dictionary = JSON.parse_string(JSON.stringify(c3._build_save_dict())) as Dictionary
+	c3.queue_free()
+	await get_tree().process_frame
+
+	var c4: Node = _make_empty_ctrl(packed, save_post_don)
+	c4.time_scale = 0.0
+	_assert_eq("ARCH22_reload3_landmark_surveyed", str(c4.get_landmark_info(mine_lm_id)["outcome"]), "surveyed")
+	_assert_eq("ARCH22_reload3_ore_13", int(c4.resources["ore"]), 13)
+	_assert_eq("ARCH22_reload3_cluster_exhibited", bool((c4.collection_state.get("donated", {}) as Dictionary).get("cluster", false)), true)
+	_assert_eq("ARCH22_reload3_history_unchanged", HistoryApi.get_entries_snapshot(c4.history_state).size(), hist_cnt_pre)
+	c4.queue_free()
+	await get_tree().process_frame

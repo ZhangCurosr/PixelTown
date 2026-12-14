@@ -4,6 +4,7 @@ extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
 const Assignments = preload("res://scripts/controller/assignments.gd")
+const ProductionApi = preload("res://modules/production/production_api.gd")
 
 
 static func _tick_buildings(scene: TownScene, dt: float) -> void:
@@ -150,8 +151,7 @@ static func _tick_buildings(scene: TownScene, dt: float) -> void:
 				b["prod_timer"] = 0.0
 				var max_guests := 6 * lv
 				var served := 0
-				if int(scene.resources.get("ale", 0)) >= 2:
-					scene.resources["ale"] -= 2
+				if scene._consume_resources({"ale": 2}):
 					for v in scene.villagers:
 						if served >= max_guests:
 							break
@@ -162,9 +162,7 @@ static func _tick_buildings(scene: TownScene, dt: float) -> void:
 					var gold_gain := int(round((12.0 + float(scene.villagers.size()) * 1.5) * lv_mult * market_gold_mult))
 					scene.add_resource("gold", gold_gain, b["world_pos"])
 					b["status_note"] = "麦酒飘香 (娱乐大幅提升, +%d金)" % gold_gain
-				elif int(scene.resources.get("food", 0)) >= 2 and int(scene.resources.get("water", 0)) >= 1:
-					scene.resources["food"] -= 2
-					scene.resources["water"] -= 1
+				elif scene._consume_resources({"food": 2, "water": 1}):
 					for v in scene.villagers:
 						if served >= max_guests:
 							break
@@ -212,6 +210,32 @@ static func _tick_buildings(scene: TownScene, dt: float) -> void:
 		elif btype == "notice_board":
 			var rcnt := scene.count_ready_commissions()
 			b["status_note"] = "当前 %d 项委托 (%d 项可交付)" % [scene.active_commissions.size(), rcnt]
+
+		# Windmill wheat -> flour recipe via ProductionApi (scene renders badges & floating text)
+		elif btype == "windmill":
+			var spd_wm := Assignments.production_info(scene, bid, workers.get(bid))
+			var wm_res: Dictionary = ProductionApi.tick_building_recipe(
+				b,
+				dt,
+				scene.season_index,
+				{
+					"morale_mult": morale_mult,
+					"tech_mult": prod_speed_tech,
+					"worker_mult": float(spd_wm.get("worker_mult", 1.0)),
+					"neighborhood_mult": float(spd_wm.get("neighborhood_mult", 1.0)),
+					"policy_mult": float(spd_wm.get("policy_mult", 1.0)),
+				},
+				scene.resources,
+				scene.resource_cap
+			)
+			if str(wm_res.get("halted_reason", "")) == "missing_input":
+				b["status_note"] = "等待原料：" + scene._format_cost_short(bdef["input_cost"])
+			else:
+				b["status_note"] = str(wm_res.get("status_note", "高效运转中"))
+			var prod_flour: int = int((wm_res.get("produced", {}) as Dictionary).get("flour", 0))
+			if prod_flour > 0:
+				scene._spawn_floating_text("+%d %s" % [prod_flour, GameData.get_resource_name("flour")], b["world_pos"] + Vector2(0, -18), Color(0.98, 0.92, 0.68))
+				scene._check_milestones()
 
 		# Production & Multi-Step Processing buildings
 		elif bdef.has("produce_type"):

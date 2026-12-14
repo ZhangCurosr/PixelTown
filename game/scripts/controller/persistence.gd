@@ -4,6 +4,11 @@ extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
 const SavePipeline = preload("res://infrastructure/persistence/save_pipeline.gd")
+const IdAllocator = preload("res://core/identity/id_allocator.gd")
+const RngStreams = preload("res://core/random/rng_streams.gd")
+const PopulationApi = preload("res://modules/population/population_api.gd")
+const ExplorationApi = preload("res://modules/exploration/exploration_api.gd")
+const HistoryApi = preload("res://modules/history/history_api.gd")
 
 
 # --- Save / Load via PillowfortStorage ---
@@ -39,6 +44,13 @@ static func _build_save_dict(scene: TownScene) -> Dictionary:
 				"gifts_today": int(v.gifts_today),
 				"job_xp": xp_copy,
 				"birth_day": int(v.birth_day),
+				"carry_type": str(v.carry_type),
+				"carry_amount": maxi(0, int(v.carry_amount)),
+				"state_id": int(v.state),
+				"pos_x": snappedf(float(v.position.x), 0.1),
+				"pos_y": snappedf(float(v.position.y), 0.1),
+				"target_x": snappedf(float(v.target_pos.x), 0.1),
+				"target_y": snappedf(float(v.target_pos.y), 0.1),
 			})
 
 	var c_list: Array = []
@@ -152,6 +164,10 @@ static func _hydrate_from_save(scene: TownScene, raw_data: Dictionary) -> void:
 		var scdict: Dictionary = data["specialty_crops"]
 		for sk in scene.specialty_crops.keys():
 			scene.specialty_crops[sk] = int(scdict.get(sk, 0))
+		for sk_extra in scdict.keys():
+			var sk_str: String = str(sk_extra)
+			if GameData.SEASONAL_CROPS.has(sk_str) and not scene.specialty_crops.has(sk_str):
+				scene.specialty_crops[sk_str] = int(scdict[sk_extra])
 	scene.morale = clampf(float(data.get("morale", 80.0)), 10.0, 100.0)
 	scene.tax_rate_index = clampi(int(data.get("tax_rate_index", 1)), 0, 2)
 	scene.wave_number = maxi(0, int(data.get("wave_number", 0)))
@@ -216,11 +232,17 @@ static func _hydrate_from_save(scene: TownScene, raw_data: Dictionary) -> void:
 	if data.get("villagers_data") is Array and not (data["villagers_data"] as Array).is_empty():
 		var vdata: Array = data["villagers_data"]
 		var vlen := vdata.size()
-		var max_existing_rid: int = 0
+		var rids_to_scan: Array = []
 		for vd_scan in vdata:
 			if vd_scan is Dictionary:
-				max_existing_rid = maxi(max_existing_rid, int(vd_scan.get("resident_id", 0)))
-		var next_alloc: int = maxi(int(scene.people_state.get("next_id", 1)), max_existing_rid + 1)
+				rids_to_scan.append(int(vd_scan.get("resident_id", 0)))
+		if data.get("extensions") is Dictionary:
+			var ex_pre: Dictionary = data["extensions"]
+			if ex_pre.get("outpost") is Dictionary:
+				for or_v in (ex_pre["outpost"] as Dictionary).get("residents", []):
+					if or_v is Dictionary:
+						rids_to_scan.append(int((or_v as Dictionary).get("resident_id", 0)))
+		var next_alloc: int = IdAllocator.raise_resident_floor(scene.people_state, rids_to_scan)
 		var seen_rids: Dictionary = {}
 		for i in range(vlen):
 			var vd: Variant = vdata[i]
@@ -233,14 +255,24 @@ static func _hydrate_from_save(scene: TownScene, raw_data: Dictionary) -> void:
 				var raw_rid: int = int(vd.get("resident_id", 0))
 				var rid: int = raw_rid
 				if rid <= 0 or seen_rids.has(rid):
-					rid = next_alloc
-					next_alloc += 1
+					rid = IdAllocator.allocate_resident_id(scene.people_state)
+					next_alloc = maxi(next_alloc, rid + 1)
 				seen_rids[rid] = true
 				var vtalent := str(vd.get("talent_id", ""))
 				var vxp: Dictionary = vd.get("job_xp", {}) if vd.get("job_xp") is Dictionary else {}
 				var vbirth: int = int(vd.get("birth_day", -1))
 				var vnode := scene._spawn_villager(vn, vpos, vt, va, rid, vtalent, vxp, vbirth)
 				vnode.gifts_today = clampi(int(vd.get("gifts_today", 0)), 0, 2)
+				if vd.has("pos_x") and vd.has("pos_y"):
+					vnode.position = Vector2(float(vd["pos_x"]), float(vd["pos_y"]))
+				var saved_ctype: String = str(vd.get("carry_type", ""))
+				var saved_camt: int = maxi(0, int(vd.get("carry_amount", 0)))
+				if not saved_ctype.is_empty() and saved_camt > 0:
+					vnode.carry_type = saved_ctype
+					vnode.carry_amount = saved_camt
+					vnode.target_pos = Vector2(float(vd.get("target_x", vpos.x)), float(vd.get("target_y", vpos.y)))
+					vnode.state = vnode.State.HAULING
+					vnode._update_carry_visual()
 		scene.people_state["next_id"] = maxi(int(scene.people_state.get("next_id", 1)), next_alloc)
 	else:
 		var vcount := clampi(int(data.get("villager_count", 4)), 1, 30)
@@ -333,11 +365,29 @@ static func _build_extensions_save_dict(scene: TownScene) -> Dictionary:
 	out["diplomacy"] = scene.diplomacy_state.duplicate(true)
 	out["cave"] = scene.cave_state.duplicate(true)
 	out["outpost"] = scene.outpost_state.duplicate(true)
+	out["ids"] = scene.id_state.duplicate(true)
+	if scene.rng_streams != null:
+		out["rng_streams"] = scene.rng_streams.export_state()
+	out["weather"] = {"daily_weather_id": scene.daily_weather_id}
+	out["economy"] = {"trade_records": scene.trade_records.duplicate(true), "quote_version": scene.market_quote_version}
+	out["history"] = scene.history_state.duplicate(true)
+	if not scene.active_expedition.is_empty():
+		out["exploration"] = ExplorationApi.make_expedition_save(scene.active_expedition)
+	else:
+		out.erase("exploration")
 	return out
 
 
 static func _hydrate_people_state_from_data(scene: TownScene, data: Dictionary) -> void:
 	scene.people_state = {"next_id": 1, "assignments": []}
+	scene.id_state = {"next_pet_id": 1}
+	scene.runtime_id_state = {"next_runtime_node_id": 1}
+	scene.daily_weather_id = "clear"
+	scene.weather_history.clear()
+	scene.trade_records.clear()
+	scene.market_quote_version = 1
+	scene.history_state = HistoryApi.make_default_state()
+	scene.active_expedition.clear()
 	scene.festival_state = Festivals.make_season_state(scene.year, scene.season_index, scene.day_in_season)
 	scene.family_state = Households.make_default_state()
 	scene.collection_state = CollectionCatalog.make_default_state()
@@ -351,19 +401,7 @@ static func _hydrate_people_state_from_data(scene: TownScene, data: Dictionary) 
 	if not (exts.get("people") is Dictionary):
 		return
 	var raw_p: Dictionary = exts["people"]
-	var clean_assigns: Array = []
-	if raw_p.get("assignments") is Array:
-		for item in raw_p["assignments"]:
-			if item is Dictionary:
-				var rid: int = int(item.get("resident_id", 0))
-				var btype: String = str(item.get("type", ""))
-				if rid > 0 and not btype.is_empty():
-					clean_assigns.append({
-						"cx": int(item.get("cx", 0)),
-						"cy": int(item.get("cy", 0)),
-						"type": btype,
-						"resident_id": rid,
-					})
+	var clean_assigns: Array = PopulationApi.deduplicate_assignments(raw_p.get("assignments", []) if raw_p.get("assignments") is Array else [])
 	scene.people_state = {
 		"next_id": maxi(1, int(raw_p.get("next_id", 1))),
 		"assignments": clean_assigns,
@@ -379,6 +417,33 @@ static func _hydrate_extensions(scene: TownScene, data: Dictionary) -> void:
 		scene.event_state = scene._sanitize_event_state(scene.save_extensions["events"] as Dictionary)
 	else:
 		scene.event_state = scene._make_default_event_state(scene.total_days_survived, true)
+
+	if scene.save_extensions.get("ids") is Dictionary:
+		var raw_ids: Dictionary = scene.save_extensions["ids"]
+		scene.id_state = {"next_pet_id": maxi(1, int(raw_ids.get("next_pet_id", 1)))}
+	if scene.save_extensions.get("weather") is Dictionary:
+		scene.daily_weather_id = str((scene.save_extensions["weather"] as Dictionary).get("daily_weather_id", "clear"))
+	if scene.save_extensions.get("economy") is Dictionary:
+		var econ: Dictionary = scene.save_extensions["economy"]
+		scene.market_quote_version = maxi(1, int(econ.get("quote_version", 1)))
+		if econ.get("trade_records") is Array:
+			for tr in econ["trade_records"]:
+				if tr is Dictionary:
+					scene.trade_records.append((tr as Dictionary).duplicate(true))
+	if scene.rng_streams == null:
+		scene.rng_streams = RngStreams.new()
+	var raw_rng: Dictionary = scene.save_extensions["rng_streams"] if scene.save_extensions.get("rng_streams") is Dictionary else {}
+	scene.rng_streams.import_state(raw_rng, scene.world_seed)
+
+	if scene.save_extensions.get("history") is Dictionary:
+		scene.history_state = HistoryApi.sanitize_state(scene.save_extensions["history"] as Dictionary)
+	var restored_exp: Dictionary = ExplorationApi.restore_expedition_save(scene.save_extensions.get("exploration", {}))
+	if not restored_exp.is_empty():
+		scene.active_expedition = restored_exp
+		for rid in ExplorationApi.resolve_participant_rids(restored_exp):
+			var ev_node: Node2D = scene.get_villager_by_resident_id(rid)
+			if ev_node != null and is_instance_valid(ev_node):
+				ev_node.send_on_expedition()
 
 	scene._hydrate_festivals_from_data(data)
 	scene._hydrate_policy_from_data(data)

@@ -3,11 +3,13 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const EconomyApi = preload("res://modules/economy/economy_api.gd")
 
 
 # --- Dynamic Market & Wandering Caravan System ---
 
 static func _refresh_market_prices(scene: TownScene, decay_supply: bool = true) -> void:
+	scene.market_quote_version += 1
 	var s_idx := clampi(scene.season_index, 0, 3)
 	for item_def in GameData.DYNAMIC_MARKET_ITEMS:
 		var item_id: String = str(item_def["id"])
@@ -19,7 +21,7 @@ static func _refresh_market_prices(scene: TownScene, decay_supply: bool = true) 
 			if absf(shift) < 0.01:
 				shift = 0.0
 			scene.market_supply_shift[item_id] = shift
-		var noise_v: float = randf_range(-0.10, 0.10)
+		var noise_v: float = scene.rng_streams.randf_range_stream("economy", -0.10, 0.10) if scene.rng_streams != null else randf_range(-0.10, 0.10)
 		var mult: float = clampf(sbias + shift + noise_v, 0.70, 1.50)
 		scene.market_price_mults[item_id] = snappedf(mult, 0.01)
 		if mult >= 1.12:
@@ -32,36 +34,41 @@ static func _refresh_market_prices(scene: TownScene, decay_supply: bool = true) 
 
 static func get_market_quote(scene: TownScene, item_id: String) -> Dictionary:
 	var item_def: Dictionary = GameData.get_dynamic_market_item(item_id)
-	if item_def.is_empty():
-		return {"unit_qty": 1, "buy_price": 10, "sell_price": 0, "mult": 1.0, "trend": 0}
 	var mult: float = float(scene.market_price_mults.get(item_id, 1.0))
 	var trend: int = int(scene.market_price_trends.get(item_id, 0))
-	var buy_p: int = maxi(4, int(round(float(item_def["base_buy"]) * mult)))
-	var base_sell: int = int(item_def.get("base_sell", 0))
-	var sell_p: int = maxi(2, int(round(float(base_sell) * mult))) if base_sell > 0 else 0
-	return {
-		"unit_qty": int(item_def["unit_qty"]),
-		"buy_price": buy_p,
-		"sell_price": sell_p,
-		"mult": mult,
-		"trend": trend,
-	}
+	return EconomyApi.get_market_quote(item_id, item_def, mult, trend, scene.total_days_survived, scene.market_quote_version)
+
+
+static func _append_trade_record(scene: TownScene, entry: Dictionary) -> void:
+	scene.trade_records.append(entry)
+	while scene.trade_records.size() > 64:
+		scene.trade_records.pop_front()
 
 
 static func market_buy_item(scene: TownScene, item_id: String) -> bool:
 	var quote: Dictionary = get_market_quote(scene, item_id)
-	var buy_p: int = int(quote["buy_price"])
-	var qty: int = int(quote["unit_qty"])
-	if not scene._consume_resources({"gold": buy_p}):
-		scene.show_alert("金币不足，无法采购！", Color(1.0, 0.45, 0.32), 2.5)
+	var res: Dictionary = EconomyApi.buy_item(
+		scene.resources,
+		scene.resource_cap,
+		scene.market_price_mults,
+		scene.market_supply_shift,
+		item_id,
+		quote,
+		scene.total_days_survived,
+		scene.market_quote_version
+	)
+	if not bool(res.get("ok", false)):
+		var rsn: String = str(res.get("reason", ""))
+		if rsn == "warehouse_full":
+			scene.show_alert("仓库已满，无法采购更多%s！" % GameData.get_resource_name(item_id), Color(1.0, 0.45, 0.32), 2.5)
+		else:
+			scene.show_alert("金币不足，无法采购！", Color(1.0, 0.45, 0.32), 2.5)
 		return false
-	var dock_pos := _get_caravan_dock_pos(scene)
-	scene.add_resource(item_id, qty, dock_pos)
-	var cur_shift: float = float(scene.market_supply_shift.get(item_id, 0.0))
-	scene.market_supply_shift[item_id] = clampf(cur_shift + 0.06, -0.25, 0.25)
-	var new_m: float = clampf(float(scene.market_price_mults.get(item_id, 1.0)) + 0.05, 0.70, 1.50)
-	scene.market_price_mults[item_id] = snappedf(new_m, 0.01)
+	var new_m: float = float(res["new_mult"])
 	scene.market_price_trends[item_id] = 1 if new_m >= 1.12 else (-1 if new_m <= 0.90 else 0)
+	_append_trade_record(scene, {"day": scene.total_days_survived, "kind": "buy", "item_id": item_id, "qty": int(res["qty"]), "gold": -int(res["paid_gold"])})
+	var dock_pos := _get_caravan_dock_pos(scene)
+	scene._spawn_floating_text("+%d %s" % [int(res["qty"]), GameData.get_resource_name(item_id)], dock_pos + Vector2(0, -18), Color(0.65, 0.96, 0.72))
 	SfxManager.play_sfx("resource")
 	scene._refresh_hud()
 	return true
@@ -69,18 +76,23 @@ static func market_buy_item(scene: TownScene, item_id: String) -> bool:
 
 static func market_sell_item(scene: TownScene, item_id: String) -> bool:
 	var quote: Dictionary = get_market_quote(scene, item_id)
-	var sell_p: int = int(quote["sell_price"])
-	var qty: int = int(quote["unit_qty"])
-	if sell_p <= 0 or not scene._consume_resources({item_id: qty}):
+	var res: Dictionary = EconomyApi.sell_item(
+		scene.resources,
+		scene.market_price_mults,
+		scene.market_supply_shift,
+		item_id,
+		quote,
+		scene.total_days_survived,
+		scene.market_quote_version
+	)
+	if not bool(res.get("ok", false)):
 		scene.show_alert("库存不足，无法出售！", Color(1.0, 0.45, 0.32), 2.5)
 		return false
-	var dock_pos := _get_caravan_dock_pos(scene)
-	scene.add_resource("gold", sell_p, dock_pos)
-	var cur_shift: float = float(scene.market_supply_shift.get(item_id, 0.0))
-	scene.market_supply_shift[item_id] = clampf(cur_shift - 0.06, -0.25, 0.25)
-	var new_m: float = clampf(float(scene.market_price_mults.get(item_id, 1.0)) - 0.05, 0.70, 1.50)
-	scene.market_price_mults[item_id] = snappedf(new_m, 0.01)
+	var new_m: float = float(res["new_mult"])
 	scene.market_price_trends[item_id] = 1 if new_m >= 1.12 else (-1 if new_m <= 0.90 else 0)
+	_append_trade_record(scene, {"day": scene.total_days_survived, "kind": "sell", "item_id": item_id, "qty": int(res["qty"]), "gold": int(res["earned_gold"])})
+	var dock_pos := _get_caravan_dock_pos(scene)
+	scene._spawn_floating_text("+%d 金币" % int(res["earned_gold"]), dock_pos + Vector2(0, -18), Color(1.0, 0.92, 0.38))
 	SfxManager.play_sfx("resource")
 	scene._refresh_hud()
 	return true
@@ -185,9 +197,8 @@ static func _depart_caravan_visit(scene: TownScene) -> void:
 	scene.caravan_timer = scene.CARAVAN_INTERVAL
 	scene.caravan_orders.clear()
 	_sync_caravan_visual(scene)
-	scene.loaded_schema_version = 8
-	scene.save_extensions.clear()
-	scene.event_state = scene._make_default_event_state(scene.total_days_survived, false)
+	if scene.caravan_market_modal != null and scene.caravan_market_modal.is_open():
+		scene.caravan_market_modal.refresh()
 	scene.show_alert("流浪商队已启程离开边境小镇，下一批商队预计 %d 秒后再度来访。" % int(scene.CARAVAN_INTERVAL), Color(0.75, 0.88, 0.98), 4.0)
 
 
@@ -212,41 +223,37 @@ static func count_ready_caravan_orders(scene: TownScene) -> int:
 
 
 static func complete_caravan_order(scene: TownScene, order_id: int) -> bool:
-	if not scene.caravan_active:
-		return false
-	for i in range(scene.caravan_orders.size()):
-		var ord: Dictionary = scene.caravan_orders[i]
-		if int(ord["id"]) != order_id:
-			continue
-		if bool(ord.get("completed", false)):
-			return false
-		var req: Dictionary = ord.get("req", {})
-		if not scene._consume_resources(req):
+	var res: Dictionary = EconomyApi.complete_caravan_order(
+		scene.caravan_active,
+		scene.caravan_orders,
+		order_id,
+		scene.resources,
+		scene.get_policy_caravan_gold
+	)
+	if not bool(res.get("ok", false)):
+		var rsn: String = str(res.get("reason", ""))
+		if rsn == "caravan_departed":
+			scene.show_alert("流浪商队已离开，订单已失效！", Color(1.0, 0.45, 0.32), 2.5)
+		elif rsn == "insufficient_stock":
 			scene.show_alert("库存不足，无法交付该商队订单！", Color(1.0, 0.45, 0.32), 2.5)
-			return false
-		ord["completed"] = true
-		var r_gold: int = scene.get_policy_caravan_gold(int(ord.get("reward_gold", 100)))
-		var r_prest: int = int(ord.get("reward_prestige", 20))
-		scene.add_resource("gold", r_gold, scene.caravan_world_pos + Vector2(-12, -16))
-		scene.earned_prestige += r_prest
-		scene._spawn_floating_text("+%d金 +%d声望★" % [r_gold, r_prest], scene.caravan_world_pos + Vector2(0, -44), Color(1.0, 0.92, 0.38))
-		scene._spawn_heart_particles(scene.caravan_world_pos, 5, Color(1.0, 0.88, 0.36, 1.0))
-		SfxManager.play_sfx("celebrate")
-
-		var all_done := true
-		for o2 in scene.caravan_orders:
-			if not bool(o2.get("completed", false)):
-				all_done = false
-				break
-		if all_done:
-			scene.earned_prestige += 15
-			scene.show_alert("商队订单【%s】已交付！全单清空额外奖励 +15 领地声望！" % str(ord["title"]), Color(0.55, 0.98, 0.68), 5.0)
-		else:
-			scene.show_alert("成功交付商队订单【%s】：获得 +%d 金币 与 +%d 领地声望！" % [str(ord["title"]), r_gold, r_prest], Color(0.55, 0.98, 0.68), 4.5)
-		scene._save_checkpoint()
-		scene._refresh_hud()
-		return true
-	return false
+		return false
+	var r_gold: int = int(res["reward_gold"])
+	var r_prest: int = int(res["reward_prestige"])
+	var all_done: bool = bool(res["all_done"])
+	var ord_title: String = str(res["title"])
+	scene.earned_prestige += r_prest
+	_append_trade_record(scene, {"day": scene.total_days_survived, "kind": "caravan_order", "order_id": order_id, "gold": r_gold, "prestige": r_prest})
+	scene._spawn_floating_text("+%d金 +%d声望★" % [r_gold, r_prest], scene.caravan_world_pos + Vector2(0, -44), Color(1.0, 0.92, 0.38))
+	scene._spawn_heart_particles(scene.caravan_world_pos, 5, Color(1.0, 0.88, 0.36, 1.0))
+	SfxManager.play_sfx("celebrate")
+	if all_done:
+		scene.earned_prestige += 15
+		scene.show_alert("商队订单【%s】已交付！全单清空额外奖励 +15 领地声望！" % ord_title, Color(0.55, 0.98, 0.68), 5.0)
+	else:
+		scene.show_alert("成功交付商队订单【%s】：获得 +%d 金币 与 +%d 领地声望！" % [ord_title, r_gold, r_prest], Color(0.55, 0.98, 0.68), 4.5)
+	scene._save_checkpoint()
+	scene._refresh_hud()
+	return true
 
 
 static func _open_caravan_market_modal(scene: TownScene, tab_idx: int = -1) -> void:

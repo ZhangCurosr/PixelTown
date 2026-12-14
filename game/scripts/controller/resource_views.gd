@@ -3,6 +3,7 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const GeographyApi = preload("res://modules/geography/geography_api.gd")
 
 
 static func _get_res_visual_meta(rtype: String) -> Array:
@@ -128,20 +129,18 @@ static func _set_resource_priority_visual(rn: Dictionary, is_prio: bool) -> void
 static func _sync_visible_resource_chunks(scene: TownScene, force: bool = false) -> void:
 	if scene.camera == null:
 		return
-	var ts := float(GameData.TILE_SIZE)
-	var cs := float(GameData.CHUNK_SIZE)
-	var chunk_px := ts * cs
-	var vp_size := scene.get_viewport_rect().size
-	var half_w := (vp_size.x * 0.5) / maxf(0.25, scene.camera.zoom.x)
-	var half_h := (vp_size.y * 0.5) / maxf(0.25, scene.camera.zoom.y)
-	var cam_pos := scene.camera.position
-
-	var pad_px := 96.0
-	var min_cx := int(floor((cam_pos.x - half_w - pad_px) / chunk_px))
-	var max_cx := int(floor((cam_pos.x + half_w + pad_px) / chunk_px))
-	var min_cy := int(floor((cam_pos.y - half_h - pad_px) / chunk_px))
-	var max_cy := int(floor((cam_pos.y + half_h + pad_px) / chunk_px))
-	var vis_rect := Rect2i(min_cx, min_cy, max_cx - min_cx + 1, max_cy - min_cy + 1)
+	var vis_rect := GeographyApi.compute_visible_chunk_rect(
+		scene.camera.position,
+		scene.get_viewport_rect().size,
+		scene.camera.zoom,
+		float(GameData.TILE_SIZE),
+		GameData.CHUNK_SIZE,
+		96.0
+	)
+	var min_cx: int = vis_rect.position.x
+	var max_cx: int = vis_rect.end.x - 1
+	var min_cy: int = vis_rect.position.y
+	var max_cy: int = vis_rect.end.y - 1
 
 	if not force and vis_rect == scene._last_vis_chunk_rect:
 		return

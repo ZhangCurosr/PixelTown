@@ -129,3 +129,7 @@ godot --headless --path $testGame --fixed-fps 60 res://perf/profile.tscn -- --vi
 |100 / 123|拆分后含岗位索引|79.29|21.756|47.123|75.203|4、9、4|
 
 44 人两项分位数的中位数达标，但拆分后第二轮最慢帧仍有 174.978 毫秒。百人 P95、P99 都超过 16.7、33.3 毫秒的目标。各轮首尾人口相同，未逐帧记录最低人口。节点数有波动，不能把差异全归因于拆分。后续先按 ARCH-05 追查慢帧，长局与正常同步另验。
+
+### 行为变更记录（ARCH-22）
+
+- 旧档未保存 `active_expedition` 时，读档后保持空远征列表；新档在 `extensions.exploration` 中保存进行中的远征（含 `resident_ids` 稳定编号与剩余时间）及在 `extensions.history` 中保存去重发现与历史记录。
