@@ -405,6 +405,7 @@ var history_state: Dictionary = {}
 var ai_memory_state: Dictionary = {}
 var ai_press_state: Dictionary = {}
 var is_settling_new_day: bool = false
+var is_loading_save: bool = false
 var day_scheduler: RefCounted = null
 var world_scheduler: RefCounted = null
 var is_headless_sim: bool = false

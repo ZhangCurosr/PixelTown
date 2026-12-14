@@ -198,6 +198,8 @@ static func _note_save_blocked(scene: TownScene, message: String, is_auto: bool)
 static func _checkpoint_block(scene: TownScene) -> Dictionary:
 	if scene.is_game_over:
 		return {"deferred": false, "error": "游戏已结束"}
+	if scene.is_loading_save:
+		return {"deferred": true, "error": "存档还原中，暂不写入"}
 	if scene.save_overwrite_blocked or scene.loaded_schema_version > SavePipeline.CURRENT_SCHEMA_VERSION:
 		return {"deferred": false, "error": "原存档校验/版本保护，禁止覆盖"}
 	if scene.is_settling_new_day:
@@ -299,6 +301,7 @@ static func _hydrate_from_save(scene: TownScene, raw_data: Dictionary) -> void:
 	scene.save_overwrite_blocked = false
 	var data: Dictionary = mig["data"]
 	scene.loaded_schema_version = maxi(SavePipeline.MIN_SUPPORTED_SCHEMA_VERSION, int(mig["source_schema_version"]))
+	scene.is_loading_save = true
 	scene._init_noise(int(data.get("world_seed", 202612)))
 	scene._reset_landmarks_state()
 	scene._reset_pet_state()
@@ -548,6 +551,7 @@ static func _hydrate_from_save(scene: TownScene, raw_data: Dictionary) -> void:
 
 	var hero_pos := scene.get_nearest_building_pos("barracks", scene.get_town_center_pos()) if scene.has_building_type("barracks") else scene.get_town_center_pos()
 	scene._spawn_hero(hero_pos)
+	scene.is_loading_save = false
 
 	if not unrestorable_buildings.is_empty():
 		scene.show_alert(

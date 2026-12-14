@@ -168,7 +168,7 @@ static func _spawn_building(scene: TownScene, btype: String, cell: Vector2i, fre
 	if lv > 1:
 		lv_label.text = "Lv.%d" % lv
 	scene._index_building_add(id, btype)
-	if btype == "wall" and not batch_mode:
+	if btype == "wall" and not batch_mode and not scene.is_loading_save:
 		scene._refresh_wall_connections_around(cell)
 
 	# Special building effects
@@ -232,7 +232,7 @@ static func _spawn_building(scene: TownScene, btype: String, cell: Vector2i, fre
 	if btype == "house" and scene._settlement_ready:
 		scene._ensure_cat_near_house(id, cell)
 
-	if not batch_mode:
+	if not batch_mode and not scene.is_loading_save:
 		_recalc_caps(scene)
 		scene._check_milestones()
 		scene._refresh_hud()

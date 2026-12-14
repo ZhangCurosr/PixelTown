@@ -8,6 +8,8 @@ const TownScene = preload("res://scripts/controller/scene_state.gd")
 # --- Milestones ---
 
 static func _check_milestones(scene: TownScene) -> void:
+	if scene.is_loading_save:
+		return
 	var newly_done := false
 	for m in GameData.MILESTONES:
 		var mid: String = str(m["id"])
