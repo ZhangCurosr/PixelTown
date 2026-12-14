@@ -4,7 +4,8 @@
 # v8 policy+families+events, v8 with unknown sibling keys) across _hydrate_from_save ->
 # _build_save_dict -> JSON text roundtrips, double-load non-reward, fresh settlement isolation,
 # unknown-building save blocking, the pause-menu exit gate on write failure, storage replace
-# safety, and resource-node deltas captured through the real harvest entry.
+# safety, resource-node deltas captured through the real harvest entry, load-time milestone
+# non-retrigger with no premature write, and normal player building still granting rewards.
 # Does not: Modify fixture files or read player saves.
 extends Node
 
@@ -42,7 +43,16 @@ func _assert_true(label: String, cond: bool, detail: String = "") -> void:
 func _ready() -> void:
 	if PillowfortStorage != null:
 		PillowfortStorage.set_process(false)
+	_stop_audio()
 	call_deferred("_run_all")
+
+
+## Mutes and releases the shared BGM/SFX streams so the headless test exits without audio leaks.
+func _stop_audio() -> void:
+	if SfxManager == null:
+		return
+	SfxManager.set_muted(true)
+	SfxManager.stop_all()
 
 
 func _read_fixture_text(path: String) -> String:
@@ -223,6 +233,12 @@ func _run_all() -> void:
 	await _run_storage_safe_replace_tests()
 	_run_save_pipeline_building_checks()
 	await _run_exit_button_failure_test(packed, v8_data)
+	await _run_milestone_load_regression_tests(packed)
+	GameData.pending_load_save = false
+	GameData.cached_save_data = {}
+	_stop_audio()
+	for _i in range(3):
+		await get_tree().process_frame
 
 	if _failures.is_empty():
 		print("ALL_ARCH04_SAVE_COMPAT_TESTS_PASSED")
@@ -778,5 +794,174 @@ func _run_exit_button_failure_test(packed: PackedScene, valid_v8: Dictionary) ->
 	var restarted: Node = _make_ctrl(packed, disk_retry["data"] as Dictionary)
 	_assert_eq("ARCH14_exit_restart_gold_200", int(restarted.resources["gold"]), 200)
 	restarted.queue_free()
+	await get_tree().process_frame
+	await PillowfortStorage.clear()
+
+
+# --- Loading a save whose buildings satisfy an unfinished milestone must not run the reward/save ---
+
+func _resources_int_map(ctrl: Node) -> Dictionary:
+	var out: Dictionary = {}
+	for k in ctrl.resources.keys():
+		out[str(k)] = int(ctrl.resources[k])
+	return out
+
+
+func _live_resident_ids(ctrl: Node) -> Array[int]:
+	var ids: Array[int] = []
+	for v in ctrl.villagers:
+		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead):
+			ids.append(int(v.resident_id))
+	ids.sort()
+	return ids
+
+
+func _live_resident_names_for_id(ctrl: Node, rid: int) -> Array[String]:
+	var names: Array[String] = []
+	for v in ctrl.villagers:
+		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead) and int(v.resident_id) == rid:
+			names.append(str(v.villager_name))
+	return names
+
+
+func _find_open_build_cell(ctrl: Node, btype: String) -> Vector2i:
+	var best := Vector2i(9999, 9999)
+	var best_dist: int = 999999
+	for y in range(-9, 10):
+		for x in range(-9, 10):
+			var cell := Vector2i(x, y)
+			if not ctrl.can_place_building_terrain_only(btype, cell):
+				continue
+			var dist: int = x * x + y * y
+			if dist < best_dist:
+				best_dist = dist
+				best = cell
+	return best
+
+
+func _reward_for_milestone(mid: String) -> Dictionary:
+	for m in GameData.MILESTONES:
+		if str(m["id"]) == mid:
+			return m["reward"] as Dictionary
+	return {}
+
+
+func _run_milestone_load_regression_tests(packed: PackedScene) -> void:
+	await PillowfortStorage.clear()
+	var expected_resources: Dictionary = {
+		"wood": 60, "stone": 40, "ore": 12, "iron": 0, "tools": 0,
+		"food": 30, "flour": 4, "ration": 8, "water": 30, "gold": 100,
+		"blueprint": 1, "wool": 0, "cloth": 0, "clothes": 4, "fruit": 0, "ale": 2,
+	}
+	# Minimal self-contained save: one resident #1 阿木 and the two buildings that satisfy
+	# m_food_chain (+12 flour, +25 gold, +1 villager). The milestone is intentionally unfinished.
+	var minimal_save: Dictionary = {
+		"schemaVersion": 8,
+		"world_seed": 20261214,
+		"difficulty": 1,
+		"resources": expected_resources.duplicate(true),
+		"total_days_survived": 3,
+		"season_index": 0,
+		"day_in_season": 1,
+		"year": 1,
+		"morale": 80.0,
+		"completed_milestones": {},
+		"villagers_data": [
+			{
+				"resident_id": 1, "name": "阿木", "trait_id": "industrious",
+				"talent_id": "artisan", "affinity": 0, "gifts_today": 0,
+				"job_xp": {}, "birth_day": -1,
+			},
+		],
+		"buildings": [
+			{"type": "windmill", "level": 1, "cx": -4, "cy": 3, "hp": 125.0, "target_mode": 0},
+			{"type": "bakery", "level": 1, "cx": -3, "cy": 3, "hp": 120.0, "target_mode": 0},
+		],
+		"extensions": {"people": {"next_id": 2, "assignments": []}},
+	}
+	var seeded: Dictionary = await PillowfortStorage.set_value(GameData.SAVE_KEY, minimal_save)
+	_assert_eq("MILESTONE_LOAD_seed_ok", bool(seeded.get("ok", false)), true)
+	var store_before: Dictionary = _read_local_store_file()
+	var store_before_json: String = JSON.stringify(store_before)
+	var disk_before: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	var disk_before_json: String = JSON.stringify(disk_before.get("data", {}))
+	var disk_before_hash: String = disk_before_json.sha256_text()
+	var store_before_hash: String = store_before_json.sha256_text()
+
+	var c_load: Node = _make_ctrl(packed, minimal_save)
+	# Let any stray deferred save coroutine finish before checking disk/cache.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var load_ids: Array[int] = _live_resident_ids(c_load)
+	var rid1_names: Array[String] = _live_resident_names_for_id(c_load, 1)
+	var load_snapshot: Dictionary = {
+		"villagers": c_load.villagers.size(),
+		"resident_ids": load_ids,
+		"rid1_names": rid1_names,
+		"resources": _resources_int_map(c_load),
+		"completed_milestones": c_load.completed_milestones.duplicate(true),
+		"last_save_bytes": int(c_load.last_save_bytes),
+		"last_save_result": c_load.last_save_result.duplicate(true),
+	}
+	print("SNAPSHOT_MILESTONE_LOAD | ", JSON.stringify(load_snapshot))
+	_assert_eq("MILESTONE_LOAD_resident_count_unchanged", load_ids.size(), 1)
+	_assert_eq("MILESTONE_LOAD_resident_ids_only_1", load_ids, [1])
+	_assert_eq("MILESTONE_LOAD_villager_nodes_1", c_load.villagers.size(), 1)
+	_assert_eq("MILESTONE_LOAD_no_extra_rid1_am", rid1_names, ["阿木"])
+	_assert_eq("MILESTONE_LOAD_completed_milestones_unchanged", c_load.completed_milestones.duplicate(true), {})
+	_assert_eq("MILESTONE_LOAD_resources_unchanged", _resources_int_map(c_load), expected_resources)
+	_assert_eq("MILESTONE_LOAD_no_extra_gold_reward", int(c_load.resources.get("gold", -1)), 100)
+	_assert_eq("MILESTONE_LOAD_no_extra_flour_reward", int(c_load.resources.get("flour", -1)), 4)
+	_assert_eq("MILESTONE_LOAD_no_premature_save_bytes", int(c_load.last_save_bytes), 0)
+	_assert_true("MILESTONE_LOAD_no_save_result", c_load.last_save_result.is_empty(), str(c_load.last_save_result))
+	var disk_after: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("MILESTONE_LOAD_storage_payload_unchanged", JSON.stringify(disk_after.get("data", {})).sha256_text(), disk_before_hash)
+	_assert_eq("MILESTONE_LOAD_disk_file_unchanged", JSON.stringify(_read_local_store_file()).sha256_text(), store_before_hash)
+	var stored_after_load: Dictionary = disk_after.get("data", {}) as Dictionary
+	_assert_eq("MILESTONE_LOAD_stored_villager_count_1", (stored_after_load.get("villagers_data", []) as Array).size(), 1)
+	_assert_eq("MILESTONE_LOAD_stored_building_count_2", (stored_after_load.get("buildings", []) as Array).size(), 2)
+	c_load.queue_free()
+	await get_tree().process_frame
+
+	# Normal player building after load must still grant the milestone reward and save it once.
+	await PillowfortStorage.clear()
+	var c_build: Node = _make_ctrl(packed)
+	var wm_cell: Vector2i = _find_open_build_cell(c_build, "windmill")
+	_assert_true("MILESTONE_BUILD_has_windmill_cell", wm_cell.x != 9999, str(wm_cell))
+	var wm_bid: int = c_build._spawn_building("windmill", wm_cell, false)
+	_assert_true("MILESTONE_BUILD_windmill_placed", wm_bid != -1, str(wm_cell))
+	_assert_eq("MILESTONE_BUILD_food_chain_not_done_yet", c_build.completed_milestones.has("m_food_chain"), false)
+	var villagers_before: int = c_build.villagers.size()
+	var ids_before: Array[int] = _live_resident_ids(c_build)
+	var resources_before: Dictionary = _resources_int_map(c_build)
+
+	var bk_cell: Vector2i = _find_open_build_cell(c_build, "bakery")
+	_assert_true("MILESTONE_BUILD_has_bakery_cell", bk_cell.x != 9999, str(bk_cell))
+	var bk_bid: int = c_build._spawn_building("bakery", bk_cell, false)
+	_assert_true("MILESTONE_BUILD_bakery_placed", bk_bid != -1, str(bk_cell))
+	var expected_after: Dictionary = resources_before.duplicate()
+	var bakery_cost: Dictionary = (GameData.BUILDINGS["bakery"] as Dictionary).get("cost", {})
+	for ck in bakery_cost.keys():
+		expected_after[str(ck)] = int(expected_after.get(str(ck), 0)) - int(bakery_cost[ck])
+	var reward: Dictionary = _reward_for_milestone("m_food_chain")
+	for rk in reward.keys():
+		if str(rk) == "new_villager":
+			continue
+		expected_after[str(rk)] = int(expected_after.get(str(rk), 0)) + int(reward[rk])
+	var build_ids: Array[int] = _live_resident_ids(c_build)
+	var unique_ids: Dictionary = {}
+	for rid in build_ids:
+		unique_ids[rid] = true
+	_assert_eq("MILESTONE_BUILD_completed_and_rewarded", c_build.completed_milestones.get("m_food_chain", false), true)
+	_assert_eq("MILESTONE_BUILD_resources_cost_and_reward", _resources_int_map(c_build), expected_after)
+	_assert_eq("MILESTONE_BUILD_new_villager_added", c_build.villagers.size(), villagers_before + 1)
+	_assert_eq("MILESTONE_BUILD_resident_ids_unique", unique_ids.size(), build_ids.size())
+	_assert_eq("MILESTONE_BUILD_existing_ids_preserved", build_ids.slice(0, ids_before.size()), ids_before)
+	_assert_true("MILESTONE_BUILD_reward_checkpoint_saved", int(c_build.last_save_bytes) > 0 and bool(c_build.last_save_result.get("ok", false)), "bytes=%d result=%s" % [int(c_build.last_save_bytes), str(c_build.last_save_result)])
+	var build_disk: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	var saved_payload: Dictionary = build_disk.get("data", {}) as Dictionary
+	_assert_eq("MILESTONE_BUILD_disk_has_milestone", bool((saved_payload.get("completed_milestones", {}) as Dictionary).get("m_food_chain", false)), true)
+	_assert_eq("MILESTONE_BUILD_disk_villager_count_matches", (saved_payload.get("villagers_data", []) as Array).size(), c_build.villagers.size())
+	c_build.queue_free()
 	await get_tree().process_frame
 	await PillowfortStorage.clear()
