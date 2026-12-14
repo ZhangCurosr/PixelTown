@@ -20,7 +20,8 @@ flowchart LR
     Facade --> Legacy[controller 下各职责脚本]
     Legacy --> Base
     Legacy --> Policy[governance/policy_api.gd]
-    Policy --> Rules[town_policy.gd]
+    OldPolicy[scripts/town_policy.gd] --> Policy
+    Policy --> Rules[governance/policy_rules.gd]
     Rules --> Labels[content/icons.gd]
     Data[GameData] --> Tables[content 下的静态表]
 ```
@@ -77,7 +78,7 @@ flowchart LR
   uv run --no-project --with gdtoolkit==4.8.0 python tools/check_dependencies.py
   python tools/run_scenes.py policy people save_compat
   ```
-- **怎样回退**：旧入口签名 `choose_town_policy`、`build_policy_project`、`_hydrate_policy_from_data` 均留在 [policy.gd](../../game/scripts/controller/policy.gd) 与 [game_controller.gd](../../game/scripts/game_controller.gd)。若需回退，只需在 `controller/policy.gd` 切回直接调 `TownPolicy` 与显式刷新，不删模块文件、不同时保留两套结算写入。
+- **旧调用兼容**　[policy.gd](../../game/scripts/controller/policy.gd) 与 [game_controller.gd](../../game/scripts/game_controller.gd) 保留 `choose_town_policy`、`build_policy_project`、`_hydrate_policy_from_data`。`TownPolicy` 继承公开入口。切回旧类名仍会执行同一份规则。
 
 ### 2. 第二个示例：库存满仓入库（`C/inventory.gd` → `M/inventory/`）
 
@@ -110,7 +111,7 @@ git diff --check
 
 `tools/legacy_dependencies.txt` 记录尚未拆开的旧调用。每条记录含规则、源文件、目标和调用语句。相同语句出现两次就占两条。插入空行不影响核对。新增调用、改换目标或借用别处的例外都会报错。迁走一处调用后，移除对应记录。旧控制器通往脚本和场景的登记项只豁免模块环检查。文件环仍会报错。动态路径、运行时信号和界面写入还要人工核查。
 
-本轮发现 `policy_api.gd → town_policy.gd → game_data.gd → storage.gd`。政策只需资源名称。已把 16 个名称和未知编号回退移到 `content/icons.gd`。`GameData.get_resource_name` 仍按原签名转发。`game_data.gd` 从首轮的 313 行降到 296 行。
+政策规则从 `content/icons.gd` 读取资源名称。当前路径为 `policy_api.gd → policy_rules.gd → content/icons.gd`。`GameData.get_resource_name` 仍按原签名转发。新增模块入口时，在 `tools/check_dependencies.py` 的 `PUBLIC_MODULE_ENTRIES` 登记完整路径。仅加 `_api.gd` 后缀无法通过检查。
 
 旧版 88 个输入、214 条边。当前 147 个输入、426 条边。两轮各 22 处未解析。当前逐行核对为 21 处贴图和 1 处音频动态加载。运行时实际路径没有逐一追踪。界面识别目前只覆盖 `presentation/` 与 `_modal.gd`，存储识别针对 `pillowfort/storage.gd`。调用回调、直接写文件、修改共享字典和伪装为公开入口的脚本仍需单查。
 
