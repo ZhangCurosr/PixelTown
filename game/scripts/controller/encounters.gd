@@ -82,6 +82,18 @@ static func ignite_building(scene: TownScene, bid: int) -> void:
 	scene.show_alert("火警！【%s】起火了！点击着火建筑泼水灭火，或等待村民扑救（不扑灭会蔓延）！" % bname, Color(1.0, 0.35, 0.22), 6.5)
 
 
+static func extinguish_building_with_water(scene: TownScene, bid: int) -> bool:
+	if not scene.buildings.has(bid):
+		return false
+	var b: Dictionary = scene.buildings[bid]
+	if not bool(b["on_fire"]):
+		return false
+	if not scene._consume_resources({"water": 5}):
+		return false
+	extinguish_building(scene, bid, false)
+	return true
+
+
 static func _trigger_fire_disaster(scene: TownScene) -> void:
 	var candidates: Array[int] = []
 	for bid in scene.buildings.keys():

@@ -7,7 +7,7 @@ const TownScene = preload("res://scripts/controller/scene_state.gd")
 
 static func _set_time_scale(scene: TownScene, val: float) -> void:
 	SfxManager.play_sfx("click", 0.04, -4.0)
-	scene.time_scale = val
+	scene.set_time_scale(val)
 	_refresh_hud(scene)
 
 

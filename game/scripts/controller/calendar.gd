@@ -8,6 +8,10 @@ const WeatherOps = preload("res://scripts/controller/weather.gd")
 const EcologyApi = preload("res://modules/ecology/ecology_api.gd")
 
 
+static func set_time_scale(scene: TownScene, val: float) -> void:
+	scene.time_scale = val
+
+
 static func _tick_time_and_seasons(scene: TownScene, dt: float) -> void:
 	var wt: Dictionary = EcologyApi.step_weather_timers(
 		scene.celebration_buff_timer,

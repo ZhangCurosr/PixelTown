@@ -3,6 +3,11 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const TownCatalog = preload("res://content/town.gd")
+
+
+static func cycle_tax_rate(scene: TownScene) -> void:
+	scene.tax_rate_index = (scene.tax_rate_index + 1) % TownCatalog.TAX_RATES.size()
 
 
 static func get_happiness_work_mult(scene: TownScene) -> float:

@@ -3,6 +3,16 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const BuildingsCatalog = preload("res://content/buildings.gd")
+
+
+static func _get_building_def(btype: String) -> Dictionary:
+	var bdef: Dictionary = BuildingsCatalog.BUILDINGS.get(btype, {})
+	return bdef
+
+
+static func _apply_building_sprite(scene: TownScene, spr: Sprite2D, btype: String, init_level: int) -> void:
+	BuildingVisuals.apply_sprite_to_node(spr, btype, init_level, scene._bld_tex_cache)
 
 
 static func _spawn_resource_node(scene: TownScene, rtype: String, cell: Vector2i, amount: int) -> int:
@@ -40,7 +50,7 @@ static func _spawn_resource_node(scene: TownScene, rtype: String, cell: Vector2i
 
 
 static func _spawn_building(scene: TownScene, btype: String, cell: Vector2i, free_placement: bool = false, init_level: int = 1, batch_mode: bool = false) -> int:
-	var bdef: Dictionary = GameData.BUILDINGS.get(btype, {})
+	var bdef: Dictionary = _get_building_def(btype)
 	if bdef.is_empty():
 		return -1
 	if not free_placement:
@@ -66,7 +76,7 @@ static func _spawn_building(scene: TownScene, btype: String, cell: Vector2i, fre
 		wall_vis.set_script(scene.WALL_VISUAL_SCRIPT)
 		root.add_child(wall_vis)
 	else:
-		BuildingVisuals.apply_sprite_to_node(spr, btype, init_level, scene._bld_tex_cache)
+		_apply_building_sprite(scene, spr, btype, init_level)
 	root.add_child(spr)
 
 	# Tiny crisp crop badge on farms so player sees planted specialty crop at a glance
@@ -227,6 +237,111 @@ static func _spawn_building(scene: TownScene, btype: String, cell: Vector2i, fre
 		scene._check_milestones()
 		scene._refresh_hud()
 	return id
+
+
+static func upgrade_building(scene: TownScene, bid: int) -> Dictionary:
+	if not scene.buildings.has(bid):
+		return {"ok": false, "reason": "missing"}
+	var b: Dictionary = scene.buildings[bid]
+	var lv: int = int(b.get("level", 1))
+	if lv >= 3:
+		return {"ok": false, "reason": "max_level"}
+	var cost: Dictionary = BuildingsCatalog.get_upgrade_cost(str(b["type"]), lv)
+	if not scene._consume_resources(cost):
+		return {"ok": false, "reason": "insufficient_resources"}
+	var new_lv := lv + 1
+	b["level"] = new_lv
+	var bdef: Dictionary = _get_building_def(str(b["type"]))
+	var hp_tech_mult := 1.30 if scene.has_tech("tech_masonry") else 1.0
+	b["max_hp"] = float(bdef.get("max_hp", 100)) * (1.0 + float(new_lv - 1) * 0.55) * hp_tech_mult
+	b["hp"] = float(b["max_hp"])
+	(b["lv_label"] as Label).text = "Lv.%d" % new_lv
+	scene._update_building_hp_visual(b)
+	if str(b["type"]) != "wall":
+		_apply_building_sprite(scene, b["sprite"] as Sprite2D, str(b["type"]), new_lv)
+	if b["type"] == "wall":
+		scene._refresh_wall_visual_at(b["cell"])
+	elif b["type"] == "beacon":
+		for z in scene.territory_zones:
+			if int(z.get("bid", -999)) == bid:
+				z["radius"] = float(bdef.get("radius", 320.0)) + float(new_lv - 1) * 110.0
+		scene._mark_territory_dirty()
+		scene._ensure_chunks_around(b["world_pos"], 3, 2)
+	elif b["type"] == "sprinkler":
+		scene._irrigation_dirty = true
+	elif b["type"] == "workshop":
+		scene._spawn_pushcart(b["world_pos"])
+	elif b["type"] == "barracks":
+		scene._spawn_guard(bid, b["world_pos"], new_lv)
+	scene._recalc_caps()
+	return {"ok": true, "level": new_lv}
+
+
+static func repair_building(scene: TownScene, bid: int) -> Dictionary:
+	if not scene.buildings.has(bid):
+		return {"ok": false, "reason": "missing"}
+	var b: Dictionary = scene.buildings[bid]
+	if float(b["hp"]) >= float(b["max_hp"]) * 0.99:
+		return {"ok": false, "reason": "full_hp"}
+	if not scene._consume_resources({"wood": 6, "stone": 4}):
+		return {"ok": false, "reason": "insufficient_resources"}
+	b["hp"] = float(b["max_hp"])
+	scene._update_building_hp_visual(b)
+	return {"ok": true}
+
+
+static func villager_repair_building(scene: TownScene, bid: int) -> bool:
+	if not scene.buildings.has(bid):
+		return false
+	var b: Dictionary = scene.buildings[bid]
+	if float(b["hp"]) >= float(b["max_hp"]) * 0.99:
+		return false
+	if not scene._consume_resources({"wood": 2}):
+		return false
+	b["hp"] = minf(float(b["max_hp"]), float(b["hp"]) + 28.0)
+	scene._update_building_hp_visual(b)
+	scene._spawn_floating_text("+28 耐久", (b["world_pos"] as Vector2) + Vector2(0, -24), Color(0.65, 1.0, 0.65))
+	return float(b["hp"]) < float(b["max_hp"]) * 0.99
+
+
+static func demolish_building(scene: TownScene, bid: int) -> Dictionary:
+	if not scene.buildings.has(bid):
+		return {"ok": false, "reason": "missing"}
+	var b: Dictionary = scene.buildings[bid]
+	var was_wall := str(b["type"]) == "wall"
+	var bdef: Dictionary = _get_building_def(str(b["type"]))
+	var cost: Dictionary = bdef.get("cost", {})
+	for k in cost.keys():
+		var refund := int(floor(float(cost[k]) * 0.5))
+		if refund > 0:
+			scene.add_resource(k, refund, b["world_pos"])
+	var cell: Vector2i = b["cell"]
+	scene.occupancy.erase(cell)
+	if b["type"] == "beacon":
+		for i in range(scene.territory_zones.size() - 1, -1, -1):
+			if int(scene.territory_zones[i].get("bid", -999)) == bid:
+				scene.territory_zones.remove_at(i)
+		scene._mark_territory_dirty()
+	if is_instance_valid(b["node"]):
+		(b["node"] as Node).queue_free()
+	var btype_rm := str(b["type"])
+	scene.buildings.erase(bid)
+	scene._index_building_remove(bid, btype_rm)
+	scene._clear_assignment_for_building(cell, btype_rm)
+	if bool(scene.pet_state.get("exists", false)) and int(scene.pet_state.get("home_bid", -1)) == bid:
+		scene._redirect_pet_home_to_campfire()
+	if was_wall:
+		scene._refresh_wall_connections_around(cell)
+	scene._recalc_caps()
+	return {"ok": true}
+
+
+static func cycle_selected_turret_target(scene: TownScene) -> bool:
+	if scene.selected_building_id == -1 or not scene.buildings.has(scene.selected_building_id):
+		return false
+	var b: Dictionary = scene.buildings[scene.selected_building_id]
+	b["target_mode"] = (int(b.get("target_mode", 0)) + 1) % 3
+	return true
 
 
 static func _spawn_pushcart(scene: TownScene, workshop_pos: Vector2) -> void:

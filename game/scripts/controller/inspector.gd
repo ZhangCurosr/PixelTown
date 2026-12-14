@@ -3,6 +3,8 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const ConstructionOps = preload("res://scripts/controller/construction.gd")
+const EncountersOps = preload("res://scripts/controller/encounters.gd")
 
 
 static func _select_building(scene: TownScene, bid: int) -> void:
@@ -30,40 +32,17 @@ static func _upgrade_selected_building(scene: TownScene) -> void:
 	if lv >= 3:
 		return
 	var cost: Dictionary = GameData.get_upgrade_cost(str(b["type"]), lv)
-	if not scene._consume_resources(cost):
+	if not scene.has_enough_resources(cost):
 		scene.show_alert("升级资源不足！", Color(1.0, 0.45, 0.35), 2.5)
 		return
-
-	var new_lv := lv + 1
-	b["level"] = new_lv
-	var bdef: Dictionary = GameData.BUILDINGS[b["type"]]
-	var hp_tech_mult := 1.30 if scene.has_tech("tech_masonry") else 1.0
-	b["max_hp"] = float(bdef.get("max_hp", 100)) * (1.0 + float(new_lv - 1) * 0.55) * hp_tech_mult
-	b["hp"] = float(b["max_hp"])
-	(b["lv_label"] as Label).text = "Lv.%d" % new_lv
-	scene._update_building_hp_visual(b)
-	if str(b["type"]) != "wall":
-		BuildingVisuals.apply_sprite_to_node(b["sprite"] as Sprite2D, str(b["type"]), new_lv, scene._bld_tex_cache)
-
-	# Upgrade special effects
-	if b["type"] == "wall":
-		scene._refresh_wall_visual_at(b["cell"])
-	elif b["type"] == "beacon":
-		for z in scene.territory_zones:
-			if int(z.get("bid", -999)) == scene.selected_building_id:
-				z["radius"] = float(bdef.get("radius", 320.0)) + float(new_lv - 1) * 110.0
-		scene._mark_territory_dirty()
-		scene._ensure_chunks_around(b["world_pos"], 3, 2)
-	elif b["type"] == "sprinkler":
-		scene._irrigation_dirty = true
-	elif b["type"] == "workshop":
-		scene._spawn_pushcart(b["world_pos"])
-	elif b["type"] == "barracks":
-		scene._spawn_guard(scene.selected_building_id, b["world_pos"], new_lv)
-
+	var res: Dictionary = ConstructionOps.upgrade_building(scene, scene.selected_building_id)
+	if not bool(res.get("ok", false)):
+		if str(res.get("reason", "")) == "insufficient_resources":
+			scene.show_alert("升级资源不足！", Color(1.0, 0.45, 0.35), 2.5)
+		return
+	var new_lv := int(res["level"])
 	SfxManager.play_sfx("celebrate", 0.05, -2.0)
 	scene._spawn_floating_text("升级 Lv.%d!" % new_lv, (b["world_pos"] as Vector2) + Vector2(0, -32), Color(1.0, 0.92, 0.38))
-	scene._recalc_caps()
 	scene._refresh_hud()
 	_refresh_inspector(scene)
 
@@ -74,71 +53,33 @@ static func _repair_selected_building(scene: TownScene) -> void:
 	var b: Dictionary = scene.buildings[scene.selected_building_id]
 	if float(b["hp"]) >= float(b["max_hp"]) * 0.99:
 		return
-	var cost := {"wood": 6, "stone": 4}
-	if not scene._consume_resources(cost):
-		scene.show_alert("修缮需要 6 木材、4 石料！", Color(1.0, 0.45, 0.35), 2.5)
+	var res: Dictionary = ConstructionOps.repair_building(scene, scene.selected_building_id)
+	if not bool(res.get("ok", false)):
+		if str(res.get("reason", "")) == "insufficient_resources":
+			scene.show_alert("修缮需要 6 木材、4 石料！", Color(1.0, 0.45, 0.35), 2.5)
 		return
-	b["hp"] = float(b["max_hp"])
-	scene._update_building_hp_visual(b)
 	SfxManager.play_sfx("build", 0.08, -2.0)
 	scene._spawn_floating_text("已修缮完好!", (b["world_pos"] as Vector2) + Vector2(0, -28), Color(0.5, 1.0, 0.65))
 	_refresh_inspector(scene)
 
 
-static func villager_repair_building(scene: TownScene, bid: int) -> bool:
-	if not scene.buildings.has(bid):
-		return false
-	var b: Dictionary = scene.buildings[bid]
-	if float(b["hp"]) >= float(b["max_hp"]) * 0.99:
-		return false
-	if not scene._consume_resources({"wood": 2}):
-		return false
-	b["hp"] = minf(float(b["max_hp"]), float(b["hp"]) + 28.0)
-	scene._update_building_hp_visual(b)
-	scene._spawn_floating_text("+28 耐久", (b["world_pos"] as Vector2) + Vector2(0, -24), Color(0.65, 1.0, 0.65))
-	return float(b["hp"]) < float(b["max_hp"]) * 0.99
-
-
 static func _demolish_building(scene: TownScene, bid: int) -> void:
 	if not scene.buildings.has(bid):
 		return
-	var b: Dictionary = scene.buildings[bid]
-	var was_wall := str(b["type"]) == "wall"
-	var bdef: Dictionary = GameData.BUILDINGS[b["type"]]
-	var cost: Dictionary = bdef.get("cost", {})
-	for k in cost.keys():
-		var refund := int(floor(float(cost[k]) * 0.5))
-		if refund > 0:
-			scene.add_resource(k, refund, b["world_pos"])
-	var cell: Vector2i = b["cell"]
-	scene.occupancy.erase(cell)
-	if b["type"] == "beacon":
-		for i in range(scene.territory_zones.size() - 1, -1, -1):
-			if int(scene.territory_zones[i].get("bid", -999)) == bid:
-				scene.territory_zones.remove_at(i)
-		scene._mark_territory_dirty()
-	if is_instance_valid(b["node"]):
-		(b["node"] as Node).queue_free()
-	var btype_rm := str(b["type"])
-	scene.buildings.erase(bid)
-	scene._index_building_remove(bid, btype_rm)
-	scene._clear_assignment_for_building(cell, btype_rm)
-	if bool(scene.pet_state.get("exists", false)) and int(scene.pet_state.get("home_bid", -1)) == bid:
-		scene._redirect_pet_home_to_campfire()
-	if was_wall:
-		scene._refresh_wall_connections_around(cell)
-	if scene.selected_building_id == bid:
+	var selected_bid: int = int(scene.selected_building_id)
+	var was_selected: bool = selected_bid == bid
+	var res: Dictionary = ConstructionOps.demolish_building(scene, bid)
+	if not bool(res.get("ok", false)):
+		return
+	if was_selected:
 		_close_inspector(scene)
 	SfxManager.play_sfx("demolish")
-	scene._recalc_caps()
 	scene._refresh_hud()
 
 
 static func _cycle_selected_turret_target(scene: TownScene) -> void:
-	if scene.selected_building_id == -1 or not scene.buildings.has(scene.selected_building_id):
+	if not ConstructionOps.cycle_selected_turret_target(scene):
 		return
-	var b: Dictionary = scene.buildings[scene.selected_building_id]
-	b["target_mode"] = (int(b.get("target_mode", 0)) + 1) % 3
 	SfxManager.play_sfx("click")
 	_refresh_inspector(scene)
 
@@ -181,7 +122,6 @@ static func _refresh_inspector(scene: TownScene) -> void:
 			var cur_crop: String = str(b.get("crop_id", GameData.get_default_crop_for_season(scene.season_index)))
 			var is_auto: bool = bool(b.get("auto_crop", true))
 			var irrigated: bool = scene.is_building_irrigated(b["world_pos"])
-			b["is_irrigated"] = irrigated
 			scene.insp_crop_header.text = "作物：%s (%s)" % [GameData.get_item_name(cur_crop), "已灌溉+35%" if irrigated else "未灌溉"]
 			scene.insp_crop_header.add_theme_color_override("font_color", Color(0.48, 0.94, 1.0) if irrigated else Color(0.95, 0.90, 0.70))
 			scene.insp_auto_crop_btn.text = "自动应季:开" if is_auto else "自动应季:关"
@@ -260,9 +200,7 @@ static func _on_inspector_action(scene: TownScene) -> void:
 		return
 	var b: Dictionary = scene.buildings[scene.selected_building_id]
 	if bool(b["on_fire"]):
-		if scene._consume_resources({"water": 5}):
-			scene.extinguish_building(scene.selected_building_id, false)
-		else:
+		if not EncountersOps.extinguish_building_with_water(scene, scene.selected_building_id):
 			scene.show_alert("水源不足（需要 5 水源）！", Color(1.0, 0.45, 0.3), 2.5)
 	elif b["type"] == "notice_board":
 		scene._open_pastoral_modal(1)

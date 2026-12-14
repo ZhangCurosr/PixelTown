@@ -359,7 +359,7 @@ static func _build_time_controls(scene: TownScene, root: Control) -> VBoxContain
 	UITheme.style_button(scene.tax_btn, "hud_btn")
 	scene.tax_btn.pressed.connect(func() -> void:
 		SfxManager.play_sfx("click")
-		scene.tax_rate_index = (scene.tax_rate_index + 1) % GameData.TAX_RATES.size()
+		scene.cycle_tax_rate()
 		var tcfg: Dictionary = GameData.TAX_RATES[scene.tax_rate_index]
 		scene.show_alert("调整税率为【%s】：%s" % [tcfg["name"], tcfg["desc"]], Color(1.0, 0.9, 0.45), 3.0)
 		scene._refresh_hud()

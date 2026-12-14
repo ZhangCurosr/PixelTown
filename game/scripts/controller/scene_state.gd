@@ -600,6 +600,7 @@ var game_over_stats_label: Label
 @abstract func consume_item(item_id: String, amount: int) -> bool
 @abstract func count_ready_caravan_orders() -> int
 @abstract func count_ready_commissions() -> int
+@abstract func cycle_tax_rate() -> void
 @abstract func damage_building(bid: int, dmg: float) -> void
 @abstract func enqueue_event(source_key: String, event_id: String, payload: Dictionary = {}) -> int
 @abstract func extinguish_building(bid: int, by_villager: bool) -> void
@@ -648,6 +649,7 @@ var game_over_stats_label: Label
 @abstract func remove_surface_at(cell: Vector2i, confirm: bool = false) -> Dictionary
 @abstract func request_remove_surface_at(cell: Vector2i) -> Dictionary
 @abstract func set_farm_crop(bid: int, crop_id: String, manual_pick: bool = true) -> void
+@abstract func set_time_scale(val: float) -> void
 @abstract func show_alert(msg: String, col: Color = Color(1.0, 0.92, 0.65), duration: float = 4.0) -> void
 @abstract func surface_at(cell: Vector2i) -> String
 @abstract func toggle_farm_auto_crop(bid: int) -> void

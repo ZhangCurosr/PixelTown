@@ -43,7 +43,6 @@ DEP-04(module-bridge) | scripts/controller/commissions.gd -> scripts/sfx_manager
 DEP-04(module-bridge) | scripts/controller/commissions.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -2.0)
 DEP-04(module-bridge) | scripts/controller/commissions.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
 DEP-04(module-bridge) | scripts/controller/construction.gd -> scripts/building_visuals.gd : BuildingVisuals.apply_sprite_to_node(spr, btype, init_level, scene._bld_tex_cache)
-DEP-04(module-bridge) | scripts/controller/construction.gd -> scripts/game_data.gd : var bdef: Dictionary = GameData.BUILDINGS.get(btype, {})
 DEP-04(module-bridge) | scripts/controller/construction.gd -> scripts/game_data.gd : var cname := GameData.get_item_name(init_crop_id)
 DEP-04(module-bridge) | scripts/controller/construction.gd -> scripts/game_data.gd : var ctex: Texture2D = GameData.get_item_icon(init_crop_id)
 DEP-04(module-bridge) | scripts/controller/construction.gd -> scripts/game_data.gd : var init_crop_id := GameData.get_default_crop_for_season(scene.season_index)
@@ -283,7 +282,6 @@ DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/game_data.gd 
 DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/game_data.gd : icon.texture = GameData.get_resource_icon(rkey)
 DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/game_data.gd : nlbl.text = GameData.get_resource_name(rkey)
 DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/game_data.gd : rbox.tooltip_text = GameData.get_resource_name(rkey)
-DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/game_data.gd : scene.tax_rate_index = (scene.tax_rate_index + 1) % GameData.TAX_RATES.size()
 DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/game_data.gd : var bname := str(GameData.BUILDINGS[scene.selected_build_id]["name"])
 DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/game_data.gd : var tcfg: Dictionary = GameData.TAX_RATES[scene.tax_rate_index]
 DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/game_data.gd : var ui_theme := GameData.create_ui_theme()
@@ -425,10 +423,7 @@ DEP-04(module-bridge) | scripts/controller/input.gd -> scripts/sfx_manager.gd : 
 DEP-04(module-bridge) | scripts/controller/input.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
 DEP-04(module-bridge) | scripts/controller/input.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.05, -2.0)
 DEP-04(module-bridge) | scripts/controller/input.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.05, -2.0)
-DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/building_visuals.gd : BuildingVisuals.apply_sprite_to_node(b["sprite"] as Sprite2D, str(b["type"]), new_lv, scene._bld_tex_cache)
 DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/game_data.gd : scene.insp_crop_header.text = "作物：%s (%s)" % [GameData.get_item_name(cur_crop), "已灌溉+35%" if irrigated else "未灌溉"]
-DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/game_data.gd : var bdef: Dictionary = GameData.BUILDINGS[b["type"]]
-DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/game_data.gd : var bdef: Dictionary = GameData.BUILDINGS[b["type"]]
 DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/game_data.gd : var bdef: Dictionary = GameData.BUILDINGS[btype]
 DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/game_data.gd : var cdef: Dictionary = GameData.SEASONAL_CROPS[cid]
 DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/game_data.gd : var cost: Dictionary = GameData.get_upgrade_cost(str(b["type"]), lv)

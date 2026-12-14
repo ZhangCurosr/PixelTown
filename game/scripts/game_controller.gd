@@ -673,7 +673,7 @@ func _repair_selected_building() -> void:
 
 
 func villager_repair_building(bid: int) -> bool:
-	return InspectorOps.villager_repair_building(self, bid)
+	return ConstructionOps.villager_repair_building(self, bid)
 
 
 func _demolish_building(bid: int) -> void:
@@ -694,6 +694,10 @@ func _tick_happiness(dt: float) -> void:
 
 func _tick_taxes(dt: float) -> void:
 	WelfareOps._tick_taxes(self, dt)
+
+
+func cycle_tax_rate() -> void:
+	WelfareOps.cycle_tax_rate(self)
 
 
 func _tick_vfx(dt: float) -> void:
@@ -1273,6 +1277,10 @@ func _toggle_pause_modal() -> void:
 
 func _set_time_scale(val: float) -> void:
 	HudRefreshOps._set_time_scale(self, val)
+
+
+func set_time_scale(val: float) -> void:
+	CalendarOps.set_time_scale(self, val)
 
 
 func _clear_build_selection() -> void:

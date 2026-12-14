@@ -399,3 +399,31 @@ const BUILDINGS: Dictionary = {
 		"desc": "向无尽荒野扩张领地！驱散迷雾解锁新区块的金矿、晶石遗迹与铁矿脉。",
 	},
 }
+
+
+## Returns the resource cost to upgrade a building from current_level to the next level.
+static func get_upgrade_cost(btype: String, current_level: int) -> Dictionary:
+	var bdef: Dictionary = BUILDINGS.get(btype, {})
+	if bdef.is_empty() or current_level >= 3:
+		return {}
+	if btype == "wall":
+		if current_level == 1:
+			return {"stone": 6, "wood": 2, "gold": 4}
+		return {"stone": 10, "iron": 1, "gold": 8}
+	var base_cost: Dictionary = bdef.get("cost", {})
+	var mult := 1.35 if current_level == 1 else 2.1
+	var out: Dictionary = {}
+	for k in base_cost.keys():
+		if k == "blueprint":
+			continue
+		out[k] = maxi(4, int(round(float(base_cost[k]) * mult)))
+	if current_level == 1:
+		out["gold"] = int(out.get("gold", 0)) + 16
+		out["iron"] = int(out.get("iron", 0)) + 2
+	else:
+		out["gold"] = int(out.get("gold", 0)) + 36
+		out["iron"] = int(out.get("iron", 0)) + 4
+		if bool(bdef.get("is_turret", false)) or btype == "barracks" or btype == "repair_pylon":
+			out["tools"] = int(out.get("tools", 0)) + 2
+		out["blueprint"] = 1
+	return out

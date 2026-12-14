@@ -380,8 +380,6 @@ func _build_news_tab() -> Control:
 func refresh_news() -> void:
 	if controller == null or news_list_vb == null:
 		return
-	if not (controller.ai_press_state is Dictionary):
-		controller.ai_press_state = NewspaperTask.make_default_state()
 	_refresh_bio_options()
 	_clear_children(news_list_vb)
 	var press: Dictionary = controller.ai_press_state
