@@ -13,6 +13,9 @@ extends RefCounted
 
 const PlanningTask = preload("res://intelligence/tasks/planning.gd")
 const DiplomacyTask = preload("res://intelligence/tasks/diplomacy.gd")
+const BuildingsCatalog = preload("res://content/buildings.gd")
+const IconsCatalog = preload("res://content/icons.gd")
+const TownCatalog = preload("res://content/town.gd")
 
 const PLANT_TYPES: Array[String] = ["berry", "wood"]
 const PLANT_SCAN_RADIUS: int = 14
@@ -121,7 +124,7 @@ static func prepare_business_advice(controller: Node) -> Dictionary:
 	if trades_v is Array:
 		orders = (trades_v as Array).size()
 
-	var bdef: Dictionary = GameData.BUILDINGS.get("bakery", {})
+	var bdef: Dictionary = BuildingsCatalog.BUILDINGS.get("bakery", {})
 	var bcost: Dictionary = bdef.get("cost", {})
 	var gold_cost: int = int(bcost.get("gold", 0))
 	var wood_cost: int = int(bcost.get("wood", 0))
@@ -761,7 +764,7 @@ static func _goods_text(goods: Variant) -> String:
 		return "无"
 	var parts: Array[String] = []
 	for key in (goods as Dictionary).keys():
-		parts.append("%s %d" % [GameData.get_resource_name(str(key)), int((goods as Dictionary)[key])])
+		parts.append("%s %d" % [IconsCatalog.get_resource_name(str(key)), int((goods as Dictionary)[key])])
 	return "、".join(parts) if not parts.is_empty() else "无"
 
 
@@ -782,12 +785,12 @@ static func _plant_text(plants: Array) -> String:
 		counts[key] = int(counts.get(key, 0)) + 1
 	var parts: Array[String] = []
 	for key in counts.keys():
-		parts.append("%s %d 处" % [GameData.get_resource_name(str(key)), int(counts[key])])
+		parts.append("%s %d 处" % [IconsCatalog.get_resource_name(str(key)), int(counts[key])])
 	return "、".join(parts) if not parts.is_empty() else "无"
 
 
 static func _building_name(building_type: String) -> String:
-	var def: Dictionary = GameData.BUILDINGS.get(building_type, {}) if GameData.BUILDINGS.get(building_type, {}) is Dictionary else {}
+	var def: Dictionary = BuildingsCatalog.BUILDINGS.get(building_type, {}) if BuildingsCatalog.BUILDINGS.get(building_type, {}) is Dictionary else {}
 	return str(def.get("name", building_type))
 
 
@@ -809,7 +812,7 @@ static func _render_summary(controller: Node) -> void:
 	if lbl == null or not is_instance_valid(lbl):
 		return
 	var season: String = "?"
-	var seasons: Array = GameData.SEASONS
+	var seasons: Array = TownCatalog.SEASONS
 	if int(controller.season_index) >= 0 and int(controller.season_index) < seasons.size():
 		season = str((seasons[int(controller.season_index)] as Dictionary).get("name", "?"))
 	lbl.text = "第 %d 天 · %s · 金币 %d · 木材 %d · 石料 %d · 面包 %d · 蓝图 %d\n离线运行：不联网；只有你点“确认签署”或“确认建造”才会改变城镇。" % [
@@ -940,7 +943,7 @@ static func _render_story(controller: Node) -> void:
 	if info == null or not is_instance_valid(info) or result == null or not is_instance_valid(result):
 		return
 	var season: String = "?"
-	var seasons: Array = GameData.SEASONS
+	var seasons: Array = TownCatalog.SEASONS
 	if int(controller.season_index) >= 0 and int(controller.season_index) < seasons.size():
 		season = str((seasons[int(controller.season_index)] as Dictionary).get("name", "?"))
 	var in_town: int = 0

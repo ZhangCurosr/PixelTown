@@ -6,6 +6,8 @@
 extends RefCounted
 
 const ReflectionTask = preload("res://intelligence/tasks/reflection.gd")
+const IconsCatalog = preload("res://content/icons.gd")
+const TownCatalog = preload("res://content/town.gd")
 
 
 static func current_issue_no(controller: Node) -> int:
@@ -13,8 +15,8 @@ static func current_issue_no(controller: Node) -> int:
 
 
 static func season_name(controller: Node) -> String:
-	var idx: int = clampi(int(controller.season_index), 0, GameData.SEASONS.size() - 1)
-	return str(GameData.SEASONS[idx]["name"])
+	var idx: int = clampi(int(controller.season_index), 0, TownCatalog.SEASONS.size() - 1)
+	return str(TownCatalog.SEASONS[idx]["name"])
 
 
 static func list_residents(controller: Node) -> Array[Dictionary]:
@@ -181,7 +183,7 @@ static func _build_market_metrics(controller: Node, day_num: int) -> Dictionary:
 	var prev_sum: Dictionary = _sum_rows(prev_rows, item_id)
 	var cur_known: bool = not cur_rows.is_empty()
 	var prev_known: bool = not prev_rows.is_empty()
-	var item_name: String = "全部成交" if item_id.is_empty() else GameData.get_resource_name(item_id)
+	var item_name: String = "全部成交" if item_id.is_empty() else IconsCatalog.get_resource_name(item_id)
 	var yield_label: String = "成交笔数" if item_id.is_empty() else "成交量（批）"
 	var tx_ids: Array[String] = []
 	for tx_v in prev_sum.get("tx_ids", []):

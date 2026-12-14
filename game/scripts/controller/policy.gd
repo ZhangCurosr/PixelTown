@@ -19,7 +19,7 @@ static func _make_session_port(scene: TownScene) -> Dictionary:
 		"debit": scene._consume_resources,
 		"ensure_policy_init": func() -> void:
 			if scene.policy_state.is_empty():
-				scene.policy_state = TownPolicy.make_default_state(),
+				scene.policy_state = Policy.make_default_state(),
 		"on_committed": func(_res: Dictionary) -> void:
 			_refresh_and_save(scene),
 	}
@@ -50,29 +50,29 @@ static func _hydrate_policy_from_data(scene: TownScene, data: Dictionary) -> voi
 
 
 static func _build_policy_save_dict(scene: TownScene) -> Dictionary:
-	return Policy.save_to_extensions(scene.policy_state, {}).get("policy", TownPolicy.make_default_state())
+	return Policy.save_to_extensions(scene.policy_state, {})["policy"]
 
 
 ## Returns the agriculture policy speed multiplier (1.15 or 1.25) for farms/orchards, else 1.0.
 static func get_policy_prod_mult(scene: TownScene, btype: String) -> float:
 	if btype != "farm" and btype != "orchard":
 		return 1.0
-	return TownPolicy.get_route_multiplier(scene.policy_state, "agriculture")
+	return Policy.get_route_multiplier(scene.policy_state, "agriculture")
 
 
 ## Returns the active commerce route multiplier (1.0, 1.15, or 1.25).
 static func get_policy_commerce_mult(scene: TownScene) -> float:
-	return TownPolicy.get_route_multiplier(scene.policy_state, "commerce")
+	return Policy.get_route_multiplier(scene.policy_state, "commerce")
 
 
 ## Returns the active scholarship route multiplier (1.0, 1.15, or 1.25).
 static func get_policy_scholarship_mult(scene: TownScene) -> float:
-	return TownPolicy.get_route_multiplier(scene.policy_state, "scholarship")
+	return Policy.get_route_multiplier(scene.policy_state, "scholarship")
 
 
 ## Computes final rounded caravan order gold with active commerce policy multiplier.
 static func get_policy_caravan_gold(scene: TownScene, base_gold: int) -> int:
-	return TownPolicy.compute_caravan_gold(base_gold, scene.policy_state)
+	return Policy.compute_caravan_gold(base_gold, scene.policy_state)
 
 
 ## Registers a per-session listener called with {route_id, projects, affected} on successful policy change.
@@ -120,7 +120,7 @@ static func choose_town_policy(scene: TownScene, route_id: String) -> Dictionary
 ## Builds the exclusive permanent town project for route_id once (30 wood, 20 stone, 1 blueprint).
 static func build_policy_project(scene: TownScene, route_id: String) -> Dictionary:
 	if scene.policy_state.is_empty():
-		scene.policy_state = TownPolicy.make_default_state()
+		scene.policy_state = Policy.make_default_state()
 	var result := Policy.build(scene.policy_state, route_id, scene.resources, scene._consume_resources)
 	if result["ok"]:
 		_refresh_and_save(scene)
