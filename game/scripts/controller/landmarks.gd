@@ -368,7 +368,9 @@ static func claim_landmark_rewards(scene: TownScene, landmark_id: String) -> Dic
 		scene._spawn_floating_text(" ".join(parts), lm["world_pos"], Color(0.68, 0.96, 0.72))
 		HistoryApi.record_discovery(scene.history_state, "landmark_claim", landmark_id, scene.total_days_survived, "领取遗迹待领奖励：%s" % landmark_id)
 		scene._refresh_hud()
-		scene._save_checkpoint()
+		# During a day settlement the outer calendar step owns the single final write.
+		if not scene.is_settling_new_day:
+			scene._save_checkpoint()
 	return claimed
 
 

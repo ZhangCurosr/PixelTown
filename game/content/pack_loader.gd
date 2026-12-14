@@ -1,6 +1,8 @@
 ## Godot 4.5+ · res://tests/test_save_compat_e2e.tscn
 ## Pure data content pack manifest validator, topological loader, and missing/version-mismatch save recovery check.
-## Disallows script execution inside packs and never mutates save payloads on disk.
+## Validates each manifest plus the merged bundle so duplicate IDs across packs are rejected.
+## Disallows script execution inside packs, reports the complete dependency ring, and never
+## mutates save payloads on disk.
 extends RefCounted
 
 const ContentRegistry = preload("res://content/content_registry.gd")
@@ -20,9 +22,10 @@ static func make_base_manifest() -> Dictionary:
 	}
 
 
-static func _add_err(errors: Array[Dictionary], pack_id: String, field: String, code: String, msg: String) -> void:
+static func _add_err(errors: Array[Dictionary], pack_id: String, field: String, code: String, msg: String, source: String = "") -> void:
 	errors.append({
 		"pack_id": pack_id,
+		"source": source if not source.is_empty() else pack_id,
 		"field": field,
 		"code": code,
 		"message": msg,
@@ -45,10 +48,14 @@ static func _has_script_payload(node: Variant) -> bool:
 	return false
 
 
-## Validates a pack set for script bans, duplicate IDs, compat_range, missing/cyclic dependencies, and asset paths.
+## Validates a pack set for script bans, duplicate IDs, compat_range, missing/cyclic dependencies,
+## cross-pack ID collisions, and asset paths. Cycles report the full ring (A -> B -> A).
 static func validate_pack_set(packs: Array, engine_version: int = ENGINE_SCHEMA_VERSION, res_exists_fn: Callable = Callable()) -> Dictionary:
 	var errors: Array[Dictionary] = []
 	var by_id: Dictionary = {}
+	var sources: Dictionary = {}
+	var id_re := RegEx.new()
+	id_re.compile("^[a-z0-9][a-z0-9_.-]*$")
 
 	for p_v in packs:
 		if not (p_v is Dictionary):
@@ -56,55 +63,98 @@ static func validate_pack_set(packs: Array, engine_version: int = ENGINE_SCHEMA_
 			continue
 		var p: Dictionary = p_v as Dictionary
 		var pid: String = str(p.get("id", "")).strip_edges()
+		var source: String = str(p.get("_source_file", pid))
 		if pid.is_empty():
-			_add_err(errors, "", "id", "missing_pack_id", "内容包缺少 id 字段")
+			_add_err(errors, "", "id", "missing_pack_id", "内容包缺少 id 字段", source)
 			continue
 		if by_id.has(pid):
-			_add_err(errors, pid, "id", "duplicate_pack_id", "内容包编号重复: %s" % pid)
+			_add_err(errors, pid, "id", "duplicate_pack_id", "内容包编号重复: %s（%s 与 %s）" % [pid, str(sources.get(pid, pid)), source], source)
 			continue
+		if id_re.search(pid) == null:
+			_add_err(errors, pid, "id", "invalid_pack_id", "内容包编号只允许小写字母、数字、下划线、点和短横线: %s" % pid, source)
 		if _has_script_payload(p):
-			_add_err(errors, pid, "scripts", "script_execution_disabled", "纯数据包禁止包含脚本: %s" % pid)
+			_add_err(errors, pid, "scripts", "script_execution_disabled", "纯数据包禁止包含脚本: %s" % pid, source)
 		var ver: int = int(p.get("version", 0))
 		if ver <= 0:
-			_add_err(errors, pid, "version", "invalid_version", "内容包版本必须为正整数: %s" % pid)
+			_add_err(errors, pid, "version", "invalid_version", "内容包版本必须为正整数: %s" % pid, source)
+		if p.has("max_version") and int(p["max_version"]) < ver:
+			_add_err(errors, pid, "max_version", "invalid_max_version", "内容包 max_version 不能小于 version: %s" % pid, source)
 		var compat: Variant = p.get("compat_range", [])
-		if not (compat is Array) or (compat as Array).size() < 2:
-			_add_err(errors, pid, "compat_range", "invalid_compat_range", "内容包缺少兼容范围 compat_range: %s" % pid)
+		if not (compat is Array) or (compat as Array).size() != 2:
+			_add_err(errors, pid, "compat_range", "invalid_compat_range", "内容包缺少兼容范围 compat_range: %s" % pid, source)
 		else:
 			var min_v: int = int((compat as Array)[0])
 			var max_v: int = int((compat as Array)[1])
-			if engine_version < min_v or engine_version > max_v:
-				_add_err(errors, pid, "compat_range", "incompatible_engine_version", "内容包 %s 仅兼容 %d..%d，当前为 %d" % [pid, min_v, max_v, engine_version])
+			if min_v > max_v:
+				_add_err(errors, pid, "compat_range", "invalid_compat_range", "内容包兼容范围上下限颠倒: %s" % pid, source)
+			elif engine_version < min_v or engine_version > max_v:
+				_add_err(errors, pid, "compat_range", "incompatible_engine_version", "内容包 %s 仅兼容 %d..%d，当前为 %d" % [pid, min_v, max_v, engine_version], source)
 		by_id[pid] = p
+		sources[pid] = source
 
-	# Missing dependency checks
+	# Dependency shape and missing dependency checks.
 	for pid in by_id.keys():
 		var p: Dictionary = by_id[pid]
+		var source: String = str(sources.get(pid, pid))
 		var deps: Variant = p.get("dependencies", [])
-		if deps is Array:
-			for dep_v in deps as Array:
-				var dep_id: String = str(dep_v).strip_edges()
-				if not by_id.has(dep_id):
-					_add_err(errors, pid, "dependencies", "missing_dependency", "内容包 %s 缺少依赖包: %s" % [pid, dep_id])
+		if not (deps is Array):
+			_add_err(errors, pid, "dependencies", "invalid_dependencies", "内容包 dependencies 必须是数组: %s" % pid, source)
+			continue
+		var seen_deps: Dictionary = {}
+		for dep_v in deps as Array:
+			if not (dep_v is String):
+				_add_err(errors, pid, "dependencies", "invalid_dependency", "依赖项必须是字符串: %s" % pid, source)
+				continue
+			var dep_id: String = str(dep_v).strip_edges()
+			if dep_id.is_empty():
+				_add_err(errors, pid, "dependencies", "invalid_dependency", "依赖项不能为空: %s" % pid, source)
+				continue
+			if seen_deps.has(dep_id):
+				_add_err(errors, pid, "dependencies", "duplicate_dependency", "依赖包重复: %s -> %s" % [pid, dep_id], source)
+				continue
+			seen_deps[dep_id] = true
+			if not by_id.has(dep_id):
+				_add_err(errors, pid, "dependencies", "missing_dependency", "内容包 %s 缺少依赖包: %s" % [pid, dep_id], source)
 
-	# Cycle detection via DFS
+	# Cycle detection via DFS, retaining the whole visiting stack for the reported ring.
 	var visit_state: Dictionary = {} # pid -> 0 unvisited, 1 visiting, 2 visited
 	var load_order: Array[String] = []
-	var dfs_result: Dictionary = {"cycle": false}
+	var stack: Array[String] = []
+	var seen_cycles: Dictionary = {}
 	for pid in by_id.keys():
 		if int(visit_state.get(pid, 0)) == 0:
-			_dfs_deps(str(pid), by_id, visit_state, load_order, errors, dfs_result)
+			_dfs_deps(str(pid), by_id, sources, visit_state, stack, load_order, errors, seen_cycles)
 
-	# Content & resource path validation inside each pack
+	# Validate the merged bundle so duplicate content IDs across packs are rejected too.
+	var merged: Dictionary = {"buildings": [], "items": [], "crops": [], "recipes": []}
 	for pid in by_id.keys():
 		var p: Dictionary = by_id[pid]
+		var source: String = str(sources.get(pid, pid))
 		var data_v: Variant = p.get("data", {})
-		if data_v is Dictionary and not (data_v as Dictionary).is_empty():
-			var b_res: Dictionary = ContentRegistry.validate_bundle(data_v as Dictionary, res_exists_fn)
-			if not bool(b_res.get("ok", false)):
-				for b_err in b_res.get("errors", []):
-					if b_err is Dictionary:
-						_add_err(errors, pid, str(b_err.get("field", "data")), str(b_err.get("code", "invalid_resource")), str(b_err.get("message", "")))
+		if not (data_v is Dictionary):
+			_add_err(errors, pid, "data", "invalid_pack_data", "内容包 data 必须是对象: %s" % pid, source)
+			continue
+		var data_d: Dictionary = data_v as Dictionary
+		for key in merged.keys():
+			if not data_d.has(key):
+				continue
+			var rows: Variant = data_d[key]
+			if not (rows is Array):
+				_add_err(errors, pid, key, "invalid_pack_data", "内容包字段必须是数组: %s.%s" % [pid, key], source)
+				continue
+			for row_v in rows as Array:
+				if not (row_v is Dictionary):
+					_add_err(errors, pid, key, "invalid_record", "内容包记录必须是对象: %s.%s" % [pid, key], source)
+					continue
+				var row: Dictionary = (row_v as Dictionary).duplicate(true)
+				if pid != BASE_PACK_ID:
+					row["_source_file"] = source
+				merged[key].append(row)
+	var bundle_res: Dictionary = ContentRegistry.validate_bundle(merged, res_exists_fn)
+	if not bool(bundle_res.get("ok", false)):
+		for b_err in bundle_res.get("errors", []):
+			if b_err is Dictionary:
+				errors.append(b_err)
 
 	return {
 		"ok": errors.is_empty(),
@@ -114,23 +164,41 @@ static func validate_pack_set(packs: Array, engine_version: int = ENGINE_SCHEMA_
 	}
 
 
-static func _dfs_deps(pid: String, by_id: Dictionary, visit_state: Dictionary, load_order: Array[String], errors: Array[Dictionary], dfs_result: Dictionary) -> void:
+static func _dfs_deps(pid: String, by_id: Dictionary, sources: Dictionary, visit_state: Dictionary, stack: Array[String], load_order: Array[String], errors: Array[Dictionary], seen_cycles: Dictionary) -> void:
 	visit_state[pid] = 1
+	stack.append(pid)
 	var p: Dictionary = by_id.get(pid, {})
 	var deps: Variant = p.get("dependencies", [])
 	if deps is Array:
 		for dep_v in deps as Array:
+			if not (dep_v is String):
+				continue
 			var dep_id: String = str(dep_v).strip_edges()
 			if not by_id.has(dep_id):
 				continue
 			var st: int = int(visit_state.get(dep_id, 0))
 			if st == 1:
-				if not bool(dfs_result["cycle"]):
-					dfs_result["cycle"] = true
-					_add_err(errors, pid, "dependencies", "cyclic_dependency", "内容包存在循环依赖: %s <-> %s" % [pid, dep_id])
+				var start_i: int = stack.find(dep_id)
+				var ring: Array[String] = []
+				if start_i >= 0:
+					for i in range(start_i, stack.size()):
+						ring.append(stack[i])
+				ring.append(dep_id)
+				var ring_key: String = " -> ".join(PackedStringArray(ring))
+				if not seen_cycles.has(ring_key):
+					seen_cycles[ring_key] = true
+					errors.append({
+						"pack_id": pid,
+						"source": str(sources.get(pid, pid)),
+						"field": "dependencies",
+						"code": "cyclic_dependency",
+						"cycle": ring,
+						"message": "内容包存在循环依赖: %s" % ring_key,
+					})
 			elif st == 0:
-				_dfs_deps(dep_id, by_id, visit_state, load_order, errors, dfs_result)
+				_dfs_deps(dep_id, by_id, sources, visit_state, stack, load_order, errors, seen_cycles)
 	visit_state[pid] = 2
+	stack.pop_back()
 	load_order.append(pid)
 
 

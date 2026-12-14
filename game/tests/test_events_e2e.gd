@@ -44,13 +44,43 @@ func _advance_one_day(ctrl: Node) -> void:
 	ctrl._tick_time_and_seasons(0.1)
 
 
-func _setup_seeded_ctrl(packed: PackedScene) -> Node:
+func _setup_seeded_ctrl(packed: PackedScene, probe_saves: bool = false) -> Node:
 	var ctrl: Node = packed.instantiate()
+	if probe_saves:
+		ctrl.set_script(load("res://tests/save_probe_controller.gd"))
 	add_child(ctrl)
 	ctrl._init_noise(202612)
 	ctrl.resources["food"] = 20
 	ctrl.resources["gold"] = 40
 	return ctrl
+
+
+func _read_storage_save() -> Dictionary:
+	if not FileAccess.file_exists("user://pillowfort_storage.json"):
+		return {}
+	var f := FileAccess.open("user://pillowfort_storage.json", FileAccess.READ)
+	if f == null:
+		return {}
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not (parsed is Dictionary):
+		return {}
+	var raw: Variant = (parsed as Dictionary).get(GameData.SAVE_KEY, {})
+	return raw if raw is Dictionary else {}
+
+
+func _has_half_day_snapshot(snapshots: Array) -> bool:
+	for snap_v in snapshots:
+		if not (snap_v is Dictionary):
+			continue
+		var snap: Dictionary = snap_v
+		var exts: Dictionary = snap.get("extensions", {})
+		var outpost: Dictionary = exts.get("outpost", {})
+		if not bool(outpost.get("exists", false)):
+			continue
+		if int(outpost.get("last_settled_day", 0)) != int(snap.get("total_days_survived", 0)):
+			return true
+	return false
 
 
 func _run_all() -> void:
@@ -238,7 +268,7 @@ func _run_arch11_inventory_tests(packed: PackedScene) -> void:
 
 func _run_arch13_scheduler_tests(packed: PackedScene) -> void:
 	# Same-day test with: pending_rewards + outpost arrival + outpost food shortage + active treaty + due followup (Day 5 periodic slot)
-	var c_s: Node = _setup_seeded_ctrl(packed)
+	var c_s: Node = _setup_seeded_ctrl(packed, true)
 	c_s.total_days_survived = 4
 	c_s.day_in_season = 4
 	c_s.event_state["last_day"] = 4
@@ -277,9 +307,34 @@ func _run_arch13_scheduler_tests(packed: PackedScene) -> void:
 		"payload": {},
 	})
 
+	# Landmark overflow rewards due during the same settlement (item 9): claiming must not
+	# trigger its own half-day write before the outpost/treaty/followup phases finish.
+	var lm_claim_id: String = str(c_s.landmarks_by_id.keys()[0])
+	c_s.landmarks_by_id[lm_claim_id]["pending_rewards"] = {"gold": 5}
+	var gold_before := int(c_s.resources["gold"])
+
 	# Advance Day 4 -> Day 5 (day_in_season 5)
+	var saves_before_day5: int = int(c_s.save_attempts)
 	_advance_one_day(c_s)
 	_assert_eq("ARCH13_day5_order", c_s.last_day_settlement_order, DayScheduler.DEFAULT_PHASE_ORDER)
+	_assert_eq("ARCH13_day5_single_final_save", int(c_s.save_attempts) - saves_before_day5, 1)
+	_assert_eq("ARCH13_no_half_day_snapshot", _has_half_day_snapshot(c_s.save_snapshots), false)
+	var day5_snap: Dictionary = c_s.save_snapshots[-1]
+	var day5_exts: Dictionary = day5_snap.get("extensions", {})
+	_assert_eq("ARCH13_day5_saved_main_day", int(day5_snap.get("total_days_survived", 0)), 5)
+	_assert_eq("ARCH13_day5_saved_outpost_day", int((day5_exts.get("outpost", {}) as Dictionary).get("last_settled_day", 0)), 5)
+	_assert_eq("ARCH13_day5_saved_event_last_day", int((day5_exts.get("events", {}) as Dictionary).get("last_day", 0)), 5)
+	_assert_eq("ARCH13_day5_saved_stone_plus4", int((day5_snap.get("resources", {}) as Dictionary).get("stone", 0)), stone_before + 4)
+	_assert_eq("ARCH13_day5_saved_gold_plus5", int((day5_snap.get("resources", {}) as Dictionary).get("gold", 0)), gold_before + 5)
+	var day5_lm_rec: Dictionary = {}
+	for rec_v in ((day5_exts.get("landmarks", {}) as Dictionary).get("records", []) as Array):
+		if rec_v is Dictionary and str((rec_v as Dictionary).get("id", "")) == lm_claim_id:
+			day5_lm_rec = rec_v
+			break
+	_assert_eq("ARCH13_day5_saved_landmark_pending_cleared", (day5_lm_rec.get("pending_rewards", {}) as Dictionary).is_empty(), true)
+	var disk_day5: Dictionary = _read_storage_save()
+	_assert_eq("ARCH13_day5_disk_main_day", int(disk_day5.get("total_days_survived", 0)), 5)
+	_assert_eq("ARCH13_day5_disk_outpost_day", int((((disk_day5.get("extensions", {}) as Dictionary).get("outpost", {})) as Dictionary).get("last_settled_day", 0)), 5)
 	_assert_eq("ARCH13_pending_stone_plus4", int(c_s.resources["stone"]), stone_before + 4)
 	_assert_eq("ARCH13_arrival_wood_plus6", int(c_s.resources["wood"]), wood_before + 6)
 	_assert_eq("ARCH13_treaty_food_minus4", int(c_s.resources["food"]), food_before - 4)
@@ -290,16 +345,23 @@ func _run_arch13_scheduler_tests(packed: PackedScene) -> void:
 	_assert_eq("ARCH13_pending_is_followup_thanks", str((c_s.event_state["pending"][0] as Dictionary).get("event_id", "")), "thanks")
 
 	# Repeat same day -> deduped, zero extra changes
+	var saves_before_repeat: int = int(c_s.save_attempts)
 	var repeat_res: bool = c_s._on_new_day_settled()
 	_assert_eq("ARCH13_same_day_deduped", repeat_res, false)
+	_assert_eq("ARCH13_same_day_no_write", int(c_s.save_attempts) - saves_before_repeat, 0)
 	_assert_eq("ARCH13_same_day_ore_unchanged", int(c_s.resources["ore"]), ore_before + 3)
 
 	# Season rollover Day 5 -> Summer Day 1 (Day 6) settles once & reload keeps last_day=6 without re-settling
+	var saves_before_day6: int = int(c_s.save_attempts)
 	_advance_one_day(c_s)
 	_assert_eq("ARCH13_season_changed_to_summer", int(c_s.season_index), 1)
 	_assert_eq("ARCH13_day6_settled", int(c_s.event_state["last_day"]), 6)
+	_assert_eq("ARCH13_day6_single_final_save", int(c_s.save_attempts) - saves_before_day6, 1)
+	_assert_eq("ARCH13_day6_no_half_day_snapshot", _has_half_day_snapshot(c_s.save_snapshots), false)
 	var ore_day6 := int(c_s.resources["ore"])
-	var save_d6: Dictionary = JSON.parse_string(JSON.stringify(c_s._build_save_dict())) as Dictionary
+	var save_d6: Dictionary = _read_storage_save()
+	_assert_eq("ARCH13_day6_disk_main_day", int(save_d6.get("total_days_survived", 0)), 6)
+	_assert_eq("ARCH13_day6_disk_outpost_day", int((((save_d6.get("extensions", {}) as Dictionary).get("outpost", {})) as Dictionary).get("last_settled_day", 0)), 6)
 	c_s.queue_free()
 	await get_tree().process_frame
 
@@ -310,7 +372,46 @@ func _run_arch13_scheduler_tests(packed: PackedScene) -> void:
 	c_rel.time_scale = 0.0
 	_assert_eq("ARCH13_reload_no_double_settle", c_rel._on_new_day_settled(), false)
 	_assert_eq("ARCH13_reload_ore_unchanged", int(c_rel.resources["ore"]), ore_day6)
+	_assert_eq("ARCH13_reload_outpost_day6", int((c_rel.outpost_state as Dictionary).get("last_settled_day", 0)), 6)
 	GameData.pending_load_save = false
 	GameData.cached_save_data = {}
 	c_rel.queue_free()
+	await get_tree().process_frame
+
+	# Pending event rewards are the only dirty phase: still one final write, no replay duplicate.
+	var c_p: Node = _setup_seeded_ctrl(packed, true)
+	c_p.total_days_survived = 4
+	c_p.day_in_season = 4
+	c_p.event_state["last_day"] = 4
+	c_p.event_state["next_periodic_day"] = 99
+	c_p.event_state["pending_rewards"] = {"stone": 4}
+	c_p.family_state["last_dinner_day"] = 5
+	c_p.festival_state["result"] = "skipped"
+	c_p.festival_state["last_settled_key"] = Festivals.make_instance_key(c_p.year, c_p.season_index)
+	var stone_before_pending := int(c_p.resources["stone"])
+	var saves_before_pending: int = int(c_p.save_attempts)
+	_advance_one_day(c_p)
+	_assert_eq("ARCH13_pending_only_day5", int(c_p.total_days_survived), 5)
+	_assert_eq("ARCH13_pending_only_single_save", int(c_p.save_attempts) - saves_before_pending, 1)
+	_assert_eq("ARCH13_pending_only_stone_plus4", int(c_p.resources["stone"]), stone_before_pending + 4)
+	_assert_eq("ARCH13_pending_only_cleared", (c_p.event_state["pending_rewards"] as Dictionary).has("stone"), false)
+	var pending_disk: Dictionary = _read_storage_save()
+	var pending_exts: Dictionary = pending_disk.get("extensions", {})
+	_assert_eq("ARCH13_pending_only_disk_stone", int((pending_disk.get("resources", {}) as Dictionary).get("stone", 0)), stone_before_pending + 4)
+	_assert_eq("ARCH13_pending_only_disk_cleared", ((pending_exts.get("events", {}) as Dictionary).get("pending_rewards", {}) as Dictionary).has("stone"), false)
+	_assert_eq("ARCH13_pending_only_disk_last_day", int((pending_exts.get("events", {}) as Dictionary).get("last_day", 0)), 5)
+	c_p.queue_free()
+	await get_tree().process_frame
+
+	GameData.cached_save_data = pending_disk
+	GameData.pending_load_save = true
+	var c_pr: Node = packed.instantiate()
+	add_child(c_pr)
+	c_pr.time_scale = 0.0
+	_assert_eq("ARCH13_pending_reload_no_resettle", c_pr._on_new_day_settled(), false)
+	_assert_eq("ARCH13_pending_reload_stone", int(c_pr.resources["stone"]), stone_before_pending + 4)
+	_assert_eq("ARCH13_pending_reload_cleared", (c_pr.event_state["pending_rewards"] as Dictionary).has("stone"), false)
+	GameData.pending_load_save = false
+	GameData.cached_save_data = {}
+	c_pr.queue_free()
 	await get_tree().process_frame

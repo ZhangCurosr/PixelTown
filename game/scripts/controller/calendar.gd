@@ -42,6 +42,10 @@ static func _tick_time_and_seasons(scene: TownScene, dt: float) -> void:
 	var next_cal: Dictionary = cal_res["state"]
 	var crossed: Array = cal_res["crossed_days"]
 	scene.day_progress = float(next_cal["day_progress"])
+	var settlement_dirty: bool = false
+	var outer_settling: bool = scene.is_settling_new_day
+	# One outer layer owns the whole day transition: nothing inside may persist a half-settled day.
+	scene.is_settling_new_day = true
 
 	for step_v in crossed:
 		var step: Dictionary = step_v
@@ -84,7 +88,12 @@ static func _tick_time_and_seasons(scene: TownScene, dt: float) -> void:
 		if season_changed:
 			scene.last_season_transition_order.append("daily_events_and_festivals")
 		if season_changed or events_dirty:
-			scene._save_checkpoint()
+			settlement_dirty = true
+
+	scene.is_settling_new_day = outer_settling
+	if settlement_dirty:
+		# Whole settlement finished for every crossed day; only this outer layer writes.
+		scene._save_checkpoint()
 
 	# Smooth day/night + seasonal tint
 	var target_s_tint: Color = GameData.SEASONS[scene.season_index]["tint"]

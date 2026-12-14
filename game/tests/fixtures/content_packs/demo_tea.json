@@ -1,0 +1,30 @@
+{
+	"id": "demo_tea",
+	"version": 1,
+	"compat_range": [7, 8],
+	"dependencies": ["demo_seeds"],
+	"data": {
+		"crops": [
+			{
+				"id": "demo_cloud_tea",
+				"name": "云雾茶",
+				"seasons": [1, 2],
+				"food_mult": 1.15,
+				"gold_price": 14,
+				"crop_yield": 3,
+				"sell_gold": 9,
+				"icon": "res://assets/sprites/icon_crop_wheat.png",
+				"desc": "内容包测试茶树，依赖 demo_seeds 提供灵草。"
+			}
+		],
+		"recipes": [
+			{
+				"id": "recipe_demo_tea_brew",
+				"building_id": "brewery",
+				"inputs": {"demo_herb": 1, "water": 2},
+				"output": "ale",
+				"duration": 7.0
+			}
+		]
+	}
+}

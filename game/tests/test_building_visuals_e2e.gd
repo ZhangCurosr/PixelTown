@@ -11,6 +11,7 @@ var _capture_dir: String = ""
 
 const ContentRegistry = preload("res://content/content_registry.gd")
 const PackLoader = preload("res://content/pack_loader.gd")
+const IconsCatalog = preload("res://content/icons.gd")
 
 
 func _assert_eq(label: String, actual: Variant, expected: Variant) -> void:
@@ -268,6 +269,8 @@ func _run_arch24_registry_tests(packed: PackedScene) -> void:
 	_assert_eq("ARCH24_register_crop_ok", bool(reg_res["ok"]), true)
 	_assert_eq("ARCH24_crop_display_name", GameData.get_item_name("test_paddy_rice"), "测试水稻")
 	_assert_true("ARCH24_crop_display_icon", GameData.get_item_icon("test_paddy_rice") != null)
+	_assert_eq("ARCH24_shared_resource_name", GameData.get_resource_name("wood"), "木材")
+	_assert_eq("ARCH24_static_name_table", IconsCatalog.get_resource_name("ale"), "麦酒")
 
 	GameData.pending_load_save = false
 	GameData.cached_save_data = {}
@@ -341,11 +344,36 @@ func _run_arch29_pack_validation_tests() -> void:
 	var cyc_b: Dictionary = {"id": "cyc_b", "version": 1, "compat_range": [7, 8], "dependencies": ["cyc_a"]}
 	var cyc_res: Dictionary = PackLoader.validate_pack_set([base_p, cyc_a, cyc_b])
 	_assert_eq("ARCH29_cycle_rejected", bool(cyc_res["ok"]), false)
-	var has_cycle_err := false
+	var cycle_msg := ""
 	for e in cyc_res["errors"]:
 		if str((e as Dictionary).get("code", "")) == "cyclic_dependency":
-			has_cycle_err = true
-	_assert_eq("ARCH29_cycle_code", has_cycle_err, true)
+			cycle_msg = str((e as Dictionary).get("message", ""))
+	_assert_eq("ARCH29_cycle_code", not cycle_msg.is_empty(), true)
+	_assert_true("ARCH29_cycle_reports_full_ring", cycle_msg.contains("cyc_a -> cyc_b -> cyc_a"), cycle_msg)
+
+	var cyc_self: Dictionary = {"id": "cyc_self", "version": 1, "compat_range": [7, 8], "dependencies": ["cyc_self"]}
+	var self_res: Dictionary = PackLoader.validate_pack_set([base_p, cyc_self])
+	var self_msg := ""
+	for e in self_res["errors"]:
+		if str((e as Dictionary).get("code", "")) == "cyclic_dependency":
+			self_msg = str((e as Dictionary).get("message", ""))
+	_assert_true("ARCH29_self_cycle_reports_ring", self_msg.contains("cyc_self -> cyc_self"), self_msg)
+
+	# Duplicate content ID across two different packs must be rejected with file and field.
+	var cross_a: Dictionary = valid_addon.duplicate(true)
+	cross_a["id"] = "cross_a"
+	cross_a["dependencies"] = ["base"]
+	var cross_b: Dictionary = valid_addon.duplicate(true)
+	cross_b["id"] = "cross_b"
+	cross_b["dependencies"] = ["base"]
+	var cross_res: Dictionary = PackLoader.validate_pack_set([base_p, cross_a, cross_b])
+	_assert_eq("ARCH29_cross_pack_dup_rejected", bool(cross_res["ok"]), false)
+	var cross_err: Dictionary = {}
+	for e in cross_res["errors"]:
+		if str((e as Dictionary).get("code", "")) == "duplicate_id":
+			cross_err = e as Dictionary
+	_assert_eq("ARCH29_cross_pack_dup_file", str(cross_err.get("file", "")), "cross_b")
+	_assert_eq("ARCH29_cross_pack_dup_field", str(cross_err.get("field", "")), "id")
 
 	# Reject missing asset path & reject executable script payload
 	var bad_res_pack: Dictionary = valid_addon.duplicate(true)

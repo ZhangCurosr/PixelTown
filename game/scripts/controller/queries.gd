@@ -3,6 +3,7 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const ResourceSnapshot = preload("res://scripts/controller/resource_snapshot.gd")
 
 
 # --- Helper Queries for AI ---
@@ -96,6 +97,12 @@ static func get_building_by_id(scene: TownScene, bid: int) -> Dictionary:
 	return scene.buildings.get(bid, {})
 
 
+static func _economy_randf(scene: TownScene) -> float:
+	if scene.rng_streams != null:
+		return scene.rng_streams.randf_stream("economy")
+	return randf()
+
+
 static func get_resource_node_by_id(scene: TownScene, rid: int) -> Dictionary:
 	return scene.resource_nodes.get(rid, {})
 
@@ -115,8 +122,8 @@ static func harvest_resource_node(scene: TownScene, rid: int, amount: int) -> Di
 		yield_type = "gold"
 		taken = maxi(2, int(round(float(raw_taken) * 1.4))) if raw_taken > 0 else 0
 	elif node_type == "crystal":
-		yield_type = "ore" if randf() < 0.6 else "stone"
-		if raw_taken > 0 and randf() < 0.18:
+		yield_type = "ore" if _economy_randf(scene) < 0.6 else "stone"
+		if raw_taken > 0 and _economy_randf(scene) < 0.18:
 			scene.add_resource("blueprint", 1, (rn["world_pos"] as Vector2) + Vector2(0, -24))
 			scene.show_alert("从晶石矿脉中采集到 1 份古代蓝图！", Color(0.45, 1.0, 0.92), 3.5)
 
@@ -129,6 +136,7 @@ static func harvest_resource_node(scene: TownScene, rid: int, amount: int) -> Di
 		tw.tween_property(spr, "rotation", 0.14, 0.06)
 		tw.tween_property(spr, "rotation", 0.0, 0.08)
 	if int(rn["amount"]) <= 0:
+		ResourceSnapshot.note_depleted(scene, rn)
 		var cell: Vector2i = rn["cell"]
 		var cpos: Vector2i = rn.get("chunk", scene._cell_to_chunk(cell))
 		scene.occupancy.erase(cell)

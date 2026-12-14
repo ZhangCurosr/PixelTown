@@ -38,7 +38,7 @@ func _ready() -> void:
 	call_deferred("_run_all")
 
 
-func _make_ctrl(packed: PackedScene, save_dict: Dictionary = {}) -> Node:
+func _make_ctrl(packed: PackedScene, save_dict: Dictionary = {}, probe_saves: bool = false) -> Node:
 	if save_dict.is_empty():
 		GameData.pending_load_save = false
 		GameData.cached_save_data = {}
@@ -46,9 +46,33 @@ func _make_ctrl(packed: PackedScene, save_dict: Dictionary = {}) -> Node:
 		GameData.cached_save_data = JSON.parse_string(JSON.stringify(save_dict)) as Dictionary
 		GameData.pending_load_save = true
 	var ctrl: Node = packed.instantiate()
+	if probe_saves:
+		ctrl.set_script(load("res://tests/save_probe_controller.gd"))
 	add_child(ctrl)
 	ctrl.time_scale = 0.0
 	return ctrl
+
+
+func _read_storage_save() -> Dictionary:
+	if not FileAccess.file_exists("user://pillowfort_storage.json"):
+		return {}
+	var f := FileAccess.open("user://pillowfort_storage.json", FileAccess.READ)
+	if f == null:
+		return {}
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not (parsed is Dictionary):
+		return {}
+	var raw: Variant = (parsed as Dictionary).get(GameData.SAVE_KEY, {})
+	return raw if raw is Dictionary else {}
+
+
+func _count_history_kind(state: Dictionary, kind: String) -> int:
+	var count: int = 0
+	for entry_v in state.get("entries", []):
+		if entry_v is Dictionary and str((entry_v as Dictionary).get("kind", "")) == kind:
+			count += 1
+	return count
 
 
 func _capture(path: String) -> void:
@@ -163,6 +187,81 @@ func _run_all() -> void:
 	# Same mine_a blocked for rest of Day 3
 	_assert_eq("14A_same_day_mine_a_locked", bool(ctrl3.can_start_cave_run("mine_a")["ok"]), false)
 	ctrl3.queue_free()
+	await get_tree().process_frame
+
+	# --- 14-D / ARCH-22: one atomic claim, one real write, every persisted snapshot replays safely ---
+	var ctrl_tx: Node = _make_ctrl(packed, {}, true)
+	ctrl_tx.total_days_survived = 3
+	_spawn_test_mine(ctrl_tx, "mine_tx", Vector2i(14, 0), true)
+	ctrl_tx.resources["ration"] = 20
+	ctrl_tx.resources["water"] = 20
+	ctrl_tx.resources["ore"] = 0
+	ctrl_tx.resources["blueprint"] = 0
+	ctrl_tx.start_cave_run("mine_tx")
+	for step_id in ["shallow_mine", "crystal_chamber", "ruin", "crystal_chamber", "shallow_mine", "entrance"]:
+		ctrl_tx.step_cave_run(step_id)
+	var tx_pending: Dictionary = (ctrl_tx.cave_state.get("pending_claim", {}) as Dictionary).duplicate(true)
+	_assert_eq("TX_pending_ore_3", int((tx_pending.get("resources", {}) as Dictionary).get("ore", 0)), 3)
+	_assert_eq("TX_pending_cluster_1", int((tx_pending.get("collectibles", {}) as Dictionary).get("cluster", 0)), 1)
+	var tx_pre_claim: Dictionary = ctrl_tx._build_save_dict()
+	var tx_saves_before: int = int(ctrl_tx.save_attempts)
+	var tx_claim: Dictionary = ctrl_tx.claim_cave_pending()
+	_assert_eq("TX_claim_ok", bool(tx_claim.get("ok", false)), true)
+	_assert_eq("TX_claim_writes_once", int(ctrl_tx.save_attempts) - tx_saves_before, 1)
+	var tx_final: Dictionary = ctrl_tx.save_snapshots[-1]
+	var tx_final_exts: Dictionary = tx_final.get("extensions", {})
+	var tx_final_cave: Dictionary = tx_final_exts.get("cave", {})
+	_assert_eq("TX_final_snapshot_pending_cleared", (tx_final_cave.get("pending_claim", {}) as Dictionary).is_empty(), true)
+	_assert_eq("TX_final_snapshot_ore_3", int((tx_final.get("resources", {}) as Dictionary).get("ore", 0)), 3)
+	_assert_eq("TX_final_snapshot_bp_1", int((tx_final.get("resources", {}) as Dictionary).get("blueprint", 0)), 1)
+	_assert_eq("TX_final_snapshot_cluster_1", int((((tx_final_exts.get("collection", {}) as Dictionary).get("bag", {})) as Dictionary).get("cluster", 0)), 1)
+	_assert_eq("TX_final_snapshot_history_once", _count_history_kind(tx_final_exts.get("history", {}), "cave_claim"), 1)
+
+	var tx_disk: Dictionary = _read_storage_save()
+	var tx_disk_exts: Dictionary = tx_disk.get("extensions", {})
+	var tx_disk_cave: Dictionary = tx_disk_exts.get("cave", {})
+	_assert_eq("TX_disk_snapshot_pending_cleared", (tx_disk_cave.get("pending_claim", {}) as Dictionary).is_empty(), true)
+	_assert_eq("TX_disk_snapshot_ore_3", int((tx_disk.get("resources", {}) as Dictionary).get("ore", 0)), 3)
+	var tx_disk_bag: Dictionary = (tx_disk_exts.get("collection", {}) as Dictionary).get("bag", {})
+	_assert_eq("TX_disk_snapshot_cluster_1", int(tx_disk_bag.get("cluster", 0)), 1)
+
+	# The old sequence persisted stock+collection while pending_claim still existed.
+	var tx_partial_found: bool = false
+	for snap_v in ctrl_tx.save_snapshots:
+		if not (snap_v is Dictionary):
+			continue
+		var snap: Dictionary = snap_v
+		var snap_exts: Dictionary = snap.get("extensions", {})
+		var snap_cave: Dictionary = snap_exts.get("cave", {})
+		if (snap_cave.get("pending_claim", {}) as Dictionary).is_empty():
+			continue
+		var snap_col: Dictionary = snap_exts.get("collection", {})
+		var granted_ore: int = int((snap.get("resources", {}) as Dictionary).get("ore", 0))
+		var granted_bp: int = int((snap.get("resources", {}) as Dictionary).get("blueprint", 0))
+		var granted_cluster: int = int(((snap_col.get("bag", {}) as Dictionary)).get("cluster", 0))
+		if granted_ore > 0 or granted_bp > 0 or granted_cluster > 0:
+			tx_partial_found = true
+	_assert_eq("TX_no_partial_claim_snapshot", tx_partial_found, false)
+
+	var tx_snapshots: Array = ctrl_tx.save_snapshots.duplicate()
+	tx_snapshots.append(tx_pre_claim)
+	var tx_replay_max_ore: int = 0
+	var tx_replay_max_cluster: int = 0
+	var tx_replay_max_history: int = 0
+	for i in range(tx_snapshots.size()):
+		var replay: Node = _make_ctrl(packed, tx_snapshots[i] as Dictionary, true)
+		replay.claim_cave_pending()
+		var replay_exts: Dictionary = replay._build_save_dict().get("extensions", {})
+		var replay_bag: Dictionary = ((replay_exts.get("collection", {}) as Dictionary).get("bag", {}) as Dictionary)
+		tx_replay_max_ore = maxi(tx_replay_max_ore, int(replay.resources["ore"]))
+		tx_replay_max_cluster = maxi(tx_replay_max_cluster, int(replay_bag.get("cluster", 0)))
+		tx_replay_max_history = maxi(tx_replay_max_history, _count_history_kind(replay_exts.get("history", {}), "cave_claim"))
+		replay.queue_free()
+		await get_tree().process_frame
+	_assert_eq("TX_replay_max_ore_3", tx_replay_max_ore, 3)
+	_assert_eq("TX_replay_max_cluster_1", tx_replay_max_cluster, 1)
+	_assert_eq("TX_replay_history_once", tx_replay_max_history, 1)
+	ctrl_tx.queue_free()
 	await get_tree().process_frame
 
 	# --- 14-D Retreat loss check (3 ore, 1 bp, 1 cluster -> 1 ore, 1 bp, 1 cluster) ---

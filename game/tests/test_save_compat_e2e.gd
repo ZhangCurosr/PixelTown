@@ -2,12 +2,15 @@
 # Runtime: Godot 4.8 GDScript scene (requires GameData/SfxManager/PillowfortStorage autoloads).
 # Does: Verifies ARCH-04 cross-version save compatibility using immutable JSON fixtures (v7 legacy,
 # v8 policy+families+events, v8 with unknown sibling keys) across _hydrate_from_save ->
-# _build_save_dict -> JSON text roundtrips, double-load non-reward, and fresh settlement isolation.
+# _build_save_dict -> JSON text roundtrips, double-load non-reward, fresh settlement isolation,
+# unknown-building save blocking, the pause-menu exit gate on write failure, storage replace
+# safety, and resource-node deltas captured through the real harvest entry.
 # Does not: Modify fixture files or read player saves.
 extends Node
 
 const SavePipeline = preload("res://infrastructure/persistence/save_pipeline.gd")
 const PackLoader = preload("res://content/pack_loader.gd")
+const PersistenceOps = preload("res://scripts/controller/persistence.gd")
 
 const FIXTURES := [
 	"res://tests/fixtures/save_compat/save_v7_legacy.json",
@@ -212,6 +215,14 @@ func _run_all() -> void:
 	# --- 6. ARCH-14: future version guard, corrupted sample, write failure non-overwrite, Web 64K/256K budget ---
 	await _run_arch14_pipeline_tests(packed, v8_data)
 	await _run_arch29_content_pack_tests(packed)
+	await _run_arch14_building_preservation_tests(packed, v8_data)
+	await _run_arch14_save_gate_tests(packed, v8_data)
+	await _run_arch14_settlement_guard_tests(packed, v8_data)
+	await _run_appearance_persistence_tests(packed, v8_data)
+	await _run_resource_delta_wiring_tests(packed, v8_data)
+	await _run_storage_safe_replace_tests()
+	_run_save_pipeline_building_checks()
+	await _run_exit_button_failure_test(packed, v8_data)
 
 	if _failures.is_empty():
 		print("ALL_ARCH04_SAVE_COMPAT_TESTS_PASSED")
@@ -238,9 +249,11 @@ func _run_arch14_pipeline_tests(packed: PackedScene, valid_v8: Dictionary) -> vo
 
 	# Persist a baseline good save (gold=145), then try loading future v99 & simulated disk failure
 	var c_ok: Node = _make_ctrl(packed, valid_v8)
+	var expected_bytes: int = JSON.stringify(c_ok._build_save_dict()).to_utf8_buffer().size()
 	var s1: Dictionary = await c_ok._save_checkpoint()
 	_assert_eq("ARCH14_initial_save_ok", bool(s1.get("ok", false)), true)
 	_assert_true("ARCH14_save_bytes_under_64k", int(c_ok.last_save_bytes) > 0 and int(c_ok.last_save_bytes) < SavePipeline.WEB_SINGLE_KEY_LIMIT_BYTES, "bytes=%d" % int(c_ok.last_save_bytes))
+	_assert_eq("ARCH14_save_bytes_exact", int(c_ok.last_save_bytes), expected_bytes)
 
 	# Simulate write rejection -> must NOT display saved alert & must keep gold=145
 	c_ok.resources["gold"] = 999
@@ -283,6 +296,13 @@ func _run_arch14_pipeline_tests(packed: PackedScene, valid_v8: Dictionary) -> vo
 	var b_total := SavePipeline.check_web_payload_budget(GameData.SAVE_KEY, {"blob": mid_blob}, 230000)
 	_assert_eq("ARCH14_web_256k_total_exceeded", bool(b_total["ok"]), false)
 	_assert_eq("ARCH14_web_256k_reason", str(b_total["reason"]), "web_total_limit")
+
+	# Pre-serialized budget check must agree with the payload overload (same message text).
+	var budget_payload := {"blob": mid_blob, "count": 7, "tag": "中文"}
+	var via_payload := SavePipeline.check_web_payload_budget(GameData.SAVE_KEY, budget_payload)
+	var via_json := SavePipeline.check_web_payload_budget_from_json(JSON.stringify(budget_payload))
+	_assert_eq("ARCH14_budget_json_bytes_match", int(via_json["bytes"]), int(via_payload["bytes"]))
+	_assert_eq("ARCH14_budget_json_ok_match", bool(via_json["ok"]), bool(via_payload["ok"]))
 	await PillowfortStorage.clear()
 
 
@@ -368,7 +388,11 @@ func _run_arch29_content_pack_tests(packed: PackedScene) -> void:
 	# State 4: Pack version too high (addon_rice v99 > max_version 1) -> rejects, blocks overwrite, preserves hash
 	var addon_v99: Dictionary = addon_v1.duplicate(true)
 	addon_v99["version"] = 99
-	GameData.register_content_packs([base_p, addon_v99])
+	# register_content_packs now refuses invalid sets and keeps the old registry, so install the
+	# too-new pack directly: this scene asserts the save-side check, not pack registration.
+	GameData.active_content_packs.clear()
+	GameData.active_content_packs.append(base_p)
+	GameData.active_content_packs.append(addon_v99)
 	var c_s4: Node = _make_ctrl(packed, save_snapshot)
 	_assert_eq("ARCH29_state4_too_high_blocks_overwrite", bool(c_s4.save_overwrite_blocked), true)
 	_assert_eq("ARCH29_state4_too_high_reason", str(c_s4.last_pack_recovery_info.get("reason", "")), "pack_version_too_high")
@@ -380,4 +404,379 @@ func _run_arch29_content_pack_tests(packed: PackedScene) -> void:
 	await get_tree().process_frame
 
 	GameData.reset_custom_crops()
+	await PillowfortStorage.clear()
+
+
+# --- ARCH-14: unknown building records must never be dropped by a save ---
+
+func _read_local_store_file() -> Dictionary:
+	var path := "user://pillowfort_storage.json"
+	if not FileAccess.file_exists(path):
+		return {}
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return {}
+	var raw := f.get_as_text()
+	f.close()
+	var parsed: Variant = JSON.parse_string(raw)
+	if parsed is Dictionary:
+		return parsed
+	return {}
+
+
+func _store_gold(store: Dictionary) -> int:
+	var payload: Dictionary = {}
+	if store.get(GameData.SAVE_KEY) is Dictionary:
+		payload = store[GameData.SAVE_KEY]
+	var resources: Dictionary = {}
+	if payload.get("resources") is Dictionary:
+		resources = payload["resources"]
+	return int(resources.get("gold", -1))
+
+
+func _run_arch14_building_preservation_tests(packed: PackedScene, valid_v8: Dictionary) -> void:
+	await PillowfortStorage.clear()
+	var unknown_save: Dictionary = valid_v8.duplicate(true)
+	var records: Array = (unknown_save["buildings"] as Array).duplicate(true)
+	records.append({"type": "removed_mill", "cx": 100, "cy": 100, "level": 2})
+	unknown_save["buildings"] = records
+	var exts: Dictionary = (unknown_save.get("extensions", {}) as Dictionary).duplicate(true)
+	exts["unknown"] = {"value": 123}
+	unknown_save["extensions"] = exts
+	var seeded: Dictionary = await PillowfortStorage.set_value(GameData.SAVE_KEY, unknown_save)
+	_assert_eq("ARCH14_unknown_fixture_written", bool(seeded["ok"]), true)
+	var disk_before: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	var hash_before: String = JSON.stringify(disk_before["data"]).sha256_text()
+	var records_before: int = ((disk_before["data"] as Dictionary)["buildings"] as Array).size()
+
+	var c_unk: Node = _make_ctrl(packed, disk_before["data"] as Dictionary)
+	_assert_eq("ARCH14_unknown_loads_known_buildings", c_unk.buildings.size(), 4)
+	_assert_eq("ARCH14_unknown_blocks_overwrite", bool(c_unk.save_overwrite_blocked), true)
+	_assert_true("ARCH14_unknown_alert_lists_type", str(c_unk.alert_label.text).contains("removed_mill"), str(c_unk.alert_label.text))
+	_assert_true("ARCH14_unknown_alert_lists_cell", str(c_unk.alert_label.text).contains("(100,100)"), str(c_unk.alert_label.text))
+	var blocked_meta: Array = c_unk.get_meta("save_blocked_buildings", [])
+	_assert_eq("ARCH14_unknown_blocked_meta_count", blocked_meta.size(), 1)
+	var kept_ext: Dictionary = {}
+	if c_unk.save_extensions.get("unknown") is Dictionary:
+		kept_ext = c_unk.save_extensions["unknown"]
+	_assert_eq("ARCH14_unknown_extension_kept", int(kept_ext.get("value", 0)), 123)
+
+	c_unk.resources["gold"] = 777
+	var manual: Dictionary = await c_unk._save_checkpoint()
+	_assert_eq("ARCH14_unknown_manual_save_refused", bool(manual["ok"]), false)
+	var disk_manual: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("ARCH14_unknown_manual_kept_disk", JSON.stringify(disk_manual["data"]).sha256_text(), hash_before)
+	_assert_eq("ARCH14_unknown_manual_disk_gold", int((disk_manual["data"] as Dictionary)["resources"]["gold"]), 145)
+
+	# Timed auto-save goes through the same guard instead of rebuilding from 4 buildings.
+	PillowfortStorage._process(16.0)
+	var disk_auto: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("ARCH14_unknown_autosave_kept_disk", JSON.stringify(disk_auto["data"]).sha256_text(), hash_before)
+	_assert_eq("ARCH14_unknown_autosave_record_count", ((disk_auto["data"] as Dictionary)["buildings"] as Array).size(), records_before)
+	_assert_eq("ARCH14_unknown_autosave_records_failure", bool(c_unk.last_save_result.get("ok", true)), false)
+
+	# "Save and return to title" must stay in the round while the record cannot be rebuilt.
+	c_unk.pause_modal.visible = true
+	var unknown_exit: Button = _find_button(c_unk.pause_modal, "保存并返回主菜单")
+	_assert_true("ARCH14_unknown_exit_button_found", unknown_exit != null)
+	if unknown_exit != null:
+		unknown_exit.pressed.emit()
+		await get_tree().process_frame
+		await get_tree().process_frame
+	_assert_true("ARCH14_unknown_exit_stays_in_round", get_tree().current_scene == self)
+	var disk_exit: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("ARCH14_unknown_exit_kept_disk", JSON.stringify(disk_exit["data"]).sha256_text(), hash_before)
+	c_unk.queue_free()
+	await get_tree().process_frame
+
+	# Simulated "definition restored": the record survived on disk, so a build that knows
+	# the type rebuilds it at the same cell and saving is allowed again.
+	var recovered: Dictionary = (disk_auto["data"] as Dictionary).duplicate(true)
+	var rec2: Array = (recovered["buildings"] as Array).duplicate(true)
+	var last_rec: Dictionary = rec2[rec2.size() - 1]
+	last_rec["type"] = "house"
+	rec2[rec2.size() - 1] = last_rec
+	recovered["buildings"] = rec2
+	var c_rec: Node = _make_ctrl(packed, recovered)
+	_assert_eq("ARCH14_recovered_buildings_5", c_rec.buildings.size(), 5)
+	_assert_eq("ARCH14_recovered_not_blocked", bool(c_rec.save_overwrite_blocked), false)
+	c_rec.queue_free()
+	await get_tree().process_frame
+	await PillowfortStorage.clear()
+
+
+# --- ARCH-14: "save" and "save then leave" share one success judgment ---
+
+func _run_arch14_save_gate_tests(packed: PackedScene, valid_v8: Dictionary) -> void:
+	await PillowfortStorage.clear()
+	var c: Node = _make_ctrl(packed, valid_v8)
+	var first: Dictionary = await c._save_checkpoint()
+	_assert_eq("ARCH14_gate_first_save_ok", bool(first["ok"]), true)
+	c.resources["gold"] = 200
+	PillowfortStorage.force_write_error = "SIMULATED_IO_DENIED"
+	var failed: Dictionary = await PersistenceOps._save_and_report_failure(c)
+	_assert_eq("ARCH14_gate_failure_reports_not_ok", bool(failed["ok"]), false)
+	_assert_true("ARCH14_gate_failure_alert", str(c.alert_label.text).contains("保存失败"), str(c.alert_label.text))
+	var memory_after_fail: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("ARCH14_gate_failure_memory_clean", int((memory_after_fail["data"] as Dictionary)["resources"]["gold"]), 145)
+	var file_after_fail: Dictionary = _read_local_store_file()
+	_assert_eq("ARCH14_gate_failure_disk_clean", _store_gold(file_after_fail), 145)
+	PillowfortStorage.force_write_error = ""
+	var retry: Dictionary = await PersistenceOps._save_and_report_failure(c)
+	_assert_eq("ARCH14_gate_retry_ok", bool(retry["ok"]), true)
+	var disk_retry: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("ARCH14_gate_retry_disk_gold_200", int((disk_retry["data"] as Dictionary)["resources"]["gold"]), 200)
+	var file_retry: Dictionary = _read_local_store_file()
+	_assert_eq("ARCH14_gate_retry_file_gold_200", _store_gold(file_retry), 200)
+	c.queue_free()
+	await get_tree().process_frame
+
+	# Restart equivalent: a fresh scene only sees what the file kept.
+	var restarted: Node = _make_ctrl(packed, disk_retry["data"] as Dictionary)
+	_assert_eq("ARCH14_gate_restart_gold_200", int(restarted.resources["gold"]), 200)
+	restarted.queue_free()
+	await get_tree().process_frame
+	await PillowfortStorage.clear()
+
+
+# --- ARCH-13/14: no writes while a day is being settled ---
+
+func _run_arch14_settlement_guard_tests(packed: PackedScene, valid_v8: Dictionary) -> void:
+	await PillowfortStorage.clear()
+	var c: Node = _make_ctrl(packed, valid_v8)
+	var first: Dictionary = await c._save_checkpoint()
+	_assert_eq("ARCH14_settle_baseline_save_ok", bool(first["ok"]), true)
+	var baseline_disk: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	var hash_before: String = JSON.stringify(baseline_disk["data"]).sha256_text()
+	c.resources["gold"] = 314
+	c.is_settling_new_day = true
+	var deferred: Dictionary = await c._save_checkpoint()
+	_assert_eq("ARCH14_settle_mid_save_refused", bool(deferred["ok"]), false)
+	_assert_eq("ARCH14_settle_mid_save_deferred", bool(deferred.get("deferred", false)), true)
+	PillowfortStorage._process(16.0)
+	var disk_mid: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("ARCH14_settle_mid_disk_unchanged", JSON.stringify(disk_mid["data"]).sha256_text(), hash_before)
+	c.is_settling_new_day = false
+	var after: Dictionary = await c._save_checkpoint()
+	_assert_eq("ARCH14_settle_after_ok", bool(after["ok"]), true)
+	var disk_after: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("ARCH14_settle_after_disk_314", int((disk_after["data"] as Dictionary)["resources"]["gold"]), 314)
+	c.queue_free()
+	await get_tree().process_frame
+	await PillowfortStorage.clear()
+
+
+# --- Main town appearance id survives save/reload; old saves derive it from resident id ---
+
+func _run_appearance_persistence_tests(packed: PackedScene, valid_v8: Dictionary) -> void:
+	await PillowfortStorage.clear()
+	var c: Node = _make_ctrl(packed, valid_v8)
+	var target: Node = c.get_villager_by_resident_id(1)
+	_assert_true("appearance_target_found", target != null)
+	if target == null:
+		c.queue_free()
+		await get_tree().process_frame
+		return
+	target.appearance_variant = 3
+	var saved: Dictionary = await c._save_checkpoint()
+	_assert_eq("appearance_save_ok", bool(saved["ok"]), true)
+	var disk: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	var vlist: Array = (disk["data"] as Dictionary)["villagers_data"]
+	_assert_eq("appearance_saved_value", int((vlist[0] as Dictionary).get("appearance_variant", -1)), 3)
+	c.queue_free()
+	await get_tree().process_frame
+
+	var reloaded: Node = _make_ctrl(packed, disk["data"] as Dictionary)
+	var reloaded_target: Node = reloaded.get_villager_by_resident_id(1)
+	_assert_true("appearance_reload_target_found", reloaded_target != null)
+	_assert_eq("appearance_reloaded_value", int(reloaded_target.appearance_variant), 3)
+	reloaded.queue_free()
+	await get_tree().process_frame
+
+	var legacy: Dictionary = valid_v8.duplicate(true)
+	for vd in (legacy["villagers_data"] as Array):
+		(vd as Dictionary).erase("appearance_variant")
+	var c_legacy: Node = _make_ctrl(packed, legacy)
+	var legacy_ids: Array[int] = [1, 2, 3]
+	for rid in legacy_ids:
+		var vnode: Node = c_legacy.get_villager_by_resident_id(rid)
+		if vnode == null:
+			_assert_true("appearance_legacy_resident_%d" % rid, false, "missing resident")
+			continue
+		_assert_eq("appearance_legacy_resident_%d" % rid, int(vnode.appearance_variant), (rid - 1) % 4)
+	c_legacy.queue_free()
+	await get_tree().process_frame
+	await PillowfortStorage.clear()
+
+
+func _run_resource_delta_wiring_tests(packed: PackedScene, valid_v8: Dictionary) -> void:
+	await PillowfortStorage.clear()
+	var c: Node = _make_ctrl(packed, valid_v8)
+	var picked_id: int = -1
+	for rid_v in c.resource_nodes.keys():
+		var rn: Dictionary = c.resource_nodes[rid_v]
+		if bool(rn.get("snapshot_starter", false)):
+			continue
+		if not c.chunks.has(rn.get("chunk", c._cell_to_chunk(rn["cell"]))):
+			continue
+		if int(rn.get("max_amount", 0)) < 4 or int(rn.get("amount", 0)) < 3:
+			continue
+		picked_id = int(rid_v)
+		break
+	_assert_true("resource_delta_node_found", picked_id != -1)
+	if picked_id == -1:
+		c.queue_free()
+		await get_tree().process_frame
+		return
+	var picked: Dictionary = c.resource_nodes[picked_id]
+	var picked_cell: Vector2i = picked["cell"]
+	var before_amount: int = int(picked.get("amount", 0))
+	var harvested: Dictionary = c.harvest_resource_node(picked_id, 1)
+	_assert_true("resource_delta_harvest_positive", int(harvested.get("amount", 0)) > 0, str(harvested))
+	var depleted: int = before_amount - 1
+	_assert_true("resource_delta_node_still_present", c.resource_nodes.has(picked_id))
+	if c.resource_nodes.has(picked_id):
+		_assert_eq("resource_delta_harvest_decrements", int(c.resource_nodes[picked_id].get("amount", -1)), depleted)
+	var saved: Dictionary = await c._save_checkpoint()
+	_assert_eq("resource_delta_save_ok", bool(saved["ok"]), true)
+	var disk: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	var payload: Dictionary = disk["data"]
+	var delta_map: Dictionary = {}
+	if payload.get("resource_deltas") is Dictionary:
+		var deltas: Dictionary = payload["resource_deltas"]
+		if deltas.get("deltas") is Dictionary:
+			delta_map = deltas["deltas"]
+	var cell_key := "%d,%d" % [picked_cell.x, picked_cell.y]
+	_assert_true("resource_delta_captured_cell", delta_map.has(cell_key), cell_key)
+	c.queue_free()
+	await get_tree().process_frame
+
+	var reloaded: Node = _make_ctrl(packed, payload)
+	var restored_amount: int = -1
+	for rid_v in reloaded.resource_nodes.keys():
+		var rn: Dictionary = reloaded.resource_nodes[rid_v]
+		var cell_v: Vector2i = rn["cell"]
+		if cell_v == picked_cell:
+			restored_amount = int(rn.get("amount", -1))
+			break
+	_assert_eq("resource_delta_restored_amount", restored_amount, depleted)
+	reloaded.queue_free()
+	await get_tree().process_frame
+	await PillowfortStorage.clear()
+
+
+func _run_save_pipeline_building_checks() -> void:
+	var known := {"house": {}, "farm": {}}
+	var good := SavePipeline.inspect_save_buildings([{"type": "house", "cx": 1, "cy": 2}], known)
+	_assert_eq("ARCH14_precheck_good_ok", bool(good["ok"]), true)
+	var bad := SavePipeline.inspect_save_buildings([{"type": "removed_mill", "cx": 100, "cy": 100}], known)
+	_assert_eq("ARCH14_precheck_unknown_ok", bool(bad["ok"]), false)
+	_assert_eq("ARCH14_precheck_unknown_reason", str((bad["unrestorable"][0] as Dictionary)["reason"]), "unknown_type")
+	_assert_eq("ARCH14_precheck_unknown_index", int((bad["unrestorable"][0] as Dictionary)["index"]), 0)
+	var bad_cell := SavePipeline.inspect_save_buildings([{"type": "house", "cx": "abc", "cy": 2}], known)
+	_assert_eq("ARCH14_precheck_bad_cell_reason", str((bad_cell["unrestorable"][0] as Dictionary)["reason"]), "bad_cell")
+	var mixed := SavePipeline.inspect_save_buildings([{"type": "house", "cx": 1, "cy": 1}, "junk"], known)
+	_assert_eq("ARCH14_precheck_record_not_dict", str((mixed["unrestorable"][0] as Dictionary)["reason"]), "record_not_dict")
+	_assert_eq("ARCH14_precheck_message", SavePipeline.format_unrestorable(bad["unrestorable"]), "removed_mill@(100,100)")
+
+
+# --- Storage: a failed replace must never delete the live save ---
+
+func _read_store_gold(path: String) -> int:
+	if not FileAccess.file_exists(path):
+		return -1
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return -1
+	var raw := f.get_as_text()
+	f.close()
+	var parsed: Variant = JSON.parse_string(raw) if not raw.is_empty() else null
+	if not (parsed is Dictionary):
+		return -1
+	var payload: Dictionary = {}
+	if (parsed as Dictionary).get(GameData.SAVE_KEY) is Dictionary:
+		payload = (parsed as Dictionary)[GameData.SAVE_KEY]
+	var resources: Dictionary = {}
+	if payload.get("resources") is Dictionary:
+		resources = payload["resources"]
+	return int(resources.get("gold", -1))
+
+
+func _run_storage_safe_replace_tests() -> void:
+	await PillowfortStorage.clear()
+	var seed_res: Dictionary = await PillowfortStorage.set_value(GameData.SAVE_KEY, {"resources": {"gold": 100}})
+	_assert_eq("ARCH14_storage_seed_written", bool(seed_res["ok"]), true)
+
+	# A platform that refuses to rename over an existing file must fall back to a verified
+	# in-place replace with a backup copy, not remove the live file first.
+	PillowfortStorage.force_rename_error = true
+	var replaced: Dictionary = await PillowfortStorage.set_value(GameData.SAVE_KEY, {"resources": {"gold": 200}})
+	PillowfortStorage.force_rename_error = false
+	_assert_eq("ARCH14_storage_rename_fail_write_ok", bool(replaced["ok"]), true)
+	_assert_eq("ARCH14_storage_rename_fail_live_gold", _read_store_gold("user://pillowfort_storage.json"), 200)
+	_assert_eq("ARCH14_storage_rename_fail_prev_removed", FileAccess.file_exists("user://pillowfort_storage.json.prev"), false)
+	var cached: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("ARCH14_storage_rename_fail_cache_gold", int((cached["data"] as Dictionary)["resources"]["gold"]), 200)
+
+	# Crash window: a verified copy of the last good store exists, then the live file is
+	# damaged. Loading and the restore helper must both use that copy, never empty data.
+	_assert_eq("ARCH14_storage_prev_copy_ok", PillowfortStorage._copy_live_store_to_prev(), true)
+	var damage := FileAccess.open("user://pillowfort_storage.json", FileAccess.WRITE)
+	damage.store_string("{broken")
+	damage.close()
+	PillowfortStorage._local_loaded = false
+	PillowfortStorage._local_store = {}
+	var recovered: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("ARCH14_storage_corrupt_live_recovers_prev", int((recovered["data"] as Dictionary)["resources"]["gold"]), 200)
+	PillowfortStorage._restore_previous_store()
+	_assert_eq("ARCH14_storage_restore_prev_gold", _read_store_gold("user://pillowfort_storage.json"), 200)
+	await PillowfortStorage.clear()
+	DirAccess.remove_absolute("user://pillowfort_storage.json.corrupt")
+
+
+# --- Pause menu "save and return to title" must stay in the round when the write fails ---
+
+func _find_button(node: Node, label: String) -> Button:
+	for child in node.get_children():
+		if child is Button and str((child as Button).text) == label:
+			return child as Button
+		var found := _find_button(child, label)
+		if found != null:
+			return found
+	return null
+
+
+func _run_exit_button_failure_test(packed: PackedScene, valid_v8: Dictionary) -> void:
+	await PillowfortStorage.clear()
+	var c: Node = _make_ctrl(packed, valid_v8)
+	var first: Dictionary = await c._save_checkpoint()
+	_assert_eq("ARCH14_exit_first_save_ok", bool(first["ok"]), true)
+	c.resources["gold"] = 200
+	PillowfortStorage.force_write_error = "SIMULATED_IO_DENIED"
+	var title_btn: Button = _find_button(c.pause_modal, "保存并返回主菜单")
+	_assert_true("ARCH14_exit_button_found", title_btn != null)
+	c.pause_modal.visible = true
+	if title_btn != null:
+		title_btn.pressed.emit()
+		await get_tree().process_frame
+		await get_tree().process_frame
+	_assert_true("ARCH14_exit_failure_stays_in_round", get_tree().current_scene == self)
+	_assert_eq("ARCH14_exit_failure_last_save_ok", bool(c.last_save_result.get("ok", true)), false)
+	_assert_eq("ARCH14_exit_failure_pause_still_open", bool(c.pause_modal.visible), true)
+	var disk_fail: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("ARCH14_exit_failure_disk_kept_145", int((disk_fail["data"] as Dictionary)["resources"]["gold"]), 145)
+	PillowfortStorage.force_write_error = ""
+
+	# Retry from the same round: one shared success judgment writes 200, and a restarted
+	# scene reads the same 200 from storage.
+	var retry: Dictionary = await PersistenceOps._save_and_report_failure(c)
+	_assert_eq("ARCH14_exit_retry_ok", bool(retry["ok"]), true)
+	var disk_retry: Dictionary = await PillowfortStorage.get_value(GameData.SAVE_KEY, {})
+	_assert_eq("ARCH14_exit_retry_disk_gold_200", int((disk_retry["data"] as Dictionary)["resources"]["gold"]), 200)
+	c.queue_free()
+	await get_tree().process_frame
+	var restarted: Node = _make_ctrl(packed, disk_retry["data"] as Dictionary)
+	_assert_eq("ARCH14_exit_restart_gold_200", int(restarted.resources["gold"]), 200)
+	restarted.queue_free()
+	await get_tree().process_frame
 	await PillowfortStorage.clear()

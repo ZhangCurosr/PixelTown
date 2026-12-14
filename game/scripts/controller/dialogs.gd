@@ -3,6 +3,7 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const PersistenceOps = preload("res://scripts/controller/persistence.gd")
 
 
 static func _build_expedition_modal(scene: TownScene, ui_theme: Theme) -> void:
@@ -139,10 +140,11 @@ static func _build_pause_modal(scene: TownScene, ui_theme: Theme) -> void:
 	UITheme.style_button(save_btn, "gold")
 	save_btn.pressed.connect(func() -> void:
 		SfxManager.play_sfx("click")
-		var res: Dictionary = await scene._save_checkpoint()
+		var res: Dictionary = await PersistenceOps._save_and_report_failure(scene)
 		if bool(res.get("ok", false)):
 			scene.show_alert("拓荒进度已安全保存！", Color(0.45, 0.95, 0.65), 3.0)
-		_toggle_pause_modal(scene)
+			_toggle_pause_modal(scene)
+		# 保存失败时不关闭菜单，保留本局状态，按钮可再次点击重试。
 	)
 	vb.add_child(save_btn)
 
@@ -182,7 +184,10 @@ static func _build_pause_modal(scene: TownScene, ui_theme: Theme) -> void:
 	UITheme.style_button(title_btn, "danger")
 	title_btn.pressed.connect(func() -> void:
 		SfxManager.play_sfx("click")
-		scene._save_checkpoint()
+		var res: Dictionary = await PersistenceOps._save_and_report_failure(scene)
+		if not bool(res.get("ok", false)):
+			# 没有写成功就不切场景，避免把上次成功的旧档当成这次的结果。
+			return
 		scene.get_tree().paused = false
 		scene.get_tree().change_scene_to_file("res://scenes/title_screen.tscn")
 	)

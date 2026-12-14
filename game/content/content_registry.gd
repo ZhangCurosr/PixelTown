@@ -87,8 +87,29 @@ static func validate_crop(crop_def: Dictionary, source_file: String = "test_pack
 	var seasons_arr: Variant = crop_def.get("seasons", [])
 	if not (seasons_arr is Array) or (seasons_arr as Array).is_empty():
 		_add_err(errors, sfile, "seasons", cid, "invalid_seasons", "作物缺少适种季节")
+	else:
+		var seen_seasons: Dictionary = {}
+		for s_v in seasons_arr as Array:
+			if not ((s_v is int) or (s_v is float)):
+				_add_err(errors, sfile, "seasons", cid, "invalid_seasons", "作物季节必须是 0..3 的整数: %s" % str(s_v))
+				continue
+			var s_i: int = int(s_v)
+			if s_i < 0 or s_i > 3:
+				_add_err(errors, sfile, "seasons", cid, "invalid_seasons", "作物季节超出范围 0..3: %d" % s_i)
+			elif seen_seasons.has(s_i):
+				_add_err(errors, sfile, "seasons", cid, "duplicate_season", "作物季节重复: %d" % s_i)
+			else:
+				seen_seasons[s_i] = true
 	if float(crop_def.get("food_mult", 1.0)) <= 0.0:
 		_add_err(errors, sfile, "food_mult", cid, "negative_duration", "作物产量倍率必须大于 0")
+	if crop_def.has("crop_yield") and int(crop_def["crop_yield"]) <= 0:
+		_add_err(errors, sfile, "crop_yield", cid, "invalid_crop_yield", "作物单次产量必须大于 0")
+	if crop_def.has("sell_gold") and int(crop_def["sell_gold"]) < 0:
+		_add_err(errors, sfile, "sell_gold", cid, "invalid_gold_price", "作物售价不能为负")
+	if crop_def.has("gold_price") and int(crop_def["gold_price"]) < 0:
+		_add_err(errors, sfile, "gold_price", cid, "invalid_gold_price", "作物采购价不能为负")
+	if crop_def.has("bonus_amt") and int(crop_def["bonus_amt"]) < 0:
+		_add_err(errors, sfile, "bonus_amt", cid, "invalid_bonus", "作物副产物数量不能为负")
 	return {"ok": errors.is_empty(), "errors": errors}
 
 
@@ -97,9 +118,11 @@ static func validate_bundle(bundle: Dictionary, res_exists_fn: Callable = Callab
 	var checker: Callable = res_exists_fn if res_exists_fn.is_valid() else _default_res_exists
 	var errors: Array[Dictionary] = []
 
+	var bundle_source: String = str(bundle.get("_source_file", "bundle"))
 	var bld_ids: Dictionary = {}
 	for b_v in bundle.get("buildings", []):
 		if not (b_v is Dictionary):
+			_add_err(errors, bundle_source, "buildings", "", "invalid_record", "建筑记录必须是对象")
 			continue
 		var b: Dictionary = b_v
 		var bid: String = str(b.get("id", "")).strip_edges()
@@ -121,6 +144,7 @@ static func validate_bundle(bundle: Dictionary, res_exists_fn: Callable = Callab
 	var item_ids: Dictionary = {}
 	for i_v in bundle.get("items", []):
 		if not (i_v is Dictionary):
+			_add_err(errors, bundle_source, "items", "", "invalid_record", "物品记录必须是对象")
 			continue
 		var it: Dictionary = i_v
 		var iid: String = str(it.get("id", "")).strip_edges()
@@ -140,6 +164,7 @@ static func validate_bundle(bundle: Dictionary, res_exists_fn: Callable = Callab
 	var crop_ids: Dictionary = {}
 	for c_v in bundle.get("crops", []):
 		if not (c_v is Dictionary):
+			_add_err(errors, bundle_source, "crops", "", "invalid_record", "作物记录必须是对象")
 			continue
 		var cp: Dictionary = c_v
 		var cid: String = str(cp.get("id", "")).strip_edges()
@@ -158,6 +183,7 @@ static func validate_bundle(bundle: Dictionary, res_exists_fn: Callable = Callab
 	var rec_ids: Dictionary = {}
 	for r_v in bundle.get("recipes", []):
 		if not (r_v is Dictionary):
+			_add_err(errors, bundle_source, "recipes", "", "invalid_record", "配方记录必须是对象")
 			continue
 		var rc: Dictionary = r_v
 		var rid: String = str(rc.get("id", "")).strip_edges()
@@ -175,7 +201,9 @@ static func validate_bundle(bundle: Dictionary, res_exists_fn: Callable = Callab
 		if out_item.is_empty() or (not item_ids.has(out_item) and not crop_ids.has(out_item)):
 			_add_err(errors, sfile, "output", rid, "missing_recipe_ref", "配方产物未登记: %s" % out_item)
 		var inputs: Variant = rc.get("inputs", {})
-		if inputs is Dictionary:
+		if not (inputs is Dictionary):
+			_add_err(errors, sfile, "inputs", rid, "invalid_inputs", "配方原料必须是对象")
+		else:
 			for ik in (inputs as Dictionary).keys():
 				var ikey: String = str(ik)
 				if not item_ids.has(ikey) and not crop_ids.has(ikey):

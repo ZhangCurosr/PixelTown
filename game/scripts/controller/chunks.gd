@@ -4,6 +4,7 @@ extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
 const GeographyApi = preload("res://modules/geography/geography_api.gd")
+const ResourceSnapshot = preload("res://scripts/controller/resource_snapshot.gd")
 
 
 static func _generate_chunk(scene: TownScene, cpos: Vector2i, spawn_resources: bool = true) -> void:
@@ -42,6 +43,7 @@ static func _generate_chunk(scene: TownScene, cpos: Vector2i, spawn_resources: b
 	scene.chunks[cpos] = arr
 	if spawn_resources:
 		scene._try_generate_chunk_landmark(cpos)
+	ResourceSnapshot.apply_pending_chunk(scene, cpos)
 
 
 static func _ensure_chunks_around(scene: TownScene, world_pos: Vector2, chunk_radius: int = 2, max_per_call: int = 3) -> void:

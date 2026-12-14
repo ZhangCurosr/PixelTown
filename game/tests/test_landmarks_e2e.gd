@@ -12,6 +12,7 @@ var _capture_dir: String = ""
 const GeographyApi = preload("res://modules/geography/geography_api.gd")
 const ExplorationApi = preload("res://modules/exploration/exploration_api.gd")
 const HistoryApi = preload("res://modules/history/history_api.gd")
+const ResourceSnapshot = preload("res://scripts/controller/resource_snapshot.gd")
 
 
 func _assert_eq(label: String, actual: Variant, expected: Variant) -> void:
@@ -145,7 +146,11 @@ func _run_all() -> void:
 		await get_tree().process_frame
 
 	# --- 05-B & 05-C: Fog isolation, beacon reveal same frame, shrink & re-expand, click, salvage/repair ---
+	# Pin the world seed: a fresh settlement otherwise randomizes, and some seeds place the first
+	# village across water where no legal beacon cell can reach it, failing 05-B for unrelated reasons.
+	GameData.force_world_seed = 20261214
 	var ctrl: Node = _make_empty_ctrl(packed)
+	GameData.force_world_seed = -1
 	ctrl.resources["wood"] = 200
 	ctrl.resources["stone"] = 200
 	ctrl.resources["gold"] = 100
@@ -375,6 +380,7 @@ func _run_all() -> void:
 	c_leg_load.queue_free()
 	await get_tree().process_frame
 	await _run_arch19_geography_tests(packed)
+	await _run_resource_snapshot_tests(packed)
 	await _run_arch22_exploration_history_tests(packed)
 
 	GameData.pending_load_save = false
@@ -464,6 +470,292 @@ func _run_arch19_geography_tests(packed: PackedScene) -> void:
 
 	c.queue_free()
 	await get_tree().process_frame
+
+
+func _resource_node_at(ctrl: Node, cell: Vector2i) -> Dictionary:
+	var occ := int(ctrl.occupancy.get(cell, 0))
+	if occ < 0 and ctrl.resource_nodes.has(-occ):
+		return ctrl.resource_nodes[-occ]
+	return {}
+
+
+func _find_generated_node(ctrl: Node, min_amount: int, skip_cells: Dictionary = {}) -> int:
+	for rid_v in ctrl.resource_nodes.keys():
+		var rn: Dictionary = ctrl.resource_nodes[rid_v]
+		if bool(rn.get("regrown", false)) or bool(rn.get("snapshot_starter", false)):
+			continue
+		if int(rn.get("amount", 0)) < min_amount:
+			continue
+		if skip_cells.has(rn["cell"]):
+			continue
+		return int(rid_v)
+	return -1
+
+
+func _find_chunk_node(ctrl: Node, cpos: Vector2i, min_amount: int, skip_cells: Dictionary = {}) -> int:
+	if not ctrl.chunk_resource_ids.has(cpos):
+		return -1
+	for rid_v in ctrl.chunk_resource_ids[cpos]:
+		var rid := int(rid_v)
+		if not ctrl.resource_nodes.has(rid):
+			continue
+		var rn: Dictionary = ctrl.resource_nodes[rid]
+		if int(rn.get("amount", 0)) < min_amount:
+			continue
+		if skip_cells.has(rn["cell"]):
+			continue
+		return rid
+	return -1
+
+
+func _save_with_resource_deltas(ctrl: Node) -> Dictionary:
+	var save: Dictionary = JSON.parse_string(JSON.stringify(ctrl._build_save_dict())) as Dictionary
+	_assert_true("ARCH16_save_has_resource_deltas", save.has("resource_deltas"), "keys=%d" % save.size())
+	return save
+
+
+func _load_saved_ctrl(packed: PackedScene, save: Dictionary) -> Node:
+	return _make_empty_ctrl(packed, save)
+
+
+func _stream_state_json(ctrl: Node, stream_name: String) -> String:
+	var exported: Dictionary = ctrl.rng_streams.export_state()
+	var streams: Dictionary = exported.get("streams", {})
+	return JSON.stringify(streams.get(stream_name, {}))
+
+
+func _regrown_signatures(ctrl: Node) -> Array[String]:
+	var out: Array[String] = []
+	for rid_v in ctrl.resource_nodes.keys():
+		var rn: Dictionary = ctrl.resource_nodes[rid_v]
+		if not bool(rn.get("regrown", false)):
+			continue
+		var cell: Vector2i = rn["cell"]
+		out.append("%d,%d:%s:%d" % [cell.x, cell.y, str(rn["type"]), int(rn["amount"])])
+	out.sort()
+	return out
+
+
+func _regrown_cell_set(ctrl: Node) -> Dictionary:
+	var out: Dictionary = {}
+	for rid_v in ctrl.resource_nodes.keys():
+		var rn: Dictionary = ctrl.resource_nodes[rid_v]
+		if bool(rn.get("regrown", false)):
+			out["%d,%d" % [(rn["cell"] as Vector2i).x, (rn["cell"] as Vector2i).y]] = true
+	return out
+
+
+func _run_resource_snapshot_tests(packed: PackedScene) -> void:
+	# --- ARCH-16/19: harvest -> save -> load twice, plus tombstones, regrowth, delayed chunks, map RNG ---
+	GameData.force_world_seed = 20261214
+	var c: Node = _make_empty_ctrl(packed)
+	GameData.force_world_seed = -1
+	var total_nodes: int = c.resource_nodes.size()
+	var rid: int = _find_generated_node(c, 20)
+	_assert_true("ARCH16_has_generated_node", rid != -1, "nodes=%d" % total_nodes)
+	if rid == -1:
+		c.queue_free()
+		await get_tree().process_frame
+		return
+
+	var cell: Vector2i = c.resource_nodes[rid]["cell"]
+	var rtype: String = str(c.resource_nodes[rid]["type"])
+	var base_amount: int = int(c.resource_nodes[rid]["amount"])
+	var starter_cell := Vector2i(999999, 999999)
+	var starter_type := ""
+	var starter_amount := 0
+	for rid_v in c.resource_nodes.keys():
+		var rn: Dictionary = c.resource_nodes[rid_v]
+		if bool(rn.get("snapshot_starter", false)):
+			starter_cell = rn["cell"]
+			starter_type = str(rn["type"])
+			starter_amount = int(rn["amount"])
+			break
+	_assert_true("ARCH16_has_starter_node", starter_type != "", "cell=%s" % str(starter_cell))
+
+	c.harvest_resource_node(rid, 3)
+	var expected_partial := base_amount - 3
+	var save_partial := _save_with_resource_deltas(c)
+	var deltas: Dictionary = (save_partial["resource_deltas"] as Dictionary).get("deltas", {})
+	_assert_true("ARCH16_snapshot_is_sparse", deltas.size() * 2 < total_nodes, "deltas=%d nodes=%d" % [deltas.size(), total_nodes])
+	var harvest_key := "%d,%d" % [cell.x, cell.y]
+	_assert_eq("ARCH16_snapshot_partial_amount", int((deltas.get(harvest_key, {}) as Dictionary).get("a", -1)), expected_partial)
+	var starter_key := "%d,%d" % [starter_cell.x, starter_cell.y]
+	_assert_true("ARCH16_snapshot_keeps_starter", deltas.has(starter_key), starter_key)
+	c.queue_free()
+	await get_tree().process_frame
+
+	var r1: Node = _load_saved_ctrl(packed, save_partial)
+	var n1: Dictionary = _resource_node_at(r1, cell)
+	_assert_eq("ARCH16_partial_reload1_type", str(n1.get("type", "")), rtype)
+	_assert_eq("ARCH16_partial_reload1_amount", int(n1.get("amount", -1)), expected_partial)
+	var st1: Dictionary = _resource_node_at(r1, starter_cell)
+	_assert_eq("ARCH16_starter_reload1_type", str(st1.get("type", "")), starter_type)
+	_assert_eq("ARCH16_starter_reload1_amount", int(st1.get("amount", -1)), starter_amount)
+	var save_partial_2 := _save_with_resource_deltas(r1)
+	r1.queue_free()
+	await get_tree().process_frame
+
+	var r2: Node = _load_saved_ctrl(packed, save_partial_2)
+	_assert_eq("ARCH16_partial_reload2_amount", int(_resource_node_at(r2, cell).get("amount", -1)), expected_partial)
+	var rid2: int = _find_generated_node(r2, 5, {cell: true})
+	_assert_true("ARCH16_has_second_node", rid2 != -1)
+	var cell2 := Vector2i(999999, 999999)
+	if rid2 != -1:
+		cell2 = r2.resource_nodes[rid2]["cell"]
+		r2.harvest_resource_node(rid2, 9999)
+	_assert_true("ARCH16_full_harvest_removes_node", _resource_node_at(r2, cell2).is_empty(), str(cell2))
+	var save_full := _save_with_resource_deltas(r2)
+	r2.queue_free()
+	await get_tree().process_frame
+
+	var r3: Node = _load_saved_ctrl(packed, save_full)
+	_assert_eq("ARCH16_partial_survives_full_save", int(_resource_node_at(r3, cell).get("amount", -1)), expected_partial)
+	_assert_true("ARCH16_tombstone_reload1", _resource_node_at(r3, cell2).is_empty(), str(cell2))
+	_assert_eq("ARCH16_tombstone_occupancy_clear", int(r3.occupancy.get(cell2, 0)), 0)
+	var save_full_2 := _save_with_resource_deltas(r3)
+	r3.queue_free()
+	await get_tree().process_frame
+
+	var r4: Node = _load_saved_ctrl(packed, save_full_2)
+	_assert_eq("ARCH16_partial_reload3_amount", int(_resource_node_at(r4, cell).get("amount", -1)), expected_partial)
+	_assert_true("ARCH16_tombstone_reload2", _resource_node_at(r4, cell2).is_empty(), str(cell2))
+
+	# Natural regrowth consumes only the map stream and survives repeated save/load.
+	var weather_before := _stream_state_json(r4, "weather")
+	var pets_before := _stream_state_json(r4, "pets")
+	var map_before := _stream_state_json(r4, "map")
+	var added := 0
+	for _i in range(6):
+		var count_before: int = r4.resource_nodes.size()
+		r4._respawn_wild_resources(6)
+		added += r4.resource_nodes.size() - count_before
+		if added >= 3:
+			break
+	_assert_true("ARCH16_regrowth_added_nodes", added >= 1, "added=%d" % added)
+	_assert_eq("ARCH16_regrowth_keeps_weather_stream",
+		_stream_state_json(r4, "weather"), weather_before)
+	_assert_eq("ARCH16_regrowth_keeps_pets_stream", _stream_state_json(r4, "pets"), pets_before)
+	_assert_true("ARCH16_regrowth_uses_map_stream", _stream_state_json(r4, "map") != map_before)
+	var regrown_at_save := _regrown_signatures(r4)
+	_assert_true("ARCH16_regrowth_signatures", regrown_at_save.size() >= 1,
+		"count=%d" % regrown_at_save.size())
+	var save_regrow := _save_with_resource_deltas(r4)
+	var map_at_save := _stream_state_json(r4, "map")
+	var regrown_before_extra := _regrown_cell_set(r4)
+	for _i in range(3):
+		r4._respawn_wild_resources(6)
+	var extra_on_live := _regrown_signatures(r4)
+	var extra_on_live_only: Array[String] = []
+	for sig in extra_on_live:
+		var parts: PackedStringArray = sig.split(":")
+		if not regrown_before_extra.has(parts[0]):
+			extra_on_live_only.append(sig)
+	var map_after_extra_live := _stream_state_json(r4, "map")
+	r4.queue_free()
+	await get_tree().process_frame
+
+	var r5: Node = _load_saved_ctrl(packed, save_regrow)
+	_assert_eq("ARCH16_map_stream_restored", _stream_state_json(r5, "map"), map_at_save)
+	_assert_eq("ARCH16_regrown_nodes_reload1", _regrown_signatures(r5), regrown_at_save)
+	var regrown_before_extra_load := _regrown_cell_set(r5)
+	for _i in range(3):
+		r5._respawn_wild_resources(6)
+	var extra_on_load := _regrown_signatures(r5)
+	var extra_on_load_only: Array[String] = []
+	for sig in extra_on_load:
+		var parts: PackedStringArray = sig.split(":")
+		if not regrown_before_extra_load.has(parts[0]):
+			extra_on_load_only.append(sig)
+	_assert_eq("ARCH16_map_respawn_replay_matches", extra_on_load_only, extra_on_live_only)
+	_assert_eq("ARCH16_map_stream_after_replay", _stream_state_json(r5, "map"), map_after_extra_live)
+	var regrown_after_extra := _regrown_signatures(r5)
+	var save_regrow_2 := _save_with_resource_deltas(r5)
+	r5.queue_free()
+	await get_tree().process_frame
+
+	var r5b: Node = _load_saved_ctrl(packed, save_regrow_2)
+	_assert_eq("ARCH16_regrown_nodes_reload2", _regrown_signatures(r5b), regrown_after_extra)
+	r5b.queue_free()
+	await get_tree().process_frame
+
+	# A save from another world or a newer snapshot version must not carve holes.
+	GameData.force_world_seed = 20261214
+	var c_x: Node = _make_empty_ctrl(packed)
+	GameData.force_world_seed = -1
+	var base_at_cell: int = int(_resource_node_at(c_x, cell).get("amount", -1))
+	_assert_eq("ARCH16_cross_base_before_restore", base_at_cell, base_amount)
+	var mismatched: Dictionary = (save_full_2["resource_deltas"] as Dictionary).duplicate(true)
+	mismatched["world_seed"] = int(mismatched["world_seed"]) + 1
+	ResourceSnapshot.restore(c_x, mismatched)
+	base_at_cell = int(_resource_node_at(c_x, cell).get("amount", -1))
+	_assert_eq("ARCH16_cross_world_ignored", base_at_cell, base_amount)
+	var pending_cross: Dictionary = c_x.get_meta(ResourceSnapshot.META_PENDING, {})
+	_assert_eq("ARCH16_cross_world_no_pending", pending_cross.size(), 0)
+	var future: Dictionary = (save_full_2["resource_deltas"] as Dictionary).duplicate(true)
+	future["version"] = ResourceSnapshot.DELTA_VERSION + 1
+	ResourceSnapshot.restore(c_x, future)
+	base_at_cell = int(_resource_node_at(c_x, cell).get("amount", -1))
+	_assert_eq("ARCH16_future_version_ignored", base_at_cell, base_amount)
+	var pending_future: Dictionary = c_x.get_meta(ResourceSnapshot.META_PENDING, {})
+	_assert_eq("ARCH16_future_version_no_pending", pending_future.size(), 0)
+	c_x.queue_free()
+	await get_tree().process_frame
+
+	# Deltas for chunks that are not generated yet must survive two loads and apply on generation.
+	GameData.force_world_seed = 20261214
+	var c2: Node = _make_empty_ctrl(packed)
+	GameData.force_world_seed = -1
+	var far_cp := Vector2i(9999, 9999)
+	var far_rid := -1
+	for cp_v in [Vector2i(4, 4), Vector2i(4, 3), Vector2i(3, 4), Vector2i(5, 4)]:
+		var cp: Vector2i = cp_v
+		c2._generate_chunk(cp, true)
+		far_rid = _find_chunk_node(c2, cp, 10)
+		if far_rid != -1:
+			far_cp = cp
+			break
+	_assert_true("ARCH19_delayed_far_node", far_rid != -1, str(far_cp))
+	if far_rid != -1:
+		var far_cell: Vector2i = c2.resource_nodes[far_rid]["cell"]
+		var far_type: String = str(c2.resource_nodes[far_rid]["type"])
+		var far_partial: int = int(c2.resource_nodes[far_rid]["amount"]) - 4
+		c2.harvest_resource_node(far_rid, 4)
+		var far_skip: Dictionary = {far_cell: true}
+		var far_rid2: int = _find_chunk_node(c2, far_cp, 1, far_skip)
+		var far_cell2 := Vector2i(999999, 999999)
+		if far_rid2 != -1:
+			far_cell2 = c2.resource_nodes[far_rid2]["cell"]
+			c2.harvest_resource_node(far_rid2, 9999)
+		_assert_true("ARCH19_delayed_far_tombstone_node", far_rid2 != -1, str(far_cell2))
+		var save_delay := _save_with_resource_deltas(c2)
+		c2.queue_free()
+		await get_tree().process_frame
+
+		var r6: Node = _load_saved_ctrl(packed, save_delay)
+		_assert_true("ARCH19_delayed_chunk_absent", not r6.chunks.has(far_cp), str(far_cp))
+		var pending6: Dictionary = r6.get_meta(ResourceSnapshot.META_PENDING, {})
+		_assert_true("ARCH19_delayed_pending_after_load", pending6.size() >= 1,
+			"pending=%d" % pending6.size())
+		var save_delay_2 := _save_with_resource_deltas(r6)
+		r6.queue_free()
+		await get_tree().process_frame
+
+		var r7: Node = _load_saved_ctrl(packed, save_delay_2)
+		_assert_true("ARCH19_delayed_chunk_absent_again", not r7.chunks.has(far_cp), str(far_cp))
+		var pending7: Dictionary = r7.get_meta(ResourceSnapshot.META_PENDING, {})
+		_assert_true("ARCH19_delayed_pending_survives_save", pending7.size() >= 1,
+			"pending=%d" % pending7.size())
+		r7._generate_chunk(far_cp, true)
+		var far_node: Dictionary = _resource_node_at(r7, far_cell)
+		_assert_eq("ARCH19_delayed_partial_type", str(far_node.get("type", "")), far_type)
+		_assert_eq("ARCH19_delayed_partial_amount", int(far_node.get("amount", -1)), far_partial)
+		_assert_true("ARCH19_delayed_tombstone_applied",
+			_resource_node_at(r7, far_cell2).is_empty(), str(far_cell2))
+		var pending7_after: Dictionary = r7.get_meta(ResourceSnapshot.META_PENDING, {})
+		_assert_eq("ARCH19_delayed_pending_drained", pending7_after.size(), 0)
+		r7.queue_free()
+		await get_tree().process_frame
 
 
 func _run_arch22_exploration_history_tests(packed: PackedScene) -> void:

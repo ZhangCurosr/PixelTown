@@ -1,0 +1,18 @@
+{
+	"id": "demo_cycle_a",
+	"version": 1,
+	"compat_range": [7, 8],
+	"dependencies": ["demo_cycle_b"],
+	"data": {
+		"crops": [
+			{
+				"id": "demo_cycle_a_crop",
+				"name": "环甲作物",
+				"seasons": [3],
+				"food_mult": 1.0,
+				"gold_price": 5,
+				"icon": "res://assets/sprites/icon_crop_radish.png"
+			}
+		]
+	}
+}

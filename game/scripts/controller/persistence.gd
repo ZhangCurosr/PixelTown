@@ -14,6 +14,8 @@ const PackLoader = preload("res://content/pack_loader.gd")
 const ReflectionTask = preload("res://intelligence/tasks/reflection.gd")
 const NewspaperTask = preload("res://intelligence/tasks/newspaper.gd")
 const AiConfigStore = preload("res://app/ai_config_store.gd")
+const ResourceSnapshot = preload("res://scripts/controller/resource_snapshot.gd")
+const VILLAGER_APPEARANCE_VARIANTS: int = 4
 
 
 # --- Save / Load via PillowfortStorage ---
@@ -50,6 +52,7 @@ static func _build_save_dict(scene: TownScene) -> Dictionary:
 				xp_copy[str(jk)] = int(v.job_xp[jk])
 			v_list.append({
 				"resident_id": int(v.resident_id),
+				"appearance_variant": int(v.appearance_variant),
 				"name": str(v.villager_name),
 				"trait_id": str(v.trait_id),
 				"talent_id": str(v.talent_id),
@@ -128,33 +131,150 @@ static func _build_save_dict(scene: TownScene) -> Dictionary:
 		"guard_gear_tier": scene.guard_gear_tier,
 		"buildings": b_list,
 		"extensions": _build_extensions_save_dict(scene),
+		"resource_deltas": _capture_resource_deltas(scene),
 	}
 
 
+## Resource-node deltas are captured from the same module chunks.gd uses on load, so a
+## missing or renamed snapshot module fails loudly instead of silently saving no deltas.
+static func _capture_resource_deltas(scene: TownScene) -> Dictionary:
+	return ResourceSnapshot.capture(scene)
+
+
+static func _restore_resource_deltas(scene: TownScene, data: Dictionary) -> void:
+	ResourceSnapshot.restore(scene, data.get("resource_deltas", {}))
+
+
 static func _setup_auto_save(scene: TownScene) -> void:
-	scene._unsub_auto_save = PillowfortStorage.on_auto_save(func(_reason: String) -> Dictionary:
-		if scene.is_game_over or scene.save_overwrite_blocked or scene.loaded_schema_version > SavePipeline.CURRENT_SCHEMA_VERSION:
+	scene._unsub_auto_save = PillowfortStorage.on_auto_save(
+		func(_reason: String) -> Dictionary:
+			return _auto_save_payload(scene),
+		{"intervalMs": 15000},
+		func(result: Dictionary) -> void:
+			_on_auto_save_result(scene, result)
+	)
+
+
+## Auto-save shares the checkpoint guards; a blocked or unreadable state skips the write
+## instead of rebuilding the save from a partial town.
+static func _auto_save_payload(scene: TownScene) -> Dictionary:
+	if not is_instance_valid(scene):
+		return {}
+	var block: Dictionary = _checkpoint_block(scene)
+	if not block.is_empty():
+		if not bool(block.get("deferred", false)):
+			_note_save_blocked(scene, str(block.get("error", "自动保存被拒绝")), true)
+		return {}
+	var payload: Dictionary = _build_save_dict(scene)
+	if OS.has_feature("web"):
+		var budget: Dictionary = SavePipeline.check_web_payload_budget_from_json(JSON.stringify(payload))
+		scene.last_save_bytes = int(budget.get("bytes", 0))
+		if not bool(budget.get("ok", true)):
+			_note_save_blocked(scene, "自动保存体积超出网页存储上限（%s）" % str(budget.get("reason", "")), true)
 			return {}
-		return {GameData.SAVE_KEY: _build_save_dict(scene)}
-	, {"intervalMs": 15000})
+	return {GameData.SAVE_KEY: payload}
+
+
+static func _on_auto_save_result(scene: TownScene, result: Dictionary) -> void:
+	if not is_instance_valid(scene):
+		return
+	if result.has("bytes"):
+		scene.last_save_bytes = int(result["bytes"])
+	if bool(result.get("ok", false)):
+		scene.last_save_result = {"ok": true, "data": null, "auto": true, "error": "", "reason": str(result.get("reason", ""))}
+		return
+	_note_save_blocked(scene, "自动保存失败：%s" % str(result.get("error", "未知错误")), true)
+
+
+static func _note_save_blocked(scene: TownScene, message: String, is_auto: bool) -> void:
+	var previous := str(scene.last_save_result.get("error", ""))
+	scene.last_save_result = {"ok": false, "data": null, "auto": is_auto, "error": message}
+	if previous != message:
+		scene.show_alert(message, Color(1.0, 0.45, 0.35), 5.0)
+
+
+## Returns an empty Dictionary when a checkpoint may be written, else a reason.
+## `deferred` means the caller must not alert: the day calendar writes once settlement ends.
+static func _checkpoint_block(scene: TownScene) -> Dictionary:
+	if scene.is_game_over:
+		return {"deferred": false, "error": "游戏已结束"}
+	if scene.save_overwrite_blocked or scene.loaded_schema_version > SavePipeline.CURRENT_SCHEMA_VERSION:
+		return {"deferred": false, "error": "原存档校验/版本保护，禁止覆盖"}
+	if scene.is_settling_new_day:
+		return {"deferred": true, "error": "日结结算中，写入延后到整日结束"}
+	var unrestorable: Array = _collect_unrestorable_buildings(scene)
+	if not unrestorable.is_empty():
+		return {
+			"deferred": false,
+			"unrestorable": unrestorable,
+			"error": "建筑无法完整还原，已保留原档：%s" % SavePipeline.format_unrestorable(unrestorable),
+		}
+	return {}
+
+
+static func _collect_unrestorable_buildings(scene: TownScene) -> Array:
+	var unrestorable: Array = []
+	for b in scene.buildings.values():
+		if not (b is Dictionary):
+			unrestorable.append({"type": "", "cx": null, "cy": null, "reason": "record_not_dict"})
+			continue
+		var record: Dictionary = b
+		var btype := str(record.get("type", ""))
+		if GameData.BUILDINGS.has(btype):
+			continue
+		var cx: Variant = null
+		var cy: Variant = null
+		if record.get("cell") is Vector2i:
+			var cell: Vector2i = record["cell"]
+			cx = cell.x
+			cy = cell.y
+		unrestorable.append({"type": btype, "cx": cx, "cy": cy, "reason": "unknown_type"})
+	return unrestorable
 
 
 static func _save_checkpoint(scene: TownScene) -> Dictionary:
-	if scene.is_game_over:
-		var err_over := {"ok": false, "data": null, "error": "游戏已结束"}
-		scene.last_save_result = err_over
-		return err_over
-	if scene.save_overwrite_blocked or scene.loaded_schema_version > SavePipeline.CURRENT_SCHEMA_VERSION:
-		var err_ver := {"ok": false, "data": null, "error": "原存档校验/版本保护，禁止覆盖"}
-		scene.last_save_result = err_ver
-		return err_ver
+	var block: Dictionary = _checkpoint_block(scene)
+	if not block.is_empty():
+		var err := {"ok": false, "data": null, "error": str(block.get("error", "")), "deferred": bool(block.get("deferred", false))}
+		if bool(block.get("deferred", false)):
+			return err
+		_note_save_blocked(scene, "存档被拒绝：%s" % str(err["error"]), false)
+		return err
 	var payload: Dictionary = _build_save_dict(scene)
-	var budget: Dictionary = SavePipeline.check_web_payload_budget(GameData.SAVE_KEY, payload)
-	scene.last_save_bytes = int(budget.get("bytes", 0))
-	var res: Dictionary = await PillowfortStorage.set_value(GameData.SAVE_KEY, payload)
-	scene.last_save_result = res.duplicate(true)
+	# One serialization serves the byte count, the Web budget check and the write itself;
+	# the storage layer parses this same JSON for its normalized cache.
+	var encoded_payload: String = JSON.stringify(payload)
+	var payload_bytes: int = encoded_payload.to_utf8_buffer().size()
+	scene.last_save_bytes = payload_bytes
+	if OS.has_feature("web"):
+		var budget: Dictionary = SavePipeline.check_web_payload_budget_from_json(encoded_payload)
+		scene.last_save_bytes = int(budget.get("bytes", payload_bytes))
+		if not bool(budget.get("ok", true)):
+			var budget_err := {"ok": false, "data": null, "error": "存档体积超出网页存储上限（%s）" % str(budget.get("reason", ""))}
+			_note_save_blocked(scene, "存档被拒绝：%s" % str(budget_err["error"]), false)
+			return budget_err
+	var res: Dictionary = await PillowfortStorage.set_serialized_value(GameData.SAVE_KEY, encoded_payload, payload)
+	# Keep only the status: storing `res["data"]` would duplicate the whole payload per save.
+	scene.last_save_result = {
+		"ok": bool(res.get("ok", false)),
+		"data": null,
+		"error": str(res.get("error", "")),
+	}
 	if not bool(res.get("ok", false)):
 		scene.show_alert("存档写入失败：%s" % str(res.get("error", "未知错误")), Color(1.0, 0.45, 0.35), 4.0)
+	return res
+
+
+## Single success judgment shared by "save" and "save then leave" UI paths.
+## Returns the checkpoint result; the caller may only change scenes when `ok` is true.
+static func _save_and_report_failure(scene: TownScene) -> Dictionary:
+	var res: Dictionary = await _save_checkpoint(scene)
+	if not bool(res.get("ok", false)):
+		scene.show_alert(
+			"保存失败，进度仍在本次游戏中，可稍后重试：%s" % str(res.get("error", "未知错误")),
+			Color(1.0, 0.45, 0.35),
+			4.5,
+		)
 	return res
 
 
@@ -239,23 +359,40 @@ static func _hydrate_from_save(scene: TownScene, raw_data: Dictionary) -> void:
 				"duration": maxf(1.0, float(ar.get("duration", GameData.TECHNOLOGIES[arid]["duration"]))),
 			}
 
+	var unrestorable_buildings: Array = []
 	if data.get("buildings") is Array:
-		for item in data["buildings"]:
-			if item is Dictionary:
-				var btype := str(item.get("type", ""))
-				var cell := Vector2i(int(item.get("cx", 0)), int(item.get("cy", 0)))
-				var lv := int(item.get("level", 1))
-				var bid := scene._spawn_building(btype, cell, true, lv)
-				if bid != -1 and scene.buildings.has(bid):
-					scene.buildings[bid]["hp"] = float(item.get("hp", scene.buildings[bid]["max_hp"]))
-					scene.buildings[bid]["target_mode"] = clampi(int(item.get("target_mode", 0)), 0, 2)
-					if btype == "farm":
-						var scrop := str(item.get("crop_id", GameData.get_default_crop_for_season(scene.season_index)))
-						if GameData.SEASONAL_CROPS.has(scrop):
-							scene.buildings[bid]["crop_id"] = scrop
-						scene.buildings[bid]["auto_crop"] = bool(item.get("auto_crop", true))
-						scene._update_farm_crop_badge(scene.buildings[bid])
-					scene._update_building_hp_visual(scene.buildings[bid])
+		var building_records: Array = data["buildings"]
+		var building_check: Dictionary = SavePipeline.inspect_save_buildings(building_records, GameData.BUILDINGS)
+		unrestorable_buildings = (building_check.get("unrestorable", []) as Array).duplicate(true)
+		var flagged_index: Dictionary = {}
+		for issue in unrestorable_buildings:
+			if issue is Dictionary:
+				flagged_index[int((issue as Dictionary).get("index", -1))] = true
+		for i in range(building_records.size()):
+			if flagged_index.has(i):
+				continue
+			var item: Variant = building_records[i]
+			var rec: Dictionary = item
+			var btype := str(rec.get("type", ""))
+			var cell := Vector2i(int(rec.get("cx", 0)), int(rec.get("cy", 0)))
+			var lv := int(rec.get("level", 1))
+			var bid := scene._spawn_building(btype, cell, true, lv)
+			if bid == -1 or not scene.buildings.has(bid):
+				unrestorable_buildings.append({"index": i, "type": btype, "cx": cell.x, "cy": cell.y, "reason": "spawn_failed"})
+				continue
+			scene.buildings[bid]["hp"] = float(rec.get("hp", scene.buildings[bid]["max_hp"]))
+			scene.buildings[bid]["target_mode"] = clampi(int(rec.get("target_mode", 0)), 0, 2)
+			if btype == "farm":
+				var scrop := str(rec.get("crop_id", GameData.get_default_crop_for_season(scene.season_index)))
+				if GameData.SEASONAL_CROPS.has(scrop):
+					scene.buildings[bid]["crop_id"] = scrop
+				scene.buildings[bid]["auto_crop"] = bool(rec.get("auto_crop", true))
+				scene._update_farm_crop_badge(scene.buildings[bid])
+			scene._update_building_hp_visual(scene.buildings[bid])
+		if not unrestorable_buildings.is_empty():
+			# Keep the original file untouched until every record can be rebuilt.
+			scene.save_overwrite_blocked = true
+			scene.set_meta("save_blocked_buildings", unrestorable_buildings.duplicate(true))
 	scene._refresh_all_wall_connections()
 	scene._hydrate_surfaces_from_data(data)
 	scene._invalidate_all_neighborhood()
@@ -300,6 +437,12 @@ static func _hydrate_from_save(scene: TownScene, raw_data: Dictionary) -> void:
 				var roll_needs: bool = not vd.has("hunger")
 				var vnode := scene._spawn_villager(vn, vpos, vt, va, rid, vtalent, vxp, vbirth, roll_needs)
 				vnode.gifts_today = clampi(int(vd.get("gifts_today", 0)), 0, 2)
+				var saved_appearance := int(vd.get("appearance_variant", -1))
+				if saved_appearance < 0:
+					# Old saves have no appearance id; derive a stable one from the resident id.
+					saved_appearance = absi(rid - 1) % VILLAGER_APPEARANCE_VARIANTS
+				vnode.appearance_variant = saved_appearance
+				vnode._refresh_appearance()
 				if vd.has("hunger"):
 					vnode.hunger = clampf(float(vd["hunger"]), 0.0, 100.0)
 				if vd.has("thirst"):
@@ -397,6 +540,7 @@ static func _hydrate_from_save(scene: TownScene, raw_data: Dictionary) -> void:
 		scene._ensure_first_village_if_needed()
 	scene._check_landmark_discoveries(false)
 	scene._suppress_landmark_alerts = false
+	_restore_resource_deltas(scene, data)
 	scene._settlement_ready = true
 	scene._sync_visible_resource_chunks(true)
 	scene._sync_town_animals()
@@ -405,7 +549,17 @@ static func _hydrate_from_save(scene: TownScene, raw_data: Dictionary) -> void:
 	var hero_pos := scene.get_nearest_building_pos("barracks", scene.get_town_center_pos()) if scene.has_building_type("barracks") else scene.get_town_center_pos()
 	scene._spawn_hero(hero_pos)
 
-	scene.show_alert("欢迎回到无尽边境！已载入你的第 %d 天拓荒存档。" % scene.total_days_survived, Color(0.45, 0.9, 1.0), 4.5)
+	if not unrestorable_buildings.is_empty():
+		scene.show_alert(
+			"存档中有 %d 条建筑无法还原，已保留原档不覆盖：%s。补回对应内容后再保存。" % [
+				unrestorable_buildings.size(),
+				SavePipeline.format_unrestorable(unrestorable_buildings),
+			],
+			Color(1.0, 0.45, 0.35),
+			9.0,
+		)
+	else:
+		scene.show_alert("欢迎回到无尽边境！已载入你的第 %d 天拓荒存档。" % scene.total_days_survived, Color(0.45, 0.9, 1.0), 4.5)
 
 
 static func _build_extensions_save_dict(scene: TownScene) -> Dictionary:

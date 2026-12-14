@@ -1,0 +1,30 @@
+{
+	"id": "demo_seeds",
+	"version": 1,
+	"compat_range": [7, 8],
+	"dependencies": ["base"],
+	"data": {
+		"items": [
+			{
+				"id": "demo_herb",
+				"name": "灵草",
+				"icon": "res://assets/sprites/icon_fruit.png"
+			}
+		],
+		"crops": [
+			{
+				"id": "demo_goji",
+				"name": "枸杞",
+				"seasons": [0, 1],
+				"food_mult": 1.05,
+				"gold_price": 9,
+				"crop_yield": 2,
+				"sell_gold": 7,
+				"bonus_res": "demo_herb",
+				"bonus_amt": 1,
+				"icon": "res://assets/sprites/icon_crop_dewberry.png",
+				"desc": "内容包测试枸杞，沿用既有作物规则。"
+			}
+		]
+	}
+}

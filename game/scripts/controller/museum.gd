@@ -52,7 +52,8 @@ static func _record_collectible_harvest(scene: TownScene, node_type: String, raw
 
 
 ## Public collectible grant entrypoint (used by landmarks, harvests, and Card 14 quests).
-static func grant_collectible(scene: TownScene, item_id: String, qty: int = 1) -> Dictionary:
+## defer_save lets an outer transaction finish all state changes and write once.
+static func grant_collectible(scene: TownScene, item_id: String, qty: int = 1, defer_save: bool = false) -> Dictionary:
 	if scene.collection_state.is_empty():
 		scene.collection_state = CollectionCatalog.make_default_state()
 	var res: Dictionary = CollectionCatalog.grant(scene.collection_state, item_id, qty, scene.total_days_survived)
@@ -61,7 +62,8 @@ static func grant_collectible(scene: TownScene, item_id: String, qty: int = 1) -
 			scene.museum_modal.refresh()
 		if scene.pastoral_modal != null and scene.pastoral_modal.is_open():
 			scene.pastoral_modal.refresh()
-		scene._save_checkpoint()
+		if not defer_save and not scene.is_settling_new_day:
+			scene._save_checkpoint()
 	return res
 
 

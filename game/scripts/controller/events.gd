@@ -103,8 +103,7 @@ static func build_day_scheduler(scene: TownScene) -> DayScheduler:
 	var sched := DayScheduler.new()
 	# Order per workorder spec: rewards -> arrivals -> treaties -> outpost -> families -> festivals -> followups -> diplo -> periodic
 	sched.register_phase("pending_rewards", func(_d: int, _res: Dictionary) -> bool:
-		_flush_pending_event_rewards(scene)
-		return false
+		return _flush_pending_event_rewards(scene)
 	)
 	sched.register_phase("outpost_arrivals", func(d: int, _res: Dictionary) -> bool:
 		return scene._settle_outpost_arrivals(d)
@@ -145,15 +144,17 @@ static func _on_new_day_settled(scene: TownScene) -> bool:
 	if cur_day <= last_day:
 		return false
 	scene.event_state["last_day"] = cur_day
+	var outer_settling: bool = scene.is_settling_new_day
 	scene.is_settling_new_day = true
 	var run_res: Dictionary = sched.run_day(last_day, cur_day)
-	scene.is_settling_new_day = false
+	scene.is_settling_new_day = outer_settling
 	var results: Dictionary = run_res.get("results", {})
 	var raw_order: Array = run_res.get("order", [])
 	scene.last_day_settlement_order.clear()
 	for pid in raw_order:
 		scene.last_day_settlement_order.append(str(pid))
 
+	var rewards_dirty: bool = bool(results.get("pending_rewards", false))
 	var ship_dirty: bool = bool(results.get("outpost_arrivals", false))
 	var diplo_dirty: bool = bool(results.get("diplomacy_treaty", false))
 	var outpost_dirty: bool = bool(results.get("outpost_daily", false))
@@ -163,6 +164,8 @@ static func _on_new_day_settled(scene: TownScene) -> bool:
 	var added_diplo_letter: bool = bool(results.get("diplomacy_letters", false))
 	var added_periodic: bool = bool(results.get("periodic_events", false))
 
+	if rewards_dirty:
+		scene._refresh_hud()
 	if added_followup or added_diplo_letter or added_periodic or family_dirty:
 		scene._inbox_flash_timer = 5.0
 		scene._refresh_hud()
@@ -182,27 +185,34 @@ static func _on_new_day_settled(scene: TownScene) -> bool:
 			scene.outpost_modal.refresh()
 		if scene.noble_rank_modal != null and scene.noble_rank_modal.is_open():
 			scene.noble_rank_modal.refresh()
-	return fest_dirty or added_followup or added_diplo_letter or added_periodic or family_dirty or diplo_dirty or ship_dirty or outpost_dirty
+	return rewards_dirty or fest_dirty or added_followup or added_diplo_letter or added_periodic or family_dirty or diplo_dirty or ship_dirty or outpost_dirty
 
 
-static func _flush_pending_event_rewards(scene: TownScene) -> void:
+static func _flush_pending_event_rewards(scene: TownScene) -> bool:
 	if scene.event_state.is_empty():
-		return
+		return false
+	var changed: bool = false
 	var pending_r: Dictionary = scene.event_state.get("pending_rewards", {})
 	for rtype in pending_r.keys().duplicate():
 		var amt: int = int(pending_r[rtype])
 		if amt <= 0:
 			pending_r.erase(rtype)
+			changed = true
 			continue
 		var receipt := InventoryOps.deposit_resource(scene, str(rtype), amt, scene.get_town_center_pos())
 		var rem: int = int(receipt.get("remaining", 0))
+		if int(receipt.get("received", 0)) > 0 or rem != amt:
+			changed = true
 		if rem > 0:
 			pending_r[rtype] = rem
 		else:
 			pending_r.erase(rtype)
 
 	for lmid in scene.landmarks_by_id.keys():
-		scene.claim_landmark_rewards(str(lmid))
+		var claimed: Dictionary = scene.claim_landmark_rewards(str(lmid))
+		if not claimed.is_empty():
+			changed = true
+	return changed
 
 
 static func _deliver_due_followup_events(scene: TownScene, cur_day: int) -> bool:
