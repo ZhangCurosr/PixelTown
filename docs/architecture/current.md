@@ -1,0 +1,103 @@
+# 控制器拆分后，改动应该放在哪里
+
+[设计目标](README.md) · [第二阶段派工台](../workorders/next/README.md) · [本机性能](../performance.md)
+
+入口仍是 `game/scenes/main.tscn`。主场景保留一份状态。先按旧函数名查 `game/scripts/game_controller.gd`，转发语句指向具体文件。新玩法直接建立窄接口，参考 `game/modules/governance/policy_api.gd`。不要给新模块传完整场景。
+
+## 当前结构
+
+|原文件|拆分前 `0f77702`|首轮拆分后|保留内容|
+|---|---:|---:|---|
+|`game_controller.gd`|11,703 行|1,785 行|387 个原函数签名。`_ready`、`_exit_tree`、`_start_fresh_settlement`、`_process` 保留主体，其余 383 个转发|
+|`game_data.gd`|1,848 行|313 行|21 个原函数签名，自动加载、图标缓存、难度、读档暂存和 30 个静态定义别名|
+
+`game/scripts/controller/scene_state.gd` 继承 `Node2D`。原字段、`@onready` 和预加载常量仍属同一个场景实例。221 个抽象回调描述旧代码跨文件要调用的入口，具体函数在主脚本。旧逻辑按职责放进 47 个脚本，没有给每个模块新建节点、单例或帧循环。这种拆法减少文件冲突，旧逻辑仍共享大量状态。不要把文件级无环解读为运行时已经完全解耦。
+
+```mermaid
+flowchart LR
+    Main[main.tscn] --> Facade[game_controller.gd]
+    Facade --> Base[controller/scene_state.gd]
+    Facade --> Legacy[controller 下各职责脚本]
+    Legacy --> Base
+    Legacy --> Policy[governance/policy_api.gd]
+    Policy --> Rules[town_policy.gd]
+    Data[GameData] --> Tables[content 下的静态表]
+```
+
+### `game/scripts/controller/` 文件索引
+
+以下省略 `.gd`。跨文件回调要核对原参数、返回类型和默认值。旧接口由主脚本转发，组内调用可直接调用本文件函数。没有外部调用者的辅助函数只留在职责文件里。
+
+|改什么|先查哪些文件|
+|---|---|
+|场景字段、常量和跨文件回调|`scene_state`|
+|噪声、格坐标、地形、区块生成|`terrain`、`chunks`|
+|建筑索引、生成与放置预览|`building_index`、`construction`、`placement`|
+|资源贴图、采集与位置查询|`resource_views`、`gathering`、`queries`|
+|库存、士气、税率与幸福度|`inventory`、`welfare`|
+|居民生成、岗位、家庭|`residents`、`assignments`、`families`|
+|英雄、驻防、遭遇、灾害和特效|`garrison`、`encounters`、`hazards`、`effects`|
+|日历、天气、节日|`calendar`、`weather`、`festivals`|
+|生产、灌溉、作物、赠礼和委托|`production`、`farming`、`commissions`|
+|研究、爵位、政策和里程碑|`research`、`rank`、`policy`、`milestones`|
+|商队、外交、分镇运输|`market`、`diplomacy`、`outpost`|
+|远征、遗迹、洞穴和藏品|`expedition`、`landmarks`、`cave`、`museum`|
+|道路、桥、邻里和宠物|`surfaces`、`neighborhood`、`pets`|
+|每日结算、信箱、导演与存读档|`events`、`director`、`persistence`|
+|输入、建筑检视与通用弹窗|`input`、`inspector`、`dialogs`|
+|HUD 装配、面板、状态区和刷新|`hud_build`、`hud_panels`、`hud_status`、`hud_refresh`|
+
+### `game/content/` 静态表
+
+`buildings` 管建筑。`town` 管难度、税率、分类、四季、远征和里程碑。`trade` 管贸易、季节提示、行情和订单。`research` 管分支和科技。`people` 管姓名、关系称号、礼物和特质。`encounters` 管敌人。`garrison` 管英雄与驻防。`icons` 管资源图标。`crops` 管作物。`ranks` 管爵位。仍通过 `GameData.BUILDINGS` 等原名读取。修改数值只改源表，避免两份数据漂移。
+
+## 两个实际调用例子
+
+**政策切换**　旧入口 `choose_town_policy` → `controller/policy.gd` → `Policy.choose(state, route_id, rank, day, gold, debit)`。建工程调用 `Policy.build(state, route_id, resources, debit)`。`TownPolicy` 预检，`debit` 由库存入口提供。成功后场景刷新面板、请求保存。失败返回 `ok=false` 和 `reason`。独立模块不持有节点。政策存档仍在 `extensions.policy`。把跨模块默认值初始化拆开，留给 ARCH-08。
+
+**生产取工人**　岗位同步后，`assignments.index_workers` 按居民列表顺序选每栋首名有效工人。索引只在当前同步生产遍历内有效，不入档。检视面板仍按实时岗位查询。两边调用 `production_info`，共用工作状态、天赋、熟练度、政策和邻里倍率。未来若在遍历中途重新分配工人，要重建索引或推迟改派。
+
+## 验证命令
+
+从仓库根目录运行。Godot 4.8 在 PATH 中。Python 3.11 以上。依赖检查用 `gdtoolkit` 4.8.0。已有该包可直接跑 `python tools/check_dependencies.py`。也可以让 uv 临时提供依赖。
+
+```powershell
+uv run --no-project --with gdtoolkit==4.8.0 python tools/check_dependencies.py
+python tools/run_scenes.py policy people neighborhood
+python tools/run_scenes.py
+git diff --check
+```
+
+检查器读项目、脚本、场景和资源。检查已识别的直接边、缺失路径和文件级环。`unresolved` 逐行列动态路径。运行时回调、字典写入、间接绕过、模块级环和部分动态加载仍需单独核对。旧版 88 个输入、214 条边。首轮拆分后 147 个输入、426 条边。两轮各 22 处动态或 UID 引用未解析。
+
+测试入口把 `game/` 复制到独立临时目录并改项目名，保留每项日志。首轮导入可能需先生成字体缓存。测试成功需对应完成标记、零退出码、没有未预期错误。建筑图像场景故意模拟基础图缺失，只认通过匹配断言的那一条诊断。引擎退出时的单个资源告警保留在日志。不要把短测当成 Web 端、音频、长局或所有交互的验收。
+
+使用[隔离副本](../workorders/README.md)里的 `$testGame` 再跑下列命令。`profile` 以独立的偏好判断校对资源搜索，原工具引用的 `_res_matches_pref` 在拆分前就已缺失。`RES_CHECK` 要看实际检查数与差异数。各 `PHASE` 可能互相包含，不要相加。
+
+```powershell
+godot --headless --path $testGame --fixed-fps 60 res://perf/profile.tscn -- --villagers=96 --buildings=120 --iters=120
+```
+
+## 本轮核对记录
+
+2026-12-14，Windows 11、Godot 4.8、Radeon 780M。参考版本 `0f77702`。隔离副本按项目名分开。逐条对照源码，保留 387 个控制器函数签名、21 个数据入口签名和 308 条场景字段与常量声明。
+
+用 GDScript 解析器对照 383 个转发函数与迁出主体。略去 `self`、`scene`、点和逗号后，376 个函数的词元一致。其余 7 个涉及 HUD 装配、两个建筑查询、两项生产计算和两条政策命令。词元对照只能辅助审核搬迁范围。
+
+- 开窗从标题发出新局按钮的 `pressed` 信号，再开关建造抽屉。16 秒后查 `user://pillowfort_storage.json`。两个新进程从标题的继续按钮读回种子 280681、版本 8 和插入的未知扩展键。走的是按钮回调，没模拟鼠标命中。
+- 在拆分前后副本用同一随机种子开局，去掉扩展并将版本设为 7，构造旧格式样本。再次写出为 8，再连读两次。比较库存、世界种子、政策、存活天数、人物和事件的三组 JSON 摘要，差异为零。未知扩展值 123 两次都保留。没有拿玩家历史存档试验。
+- 政策场景单独跑过静态表迁移、政策拆出、完整拆分、HUD 分段和政策窄接口五个节点。性能工具修复后，百人场景 `RES_CHECK` 320 次、差异 0。建筑阶段单次取样从 5.194 毫秒到 3.120 毫秒。两次都是拆分后副本，不能据此推断整帧提速。
+- 全量隔离测试的 15 份日志都有完成标记，合计 718 条 `PASS |`。没有脚本异常或失败断言。建筑缺图反例与 7 份日志的退出资源告警单列。核对测试副本与工作区的 GDScript 内容一致。
+
+### 三倍速开窗复测
+
+两份副本仅把新局的 `randomize()` 换成 `seed(20261214)`。仓库保留随机开局。1280×720，关垂直同步，加 `--fixed-fps 60` 固定模拟步长。按基准场景额外加 40 人和 60 栋，或 96 人和 120 栋。预热 120 帧，每轮取 1,200 帧。两版各跑三轮。下表时间为毫秒，各列分别取中位数，最后一列按轮列出次数。
+
+|镇民 / 建筑|版本|FPS|P95|P99|最慢帧中位数|超过 50 毫秒|
+|---|---|---:|---:|---:|---:|---|
+|44 / 63|拆分前|133.77|10.806|22.317|141.312|1、1、0|
+|44 / 63|拆分后含岗位索引|152.91|9.957|19.864|45.616|0、3、0|
+|100 / 123|拆分前|66.76|25.249|48.702|140.327|16、10、9|
+|100 / 123|拆分后含岗位索引|79.29|21.756|47.123|75.203|4、9、4|
+
+44 人两项分位数的中位数达标，但拆分后第二轮最慢帧仍有 174.978 毫秒。百人 P95、P99 都超过 16.7、33.3 毫秒的目标。各轮首尾人口相同，未逐帧记录最低人口。节点数有波动，不能把差异全归因于拆分。后续先按 ARCH-05 追查慢帧，长局与正常同步另验。

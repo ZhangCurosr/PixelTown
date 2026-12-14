@@ -130,6 +130,13 @@ func _time_block(label: String, callable: Callable, iters: int) -> void:
 	print("PHASE %-22s %8.1f us/iter  total=%dms" % [label, float(usec) / float(iters), usec / 1000])
 
 
+## Independent preference check for the search oracle, including ore substitutes.
+func _matches_preference(resource_type: String, preference: String) -> bool:
+	if preference.is_empty():
+		return false
+	return resource_type == preference or (preference == "ore" and resource_type in ["gold_ore", "crystal"])
+
+
 func _check_resource_search() -> void:
 	if _controller._unlocked_res_dirty:
 		_controller._rebuild_unlocked_res_ids()
@@ -146,7 +153,7 @@ func _check_resource_search() -> void:
 				got_score = pos.distance_squared_to(rn["world_pos"])
 				if bool(rn.get("priority", false)):
 					got_score -= 1960000.0
-				if _controller._res_matches_pref(str(rn["type"]), pref):
+				if _matches_preference(str(rn["type"]), pref):
 					got_score -= 360000.0
 			var want_score := INF
 			for rid in _controller._unlocked_res_ids:
@@ -156,7 +163,7 @@ func _check_resource_search() -> void:
 				var score: float = pos.distance_squared_to(rn["world_pos"])
 				if bool(rn.get("priority", false)):
 					score -= 1960000.0
-				if _controller._res_matches_pref(str(rn["type"]), pref):
+				if _matches_preference(str(rn["type"]), pref):
 					score -= 360000.0
 				want_score = minf(want_score, score)
 			checks += 1

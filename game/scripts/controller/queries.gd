@@ -143,8 +143,9 @@ static func harvest_resource_node(scene: TownScene, rid: int, amount: int) -> Di
 static func find_burning_building_id(scene: TownScene, from_pos: Vector2) -> int:
 	var best_id := -1
 	var best_dist := INF
-	for bid in scene.buildings.keys():
-		var b: Dictionary = scene.buildings[bid]
+	var buildings := scene.buildings
+	for bid in buildings:
+		var b: Dictionary = buildings[bid]
 		if bool(b["on_fire"]):
 			var d := from_pos.distance_to(b["world_pos"])
 			if d < best_dist:
@@ -156,8 +157,9 @@ static func find_burning_building_id(scene: TownScene, from_pos: Vector2) -> int
 static func find_damaged_building_id(scene: TownScene, from_pos: Vector2) -> int:
 	var best_id := -1
 	var best_dist := INF
-	for bid in scene.buildings.keys():
-		var b: Dictionary = scene.buildings[bid]
+	var buildings := scene.buildings
+	for bid in buildings:
+		var b: Dictionary = buildings[bid]
 		if not bool(b["on_fire"]) and float(b["hp"]) < float(b["max_hp"]) * 0.9:
 			var d := from_pos.distance_to(b["world_pos"])
 			if d < best_dist:

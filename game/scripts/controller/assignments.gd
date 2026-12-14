@@ -105,6 +105,24 @@ static func get_worker_duty_status(v: Node2D) -> Dictionary:
 
 
 static func get_building_production_speed_info(scene: TownScene, bid: int) -> Dictionary:
+	return production_info(scene, bid, get_building_worker(scene, bid))
+
+
+## Keep the first live worker per building, matching get_building_worker in roster order.
+## Only valid for the current synchronous production pass after jobs have been assigned.
+static func index_workers(villagers: Array[Node2D]) -> Dictionary:
+	var workers := {}
+	for v in villagers:
+		if not is_instance_valid(v) or v.is_queued_for_deletion() or bool(v.is_dead):
+			continue
+		var bid := int(v.job_building_id)
+		if not workers.has(bid):
+			workers[bid] = v
+	return workers
+
+
+## Use the same live duty and multiplier rules for inspection and production.
+static func production_info(scene: TownScene, bid: int, worker: Node2D) -> Dictionary:
 	if not scene.buildings.has(bid):
 		return {"mult": 1.0, "worker": null, "on_duty": false, "reason": "空岗", "talent_name": "", "talent_bonus": 0.0, "mastery_title": "", "mastery_bonus": 0.0, "batches": 0, "is_manual": false, "neighborhood_mult": 1.0, "policy_mult": 1.0}
 	var b: Dictionary = scene.buildings[bid]
@@ -113,7 +131,6 @@ static func get_building_production_speed_info(scene: TownScene, bid: int) -> Di
 	var nb_mult: float = float(nb_info.get("prod_mult", 1.0))
 	var pol_mult: float = scene.get_policy_prod_mult(btype)
 	var is_manual: bool = get_building_assignment_resident_id(scene, bid) > 0
-	var worker: Node2D = get_building_worker(scene, bid)
 	if worker == null:
 		return {"mult": nb_mult * pol_mult, "worker": null, "on_duty": false, "reason": "空岗", "talent_name": "", "talent_bonus": 0.0, "mastery_title": "", "mastery_bonus": 0.0, "batches": 0, "is_manual": is_manual, "neighborhood_mult": nb_mult, "policy_mult": pol_mult}
 

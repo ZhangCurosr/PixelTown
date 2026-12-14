@@ -3,6 +3,7 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const Assignments = preload("res://scripts/controller/assignments.gd")
 
 
 static func _tick_buildings(scene: TownScene, dt: float) -> void:
@@ -31,10 +32,12 @@ static func _tick_buildings(scene: TownScene, dt: float) -> void:
 	if scene._jobs_dirty:
 		scene._sync_villager_jobs()
 
-	for bid in scene.buildings.keys():
-		if not scene.buildings.has(bid):
+	var workers := Assignments.index_workers(scene.villagers)
+	var buildings := scene.buildings
+	for bid in buildings.keys():
+		if not buildings.has(bid):
 			continue
-		var b: Dictionary = scene.buildings[bid]
+		var b: Dictionary = buildings[bid]
 		var btype: String = str(b["type"])
 		var bdef: Dictionary = GameData.BUILDINGS[btype]
 		var lv: int = int(b.get("level", 1))
@@ -234,13 +237,13 @@ static func _tick_buildings(scene: TownScene, dt: float) -> void:
 				else:
 					b["status_note"] = "种植【%s】%s" % [str(cdef["name"]), irr_tag]
 
-			b["prod_timer"] = float(b["prod_timer"]) + dt * morale_mult * prod_speed_tech * extra_speed * float(scene.get_building_production_speed_info(bid).get("mult", 1.0))
+			var spd_snap := Assignments.production_info(scene, bid, workers.get(bid))
+			b["prod_timer"] = float(b["prod_timer"]) + dt * morale_mult * prod_speed_tech * extra_speed * float(spd_snap.get("mult", 1.0))
 			var p_int := float(bdef.get("produce_interval", 6.0))
 			if float(b["prod_timer"]) >= p_int:
 				b["prod_timer"] = 0.0
 				var ptype: String = str(bdef["produce_type"])
 				var amt: float = float(bdef.get("produce_amount", 4)) * lv_mult
-				var spd_snap: Dictionary = scene.get_building_production_speed_info(bid)
 
 				# Special fallback for Bakery: prefers Flour (high yield), falls back to raw Wheat (low yield)
 				if btype == "bakery":
