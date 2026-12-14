@@ -73,6 +73,8 @@ func _process(delta: float) -> void:
 		needs_redraw = true
 	elif controller.is_dragging_surface != _last_dragging_surface or controller.surface_preview_cells.size() != _last_surface_preview_count or controller.surface_version != _last_surface_version:
 		needs_redraw = true
+	elif not controller.ai_plan_preview_cells.is_empty():
+		needs_redraw = true
 	elif controller.territory_version != _fog_cache_version:
 		needs_redraw = true
 	elif int(controller.season_index) != _terrain_cache_season or (controller.drought_timer > 0.0) != _terrain_cache_drought:
@@ -743,6 +745,20 @@ func _draw() -> void:
 						var s_rect := Rect2(hrect.position.x - 4, hrect.position.y - 12, ts + 8, ts + 8)
 						var gcol := Color(0.75, 1.0, 0.8, 0.72) if can_place else Color(1.0, 0.55, 0.55, 0.72)
 						draw_texture_rect(btex, s_rect, false, gcol)
+
+	# 5B. AI natural-language build plan blueprint preview (before player confirmation)
+	if not controller.ai_plan_preview_cells.is_empty():
+		var pbtype: String = str(controller.active_ai_build_plan.get("building_type", "house"))
+		var pbdef: Dictionary = GameData.BUILDINGS.get(pbtype, {})
+		var pspr: String = str(pbdef.get("sprite", ""))
+		var ptex: Texture2D = _get_preview_tex(pspr) if not pspr.is_empty() else null
+		var pulse: float = 0.78 + 0.18 * sin(anim_time * 3.6)
+		for pc in controller.ai_plan_preview_cells:
+			var prect := Rect2(pc.x * ts, pc.y * ts, ts, ts)
+			draw_rect(prect, Color(0.18, 0.86, 0.96, 0.34))
+			draw_rect(prect, Color(0.38, 0.98, 1.0, pulse), false, 2.5)
+			if ptex != null:
+				draw_texture_rect(ptex, Rect2(prect.position.x - 4, prect.position.y - 12, ts + 8, ts + 8), false, Color(0.72, 0.98, 1.0, 0.72))
 
 
 func _draw_wall_batch_preview(ts: int) -> void:

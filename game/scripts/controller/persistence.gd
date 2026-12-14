@@ -11,9 +11,20 @@ const ExplorationApi = preload("res://modules/exploration/exploration_api.gd")
 const HistoryApi = preload("res://modules/history/history_api.gd")
 const LedgerApi = preload("res://modules/finance/ledger_api.gd")
 const PackLoader = preload("res://content/pack_loader.gd")
+const ReflectionTask = preload("res://intelligence/tasks/reflection.gd")
+const NewspaperTask = preload("res://intelligence/tasks/newspaper.gd")
+const AiConfigStore = preload("res://app/ai_config_store.gd")
 
 
 # --- Save / Load via PillowfortStorage ---
+
+static func load_ai_config(path: String = AiConfigStore.DEFAULT_CONFIG_PATH) -> Dictionary:
+	return AiConfigStore.load_config(path)
+
+
+static func save_ai_config(cfg: Dictionary, path: String = AiConfigStore.DEFAULT_CONFIG_PATH) -> Dictionary:
+	return AiConfigStore.save_config(cfg, path)
+
 
 static func _build_save_dict(scene: TownScene) -> Dictionary:
 	var b_list: Array = []
@@ -172,6 +183,9 @@ static func _hydrate_from_save(scene: TownScene, raw_data: Dictionary) -> void:
 	scene._reset_landmarks_state()
 	scene._reset_pet_state()
 	scene._reset_neighborhood_cache()
+	scene.ai_session_id += 1
+	scene.active_ai_build_plan.clear()
+	scene.ai_plan_preview_cells.clear()
 	scene._suppress_landmark_alerts = true
 	scene._settlement_ready = false
 	GameData.selected_difficulty = clampi(int(data.get("difficulty", 1)), 0, 2)
@@ -418,6 +432,10 @@ static func _build_extensions_save_dict(scene: TownScene) -> Dictionary:
 	out["economy"] = {"trade_records": scene.trade_records.duplicate(true), "quote_version": scene.market_quote_version}
 	out["finance_ledger"] = scene.finance_ledger.duplicate(true)
 	out["history"] = scene.history_state.duplicate(true)
+	if not scene.ai_memory_state.is_empty():
+		out["ai_memory"] = scene.ai_memory_state.duplicate(true)
+	if not scene.ai_press_state.is_empty():
+		out["ai_press"] = scene.ai_press_state.duplicate(true)
 	out["content_packs"] = PackLoader.export_active_pack_refs(GameData.active_content_packs)
 	out["sim_clock"] = {
 		"day_progress": float(scene.day_progress),
@@ -442,6 +460,8 @@ static func _hydrate_people_state_from_data(scene: TownScene, data: Dictionary) 
 	scene.finance_ledger = LedgerApi.make_default_state()
 	scene.market_quote_version = 1
 	scene.history_state = HistoryApi.make_default_state()
+	scene.ai_memory_state = ReflectionTask.make_default_state()
+	scene.ai_press_state = NewspaperTask.make_default_state()
 	scene.active_expedition.clear()
 	scene.festival_state = Festivals.make_season_state(scene.year, scene.season_index, scene.day_in_season)
 	scene.family_state = Households.make_default_state()
@@ -496,6 +516,10 @@ static func _hydrate_extensions(scene: TownScene, data: Dictionary) -> void:
 		scene.finance_ledger = LedgerApi.sanitize_state(scene.save_extensions["finance_ledger"] as Dictionary)
 	if scene.save_extensions.get("history") is Dictionary:
 		scene.history_state = HistoryApi.sanitize_state(scene.save_extensions["history"] as Dictionary)
+	if scene.save_extensions.get("ai_memory") is Dictionary:
+		scene.ai_memory_state = ReflectionTask.sanitize_state(scene.save_extensions["ai_memory"] as Dictionary)
+	if scene.save_extensions.get("ai_press") is Dictionary:
+		scene.ai_press_state = NewspaperTask.sanitize_state(scene.save_extensions["ai_press"] as Dictionary)
 	if scene.save_extensions.get("sim_clock") is Dictionary:
 		var sc: Dictionary = scene.save_extensions["sim_clock"]
 		scene.day_progress = clampf(float(sc.get("day_progress", scene.day_progress)), 0.0, 0.9999)

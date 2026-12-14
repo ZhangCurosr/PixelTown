@@ -29,6 +29,8 @@ static func _unhandled_input(scene: TownScene, event: InputEvent) -> void:
 					scene._cancel_wall_drag()
 				elif scene.is_dragging_surface:
 					scene._cancel_surface_drag()
+				elif scene.ai_settings_modal != null and scene.ai_settings_modal.is_open():
+					scene.ai_settings_modal.close()
 				elif scene.event_inbox_modal != null and scene.event_inbox_modal.is_open():
 					scene.event_inbox_modal.close()
 				elif scene.landmark_modal != null and scene.landmark_modal.is_open():

@@ -146,6 +146,22 @@ static func _build_pause_modal(scene: TownScene, ui_theme: Theme) -> void:
 	)
 	vb.add_child(save_btn)
 
+	var ai_set_btn := Button.new()
+	ai_set_btn.text = "本机模型与离线设置"
+	ai_set_btn.custom_minimum_size = Vector2(0, 42)
+	ai_set_btn.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(ai_set_btn, "compact")
+	ai_set_btn.pressed.connect(func() -> void:
+		SfxManager.play_sfx("click")
+		if scene.ai_settings_modal != null:
+			scene.ai_settings_modal.open()
+	)
+	vb.add_child(ai_set_btn)
+
+	if scene.ai_settings_modal == null:
+		scene.ai_settings_modal = AiSettingsModal.new()
+		scene.ai_settings_modal.build(scene, scene.modal_layer, ui_theme)
+
 	var restart_btn := Button.new()
 	restart_btn.text = "重新开局（新种子）"
 	restart_btn.custom_minimum_size = Vector2(0, 42)
@@ -311,6 +327,8 @@ static func _open_expedition_modal(scene: TownScene) -> void:
 
 
 static func _toggle_pause_modal(scene: TownScene) -> void:
+	if scene.ai_settings_modal != null and scene.ai_settings_modal.is_open():
+		scene.ai_settings_modal.close()
 	SfxManager.play_sfx("click")
 	scene.pause_modal.visible = not scene.pause_modal.visible
 	scene.get_tree().paused = scene.pause_modal.visible

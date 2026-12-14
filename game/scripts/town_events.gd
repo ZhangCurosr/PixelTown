@@ -15,6 +15,32 @@ const _FALLBACK_RESOURCE_NAMES: Dictionary = {
 }
 
 const EVENTS: Dictionary = {
+	"scholar_botany": {
+		"id": "scholar_botany",
+		"title": "学者的雨季植物采集委托",
+		"body": "镇上学者正在整理雨季荧光植物标本，需要从可达地点采集三种植物，完成后愿以一份古图蓝图作为谢礼。",
+		"in_random_pool": false,
+		"options": [
+			{
+				"id": "accept",
+				"label": "接下植物图谱委托",
+				"cost": {},
+				"reward": {"blueprint": 1},
+				"morale_delta": 2.0,
+				"followup_event_id": "",
+				"followup_delay_days": 0,
+			},
+			{
+				"id": "decline",
+				"label": "暂不承接",
+				"cost": {},
+				"reward": {},
+				"morale_delta": 0.0,
+				"followup_event_id": "",
+				"followup_delay_days": 0,
+			},
+		],
+	},
 	"travelers": {
 		"id": "travelers",
 		"title": "过路人借粮",

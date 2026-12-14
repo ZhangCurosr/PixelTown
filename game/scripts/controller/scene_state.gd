@@ -259,6 +259,11 @@ var surface_version: int = 1
 var pending_demolish_surface_cell: Vector2i = Vector2i(999999, 999999)
 var surface_confirm_panel: PanelContainer
 var surface_confirm_label: Label
+var ai_session_id: int = 1
+var ai_plan_seq: int = 0
+var active_ai_build_plan: Dictionary = {}
+var ai_plan_preview_cells: Array[Vector2i] = []
+var settled_ai_plan_ids: Dictionary = {}
 
 var _unsub_auto_save: Callable
 var _alert_hide_timer: float = 0.0
@@ -397,6 +402,8 @@ var diplomacy_state: Dictionary = {}
 var cave_state: Dictionary = {}
 var outpost_state: Dictionary = {}
 var history_state: Dictionary = {}
+var ai_memory_state: Dictionary = {}
+var ai_press_state: Dictionary = {}
 var is_settling_new_day: bool = false
 var day_scheduler: RefCounted = null
 var world_scheduler: RefCounted = null
@@ -416,6 +423,7 @@ var _landmark_tex_cache: Dictionary = {}
 var expedition_modal: Control
 var expedition_list_box: VBoxContainer
 var pause_modal: Control
+var ai_settings_modal: RefCounted
 var help_modal: Control
 var game_over_modal: Control
 var game_over_stats_label: Label

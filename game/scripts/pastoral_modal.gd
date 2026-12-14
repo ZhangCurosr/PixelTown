@@ -1,6 +1,8 @@
 class_name PastoralModal
 extends RefCounted
 
+const DialogueTask = preload("res://intelligence/tasks/dialogue.gd")
+
 var controller: Node
 var modal_root: ColorRect
 var active_tab: int = 0 # 0=镇民名录与送礼, 1=镇民委托告示, 2=四季作物仓, 3=节日日历
@@ -29,6 +31,14 @@ var detail_family_stage_lbl: Label
 var detail_family_links_flow: HFlowContainer
 var detail_memories_lbl: Label
 var gift_grid: GridContainer
+var chat_input: LineEdit
+var chat_ask_btn: Button
+var chat_cancel_btn: Button
+var chat_status_lbl: Label
+var chat_reply_lbl: Label
+var dialogue_task: DialogueTask = DialogueTask.new()
+var _active_chat_req_id: String = ""
+var _chat_resident_id: int = 0
 
 # Tab 1: Commissions
 var comm_summary_lbl: Label
@@ -302,6 +312,61 @@ func _build_roster_tab() -> Control:
 	family_pill.add_child(fam_vb)
 	inner_rvb.add_child(family_pill)
 
+	var chat_pill := PanelContainer.new()
+	UITheme.style_panel(chat_pill, "pill")
+	var chat_vb := VBoxContainer.new()
+	chat_vb.add_theme_constant_override("separation", 5)
+	var chat_hdr := Label.new()
+	chat_hdr.text = "交谈与近况"
+	UITheme.style_title_label(chat_hdr, 13, Color(0.68, 0.92, 1.0), 1)
+	chat_vb.add_child(chat_hdr)
+
+	var chat_row := HBoxContainer.new()
+	chat_row.add_theme_constant_override("separation", 6)
+	chat_input = LineEdit.new()
+	chat_input.placeholder_text = "问点什么（例：你为什么去河边？）"
+	chat_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	chat_input.text_submitted.connect(func(_txt: String) -> void:
+		submit_resident_question(chat_input.text)
+	)
+	chat_row.add_child(chat_input)
+
+	chat_ask_btn = Button.new()
+	chat_ask_btn.text = "提问"
+	chat_ask_btn.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(chat_ask_btn, "primary")
+	chat_ask_btn.pressed.connect(func() -> void:
+		submit_resident_question(chat_input.text if chat_input != null else "")
+	)
+	chat_row.add_child(chat_ask_btn)
+
+	chat_cancel_btn = Button.new()
+	chat_cancel_btn.text = "取消"
+	chat_cancel_btn.focus_mode = Control.FOCUS_NONE
+	chat_cancel_btn.disabled = true
+	UITheme.style_button(chat_cancel_btn, "compact")
+	chat_cancel_btn.pressed.connect(func() -> void:
+		cancel_resident_question()
+	)
+	chat_row.add_child(chat_cancel_btn)
+	chat_vb.add_child(chat_row)
+
+	chat_status_lbl = Label.new()
+	chat_status_lbl.text = "就绪（默认本地响应）"
+	chat_status_lbl.add_theme_font_size_override("font_size", 11)
+	chat_status_lbl.add_theme_color_override("font_color", Color(0.75, 0.86, 0.96))
+	chat_vb.add_child(chat_status_lbl)
+
+	chat_reply_lbl = Label.new()
+	chat_reply_lbl.text = ""
+	chat_reply_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	chat_reply_lbl.add_theme_font_size_override("font_size", 12)
+	chat_reply_lbl.add_theme_color_override("font_color", Color(0.96, 0.94, 0.86))
+	chat_vb.add_child(chat_reply_lbl)
+
+	chat_pill.add_child(chat_vb)
+	inner_rvb.add_child(chat_pill)
+
 	inner_rvb.add_child(UITheme.make_divider())
 
 	var g_hdr := Label.new()
@@ -435,6 +500,7 @@ func open(tab_idx: int = 0, focus_villager: Node2D = null) -> void:
 
 
 func close() -> void:
+	cancel_resident_question()
 	if modal_root != null:
 		modal_root.visible = false
 
@@ -615,6 +681,7 @@ func _refresh_roster_tab() -> void:
 		return
 
 	_refresh_family_detail_box(sel_v)
+	_sync_dialogue_target(int(sel_v.resident_id))
 
 	var tr: Dictionary = GameData.get_trait_by_id(str(sel_v.trait_id))
 	var blv: int = sel_v.get_bond_level()
@@ -1118,3 +1185,104 @@ func _refresh_festivals_tab() -> void:
 				vb_right.add_child(prep_btn)
 
 		fest_list_vb.add_child(card)
+
+
+func _sync_dialogue_target(rid: int) -> void:
+	if _chat_resident_id != rid:
+		cancel_resident_question()
+		_chat_resident_id = rid
+		dialogue_task.set_active_resident(rid)
+		if chat_reply_lbl != null:
+			chat_reply_lbl.text = ""
+		if chat_status_lbl != null:
+			chat_status_lbl.text = "就绪（#%d）" % rid
+
+
+func _build_dialogue_snapshot() -> Dictionary:
+	var residents: Dictionary = {}
+	for v in controller.villagers:
+		if not is_instance_valid(v) or v.is_queued_for_deletion() or bool(v.is_dead):
+			continue
+		var rid: int = int(v.resident_id)
+		var known_f: Dictionary = {
+			"food": int(controller.resources.get("food", 0)),
+			"wood": int(controller.resources.get("wood", 0)),
+			"weather": str(controller.daily_weather_id),
+		}
+		residents[str(rid)] = {
+			"name": str(v.villager_name),
+			"trait_id": str(v.trait_id),
+			"talent_id": str(v.talent_id),
+			"job_type": str(v.job_type),
+			"affinity": int(v.affinity),
+			"partner_rid": Households.get_partner_rid(controller.family_state, rid),
+			"location": "小镇",
+			"known_facts": known_f,
+		}
+	var ev_list: Array[Dictionary] = []
+	for v2 in controller.villagers:
+		if is_instance_valid(v2) and int(v2.resident_id) == selected_resident_id:
+			for km in v2.ai_known_messages:
+				if km is Dictionary:
+					ev_list.append({
+						"source_id": str((km as Dictionary).get("event_id", "msg")),
+						"source_type": str((km as Dictionary).get("source_type", "rumor")),
+						"audience": "private",
+						"visible_to": [selected_resident_id],
+						"summary": str((km as Dictionary).get("summary", (km as Dictionary).get("topic", ""))),
+						"day": int(controller.total_days_survived),
+					})
+	return {
+		"day": int(controller.total_days_survived),
+		"season_name": str(GameData.SEASONS[clampi(int(controller.season_index), 0, 3)]["name"]),
+		"residents": residents,
+		"events": ev_list,
+	}
+
+
+## Submits a dialogue question for the currently selected resident; supports deferred remote or offline fallback.
+func submit_resident_question(question: String, defer_remote: bool = false) -> Dictionary:
+	var q_txt: String = question.strip_edges()
+	if q_txt.is_empty():
+		return {"ok": false, "reason": "empty_question"}
+	_sync_dialogue_target(selected_resident_id)
+	var rid_at_send: int = selected_resident_id
+	if chat_status_lbl != null:
+		chat_status_lbl.text = "等待回应中…"
+	if chat_cancel_btn != null:
+		chat_cancel_btn.disabled = false
+	var snap: Dictionary = _build_dialogue_snapshot()
+	var res: Dictionary = dialogue_task.ask_async(rid_at_send, q_txt, snap, func(resp: Dictionary) -> void:
+		if not is_open() or selected_resident_id != rid_at_send:
+			return
+		_active_chat_req_id = ""
+		if chat_cancel_btn != null:
+			chat_cancel_btn.disabled = true
+		var st: String = str(resp.get("status", "fallback"))
+		if st == "cancelled" or st == "stale":
+			if chat_status_lbl != null:
+				chat_status_lbl.text = "已取消" if st == "cancelled" else "已过期"
+			return
+		if chat_reply_lbl != null:
+			chat_reply_lbl.text = str(resp.get("text", ""))
+		if chat_status_lbl != null:
+			chat_status_lbl.text = "模型回答（%dms）" % int(resp.get("elapsed_ms", 0)) if st == "ok" else "离线本地回答（%s）" % str(resp.get("reason", "offline"))
+	, -1, defer_remote)
+	if str(res.get("status", "")) == "pending":
+		_active_chat_req_id = str(res.get("request_id", ""))
+	else:
+		_active_chat_req_id = ""
+	return res
+
+
+## Cancels any active dialogue request for the resident modal cleanly.
+func cancel_resident_question() -> void:
+	if not _active_chat_req_id.is_empty():
+		dialogue_task.cancel_request(_active_chat_req_id, "modal_cancelled_or_closed")
+		_active_chat_req_id = ""
+	else:
+		dialogue_task.cancel_all("modal_cancelled_or_closed")
+	if chat_cancel_btn != null:
+		chat_cancel_btn.disabled = true
+	if chat_status_lbl != null:
+		chat_status_lbl.text = "已取消"

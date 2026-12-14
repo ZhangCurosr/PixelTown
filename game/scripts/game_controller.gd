@@ -263,6 +263,10 @@ func _start_fresh_settlement() -> void:
 	weather_history.clear()
 	festival_state = Festivals.make_season_state(year, season_index, day_in_season)
 	PolicyOps.init_fresh_policy(self)
+	ai_session_id += 1
+	active_ai_build_plan.clear()
+	ai_plan_preview_cells.clear()
+	settled_ai_plan_ids.clear()
 	family_state = Households.make_default_state()
 	collection_state = CollectionCatalog.make_default_state()
 	director_state = EventDirector.make_default_state(villagers_lost, total_days_survived)
@@ -270,6 +274,8 @@ func _start_fresh_settlement() -> void:
 	cave_state = CaveRun.make_default_state()
 	outpost_state = Outpost.make_default_state()
 	history_state.clear()
+	ai_memory_state = {"recent_by_rid": {}, "important_by_rid": {}, "adopted_goals_by_rid": {}, "seen_keys": {}}
+	ai_press_state = {"issues": {}, "issue_order": [], "biographies": {}, "chronicles": []}
 	surfaces.clear()
 	bridges.clear()
 	next_bridge_id = 1
@@ -491,6 +497,18 @@ func _cancel_wall_drag() -> void:
 
 func _update_wall_drag_tooltip() -> void:
 	PlacementOps._update_wall_drag_tooltip(self)
+
+
+func preview_ai_build_plan(natural_prompt: String, model_extract_fn: Callable = Callable()) -> Dictionary:
+	return PlacementOps.preview_ai_build_plan(self, natural_prompt, model_extract_fn)
+
+
+func cancel_ai_build_plan() -> Dictionary:
+	return PlacementOps.cancel_ai_build_plan(self)
+
+
+func confirm_ai_build_plan(plan_id: String = "") -> Dictionary:
+	return PlacementOps.confirm_ai_build_plan(self, plan_id)
 
 
 func _commit_wall_batch(cells: Array[Vector2i]) -> void:
@@ -1144,6 +1162,14 @@ func _build_save_dict() -> Dictionary:
 	return PersistenceOps._build_save_dict(self)
 
 
+func load_ai_config(path: String = "user://ai_config.json") -> Dictionary:
+	return PersistenceOps.load_ai_config(path)
+
+
+func save_ai_config(cfg: Dictionary, path: String = "user://ai_config.json") -> Dictionary:
+	return PersistenceOps.save_ai_config(cfg, path)
+
+
 func _setup_auto_save() -> void:
 	PersistenceOps._setup_auto_save(self)
 
@@ -1764,6 +1790,14 @@ func _build_director_snapshot(cur_day: int, has_followup_today: bool) -> Diction
 	return DirectorOps._build_director_snapshot(self, cur_day, has_followup_today)
 
 
+func build_ai_story_pools(plants_catalog: Array = [], reward_pool: Dictionary = {"blueprint": 1}) -> Dictionary:
+	return DirectorOps.build_ai_story_pools(self, plants_catalog, reward_pool)
+
+
+func propose_and_enqueue_ai_story(pools: Dictionary, candidate_spec: Dictionary, source_key: String, ignore_cooldown: bool = false) -> Dictionary:
+	return DirectorOps.propose_and_enqueue_ai_story(self, pools, candidate_spec, source_key, ignore_cooldown)
+
+
 func _hydrate_diplomacy_from_data(data: Dictionary) -> void:
 	DiplomacyOps._hydrate_diplomacy_from_data(self, data)
 
@@ -1782,6 +1816,10 @@ func aid_diplomacy_faction(faction_id: String) -> Dictionary:
 
 func sign_diplomacy_treaty(faction_id: String) -> Dictionary:
 	return DiplomacyOps.sign_diplomacy_treaty(self, faction_id)
+
+
+func confirm_ai_negotiated_treaty(draft: Dictionary, request_id: String, settled_ids: Dictionary) -> Dictionary:
+	return DiplomacyOps.confirm_ai_negotiated_treaty(self, draft, request_id, settled_ids)
 
 
 func _settle_daily_diplomacy_treaty(cur_day: int) -> bool:
