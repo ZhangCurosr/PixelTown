@@ -38,7 +38,16 @@ func _ready() -> void:
 			_capture_dir = arg.substr("--capture-dir=".length())
 	if PillowfortStorage != null:
 		PillowfortStorage.set_process(false)
+	_stop_audio()
 	call_deferred("_run_all")
+
+
+## Mutes and releases the shared BGM/SFX streams so the headless test exits without audio leaks.
+func _stop_audio() -> void:
+	if SfxManager == null:
+		return
+	SfxManager.set_muted(true)
+	SfxManager.stop_all()
 
 
 func _count_wood_nodes(scene: Node) -> int:
@@ -264,10 +273,13 @@ func _run_all() -> void:
 	_assert_eq("road_confirm_ok", bool(road_exec.get("ok", false)), true)
 	_assert_eq("road_stone_deducted", stone_before_road - int(scene.resources["stone"]), 12)
 
-	if SfxManager != null:
-		SfxManager.stop_all()
 	scene.queue_free()
 	await get_tree().process_frame
+	GameData.pending_load_save = false
+	GameData.cached_save_data = {}
+	_stop_audio()
+	for _i in range(3):
+		await get_tree().process_frame
 
 	if _failures.is_empty():
 		print("ALL_AI_PLAN_TESTS_PASSED | count=50")
