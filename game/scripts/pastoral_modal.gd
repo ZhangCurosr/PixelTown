@@ -7,6 +7,7 @@ var active_tab: int = 0 # 0=镇民名录与送礼, 1=镇民委托告示, 2=四�
 var selected_villager_name: String = ""
 var selected_resident_id: int = 0
 var roster_scroll: ScrollContainer
+var museum_entry_btn: Button
 var _roster_btn_map: Dictionary = {}
 var _roster_id_order: Array[int] = []
 var _fest_confirm_pending: bool = false
@@ -95,6 +96,18 @@ func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> voi
 	UITheme.style_title_label(title, 21, Color(1.0, 0.92, 0.48), 3)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(title)
+
+	museum_entry_btn = Button.new()
+	museum_entry_btn.text = "博物展柜 (0/6)"
+	museum_entry_btn.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(museum_entry_btn, "gold")
+	museum_entry_btn.pressed.connect(func() -> void:
+		SfxManager.play_sfx("click", 0.04, -3.0)
+		close()
+		if controller != null and controller.has_method("open_museum_modal"):
+			controller.open_museum_modal()
+	)
+	hdr.add_child(museum_entry_btn)
 
 	var close_btn := Button.new()
 	close_btn.text = "关闭"
@@ -225,6 +238,17 @@ func _build_roster_tab() -> Control:
 	detail_bond_bar.show_percentage = false
 	rvb.add_child(detail_bond_bar)
 
+	var rscroll := ScrollContainer.new()
+	rscroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rscroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	rvb.add_child(rscroll)
+
+	var inner_rvb := VBoxContainer.new()
+	inner_rvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inner_rvb.add_theme_constant_override("separation", 6)
+	rscroll.add_child(inner_rvb)
+
 	var perk_pill := PanelContainer.new()
 	UITheme.style_panel(perk_pill, "pill")
 	var perk_vb := VBoxContainer.new()
@@ -240,14 +264,14 @@ func _build_roster_tab() -> Control:
 	perk_vb.add_child(detail_perk_lbl)
 	perk_vb.add_child(detail_pref_lbl)
 	perk_pill.add_child(perk_vb)
-	rvb.add_child(perk_pill)
+	inner_rvb.add_child(perk_pill)
 
 	detail_quote_lbl = Label.new()
 	detail_quote_lbl.text = "挑选一份农产或手作好礼赠予镇民，增进羁绊！"
 	detail_quote_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail_quote_lbl.add_theme_font_size_override("font_size", 12)
 	detail_quote_lbl.add_theme_color_override("font_color", Color(0.75, 0.92, 1.0))
-	rvb.add_child(detail_quote_lbl)
+	inner_rvb.add_child(detail_quote_lbl)
 
 	var family_pill := PanelContainer.new()
 	UITheme.style_panel(family_pill, "pill")
@@ -276,26 +300,21 @@ func _build_roster_tab() -> Control:
 	fam_vb.add_child(detail_memories_lbl)
 
 	family_pill.add_child(fam_vb)
-	rvb.add_child(family_pill)
+	inner_rvb.add_child(family_pill)
 
-	rvb.add_child(UITheme.make_divider())
+	inner_rvb.add_child(UITheme.make_divider())
 
 	var g_hdr := Label.new()
 	g_hdr.text = "赠送礼物 (点击立即赠出 1 份)"
 	UITheme.style_title_label(g_hdr, 14, Color(1.0, 0.88, 0.45), 2)
-	rvb.add_child(g_hdr)
-
-	var gscroll := ScrollContainer.new()
-	gscroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	gscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	rvb.add_child(gscroll)
+	inner_rvb.add_child(g_hdr)
 
 	gift_grid = GridContainer.new()
 	gift_grid.columns = 3
 	gift_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	gift_grid.add_theme_constant_override("h_separation", 8)
 	gift_grid.add_theme_constant_override("v_separation", 8)
-	gscroll.add_child(gift_grid)
+	inner_rvb.add_child(gift_grid)
 
 	return hbox
 
@@ -430,6 +449,11 @@ func _make_hearts_str(bond_lv: int) -> String:
 func refresh() -> void:
 	if modal_root == null or not modal_root.visible:
 		return
+	if museum_entry_btn != null and controller != null and controller.has_method("get_collection_summary"):
+		var csum: Dictionary = controller.get_collection_summary()
+		var b_cnt: int = int(csum.get("bag_total", 0))
+		var b_tag: String = (" · 背包+%d" % b_cnt) if b_cnt > 0 else ""
+		museum_entry_btn.text = "博物展柜 (%d/%d%s)" % [int(csum.get("donated", 0)), int(csum.get("total", 6)), b_tag]
 	if active_tab == 0:
 		_refresh_roster_tab()
 	elif active_tab == 1:
@@ -479,12 +503,18 @@ func _refresh_roster_tab() -> void:
 	var sel_v := _get_selected_villager()
 
 	var current_villagers: Array[Node2D] = []
+	var outpost_residents: Array = []
 	var current_ids: Array[int] = []
 	for v in controller.villagers:
 		if not is_instance_valid(v) or v.is_queued_for_deletion() or bool(v.is_dead):
 			continue
 		current_villagers.append(v)
 		current_ids.append(int(v.resident_id))
+	if controller.outpost_state is Dictionary and bool(controller.outpost_state.get("exists", false)):
+		for ores in controller.outpost_state.get("residents", []):
+			if ores is Dictionary:
+				outpost_residents.append(ores)
+				current_ids.append(-int((ores as Dictionary).get("resident_id", 0)))
 
 	var need_rebuild: bool = (current_ids != _roster_id_order) or _roster_btn_map.is_empty()
 	if need_rebuild:
@@ -510,6 +540,31 @@ func _refresh_roster_tab() -> void:
 			)
 			roster_list_vb.add_child(btn)
 			_roster_btn_map[rid] = btn
+		for ores in outpost_residents:
+			var orid: int = int((ores as Dictionary).get("resident_id", 0))
+			var oname_cap: String = str((ores as Dictionary).get("name", ""))
+			var obtn := Button.new()
+			obtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			obtn.custom_minimum_size = Vector2(0, 56)
+			obtn.focus_mode = Control.FOCUS_NONE
+			obtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			obtn.add_theme_font_size_override("font_size", 12)
+			obtn.pressed.connect(func() -> void:
+				SfxManager.play_sfx("click", 0.04, -3.0)
+				selected_resident_id = orid
+				selected_villager_name = oname_cap
+				_refresh_roster_tab()
+			)
+			roster_list_vb.add_child(obtn)
+			_roster_btn_map[orid] = obtn
+
+	for ores in outpost_residents:
+		var orid: int = int((ores as Dictionary).get("resident_id", 0))
+		var obtn: Button = _roster_btn_map.get(orid, null)
+		if obtn != null:
+			var is_osel: bool = (selected_resident_id == orid)
+			UITheme.style_button(obtn, "card_selected" if is_osel else "card")
+			obtn.text = "#%d [驻分镇] %s · 好感 %d/500" % [orid, str((ores as Dictionary).get("name", "")), int((ores as Dictionary).get("affinity", 0))]
 
 	for v in current_villagers:
 		var rid: int = int(v.resident_id)
@@ -536,6 +591,16 @@ func _refresh_roster_tab() -> void:
 	if detail_family_links_flow != null:
 		for child in detail_family_links_flow.get_children():
 			child.queue_free()
+
+	var sel_outpost: Dictionary = {}
+	for ores in outpost_residents:
+		if int((ores as Dictionary).get("resident_id", 0)) == selected_resident_id:
+			sel_outpost = ores
+			break
+
+	if not sel_outpost.is_empty():
+		_render_outpost_resident_detail(sel_outpost)
+		return
 
 	if sel_v == null:
 		detail_name_lbl.text = "暂无在籍镇民"
@@ -639,8 +704,58 @@ func _refresh_family_detail_box(sel_v: Node2D) -> void:
 	for v in controller.villagers:
 		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead):
 			live_map[int(v.resident_id)] = v
-	var names_map: Dictionary = fam.get("names", {})
+	_populate_family_links_for_rid(rid, fam, live_map)
 
+	var raw_mems: Array = (fam.get("memories", {}) as Dictionary).get(str(rid), [])
+	if raw_mems.is_empty():
+		detail_memories_lbl.text = "往事：暂无重要记录"
+	else:
+		var lines: PackedStringArray = []
+		for item in raw_mems:
+			if item is Dictionary:
+				lines.append("• " + Households.format_memory_line(fam, item))
+		detail_memories_lbl.text = "往事（最多记 %d 条）：\n%s" % [Households.MEMORY_CAP, "\n".join(lines)]
+
+
+func _render_outpost_resident_detail(ores: Dictionary) -> void:
+	var rid: int = int(ores.get("resident_id", 0))
+	var vname: String = str(ores.get("name", ""))
+	var tr: Dictionary = GameData.get_trait_by_id(str(ores.get("trait_id", "")))
+	var tdef: Dictionary = ProfessionRules.get_talent_def(str(ores.get("talent_id", "")))
+	var aff: int = int(ores.get("affinity", 0))
+	var blv: int = clampi(aff / 100, 0, 5)
+	var btitle: String = GameData.BOND_TITLES[clampi(blv, 0, GameData.BOND_TITLES.size() - 1)]
+	detail_name_lbl.text = "#%d [驻分镇] %s · %s" % [rid, vname, str(tr.get("name", ""))]
+	detail_trait_lbl.text = "位置：驻守分镇【%s】\n天赋：%s（适合%s +15%%）" % [
+		str((controller.outpost_state as Dictionary).get("name", "")),
+		str(tdef.get("name", "无")),
+		str(tdef.get("job_name", "")),
+	]
+	detail_bond_lbl.text = "好感度：%d / 500 · %s  %s" % [aff, btitle, _make_hearts_str(blv)]
+	detail_bond_bar.value = float(aff)
+	detail_limit_lbl.text = "今日送礼：%d/2（驻分镇中不可送礼）" % int(ores.get("gifts_today", 0))
+	detail_perk_lbl.text = "驻外说明：保留原好感、天赋、经验、往事与家族关系；接回主镇后可继续履职。"
+	detail_pref_lbl.text = ""
+	detail_quote_lbl.text = "「%s」目前正在分镇驻守，无法直接在主镇送礼。" % vname
+	if detail_family_stage_lbl != null:
+		detail_family_stage_lbl.text = "阶段：成年 · 驻分镇"
+	var fam: Dictionary = controller.family_state if controller.family_state is Dictionary else {}
+	var live_map: Dictionary = {}
+	for v in controller.villagers:
+		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead):
+			live_map[int(v.resident_id)] = v
+	_populate_family_links_for_rid(rid, fam, live_map)
+
+
+func _populate_family_links_for_rid(rid: int, fam: Dictionary, live_map: Dictionary) -> void:
+	if detail_family_links_flow == null:
+		return
+	var outpost_map: Dictionary = {}
+	if controller.outpost_state is Dictionary and bool(controller.outpost_state.get("exists", false)):
+		for ores in controller.outpost_state.get("residents", []):
+			if ores is Dictionary:
+				outpost_map[int((ores as Dictionary).get("resident_id", 0))] = ores
+	var names_map: Dictionary = fam.get("names", {})
 	var link_specs: Array[Dictionary] = []
 	var partner_rid: int = Households.get_partner_rid(fam, rid)
 	if partner_rid > 0:
@@ -653,50 +768,65 @@ func _refresh_family_detail_box(sel_v: Node2D) -> void:
 		var crid: int = int(c_v)
 		if crid > 0:
 			link_specs.append({"role": "子女", "rid": crid})
-
 	if link_specs.is_empty():
 		var none_lbl := Label.new()
 		none_lbl.text = "家人：暂无亲属或伴侣"
 		none_lbl.add_theme_font_size_override("font_size", 11)
 		none_lbl.add_theme_color_override("font_color", Color(0.76, 0.78, 0.84))
 		detail_family_links_flow.add_child(none_lbl)
-	else:
-		for spec in link_specs:
-			var trid: int = int(spec["rid"])
-			var role: String = str(spec["role"])
-			var target_v: Node2D = live_map.get(trid, null)
-			if target_v != null:
-				var jbtn := Button.new()
-				jbtn.text = "%s: #%d %s" % [role, trid, str(target_v.villager_name)]
-				jbtn.focus_mode = Control.FOCUS_NONE
-				jbtn.add_theme_font_size_override("font_size", 11)
-				UITheme.style_button(jbtn, "compact")
-				var cap_rid: int = trid
-				var cap_name: String = str(target_v.villager_name)
-				jbtn.pressed.connect(func() -> void:
-					SfxManager.play_sfx("click", 0.04, -3.0)
-					selected_resident_id = cap_rid
-					selected_villager_name = cap_name
-					_refresh_roster_tab()
-				)
-				detail_family_links_flow.add_child(jbtn)
-			else:
-				var old_name: String = str(names_map.get(str(trid), "#%d" % trid))
-				var dead_lbl := Label.new()
-				dead_lbl.text = "%s: %s（已故/离开）" % [role, old_name]
-				dead_lbl.add_theme_font_size_override("font_size", 11)
-				dead_lbl.add_theme_color_override("font_color", Color(0.72, 0.72, 0.76))
-				detail_family_links_flow.add_child(dead_lbl)
-
+		return
+	for spec in link_specs:
+		var trid: int = int(spec["rid"])
+		var role: String = str(spec["role"])
+		var target_v: Node2D = live_map.get(trid, null)
+		if target_v != null:
+			var jbtn := Button.new()
+			jbtn.text = "%s: #%d %s" % [role, trid, str(target_v.villager_name)]
+			jbtn.focus_mode = Control.FOCUS_NONE
+			jbtn.add_theme_font_size_override("font_size", 11)
+			UITheme.style_button(jbtn, "compact")
+			var cap_rid: int = trid
+			var cap_name: String = str(target_v.villager_name)
+			jbtn.pressed.connect(func() -> void:
+				SfxManager.play_sfx("click", 0.04, -3.0)
+				selected_resident_id = cap_rid
+				selected_villager_name = cap_name
+				_refresh_roster_tab()
+			)
+			detail_family_links_flow.add_child(jbtn)
+		elif outpost_map.has(trid):
+			var ores_d: Dictionary = outpost_map[trid]
+			var obtn := Button.new()
+			obtn.text = "%s: #%d %s（驻分镇）" % [role, trid, str(ores_d.get("name", ""))]
+			obtn.focus_mode = Control.FOCUS_NONE
+			obtn.add_theme_font_size_override("font_size", 11)
+			UITheme.style_button(obtn, "compact")
+			var cap_orid: int = trid
+			var cap_oname: String = str(ores_d.get("name", ""))
+			obtn.pressed.connect(func() -> void:
+				SfxManager.play_sfx("click", 0.04, -3.0)
+				selected_resident_id = cap_orid
+				selected_villager_name = cap_oname
+				_refresh_roster_tab()
+			)
+			detail_family_links_flow.add_child(obtn)
+		else:
+			var old_name: String = str(names_map.get(str(trid), "#%d" % trid))
+			var dead_lbl := Label.new()
+			dead_lbl.text = "%s: %s（已故/离开）" % [role, old_name]
+			dead_lbl.add_theme_font_size_override("font_size", 11)
+			dead_lbl.add_theme_color_override("font_color", Color(0.72, 0.72, 0.76))
+			detail_family_links_flow.add_child(dead_lbl)
 	var raw_mems: Array = (fam.get("memories", {}) as Dictionary).get(str(rid), [])
-	if raw_mems.is_empty():
-		detail_memories_lbl.text = "往事：暂无重要记录"
-	else:
-		var lines: PackedStringArray = []
-		for item in raw_mems:
-			if item is Dictionary:
-				lines.append("• " + Households.format_memory_line(fam, item))
-		detail_memories_lbl.text = "往事（最多记 %d 条）：\n%s" % [Households.MEMORY_CAP, "\n".join(lines)]
+	if detail_memories_lbl != null:
+		if raw_mems.is_empty():
+			detail_memories_lbl.text = "往事：暂无重要记录"
+		else:
+			var lines: PackedStringArray = []
+			for item in raw_mems:
+				if item is Dictionary:
+					lines.append("• " + Households.format_memory_line(fam, item))
+			detail_memories_lbl.text = "往事（最多记 %d 条）：\n%s" % [Households.MEMORY_CAP, "\n".join(lines)]
 
 
 func _refresh_commissions_tab() -> void:

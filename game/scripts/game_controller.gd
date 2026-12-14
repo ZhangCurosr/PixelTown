@@ -275,6 +275,8 @@ var _last_noble_btn_style: String = ""
 var caravan_market_btn: Button
 var _last_caravan_btn_style: String = ""
 var inbox_btn: Button
+var cave_resume_btn: Button
+var outpost_btn: Button
 var _last_inbox_btn_style: String = ""
 var _inbox_flash_timer: float = 0.0
 var _modal_closed_frame: int = -1
@@ -356,8 +358,18 @@ var caravan_market_modal: CaravanMarketModal
 var event_inbox_modal: EventInboxModal
 var landmark_modal: LandmarkModal
 var pet_modal: PetModal
+var museum_modal: MuseumModal
+var cave_modal: CaveModal
+var outpost_modal: OutpostModal
 var festival_state: Dictionary = {}
 var policy_state: Dictionary = {}
+var family_state: Dictionary = {}
+var collection_state: Dictionary = {}
+var director_state: Dictionary = {}
+var diplomacy_state: Dictionary = {}
+var cave_state: Dictionary = {}
+var outpost_state: Dictionary = {}
+var is_settling_new_day: bool = false
 var town_cats: Array[Node2D] = []
 var town_ducks: Array[Node2D] = []
 var pet_state: Dictionary = {}
@@ -877,6 +889,10 @@ func _sync_villager_jobs() -> void:
 		if claimed_bids.has(bid) or claimed_rids.has(rid):
 			continue
 		var av: Node2D = by_rid[rid]
+		# Child villagers never take workplace jobs (Manual or Auto)
+		if av.is_child():
+			av.assign_job(-1, "")
+			continue
 		claimed_bids[bid] = true
 		claimed_rids[rid] = true
 		av.assign_job(bid, btype)
@@ -904,6 +920,9 @@ func _sync_villager_jobs() -> void:
 
 	var unassigned_v: Array[Node2D] = []
 	for v in alive:
+		if v.is_child():
+			v.assign_job(-1, "")
+			continue
 		if not claimed_rids.has(int(v.resident_id)):
 			unassigned_v.append(v)
 
@@ -1008,6 +1027,12 @@ func _start_fresh_settlement() -> void:
 	people_state = {"next_id": 1, "assignments": []}
 	festival_state = Festivals.make_season_state(year, season_index, day_in_season)
 	policy_state = TownPolicy.make_default_state()
+	family_state = Households.make_default_state()
+	collection_state = CollectionCatalog.make_default_state()
+	director_state = EventDirector.make_default_state(villagers_lost, total_days_survived)
+	diplomacy_state = Diplomacy.make_default_state()
+	cave_state = CaveRun.make_default_state()
+	outpost_state = Outpost.make_default_state()
 	surfaces.clear()
 	bridges.clear()
 	next_bridge_id = 1
@@ -1059,7 +1084,7 @@ func _start_fresh_settlement() -> void:
 	show_alert("欢迎来到无尽边境！【%s】模式：种植四季作物、完成流浪商队订单积累声望晋升爵位 [R]，与队长「%s」共建繁荣小镇！" % [str(diff_cfg["name"]), GameData.HERO_NAME], Color(0.42, 0.92, 0.62), 8.0)
 
 
-func _spawn_villager(vname: String, pos: Vector2, trait_id: String = "", init_affinity: int = 0, p_resident_id: int = 0, p_talent_id: String = "", p_job_xp: Dictionary = {}) -> Node2D:
+func _spawn_villager(vname: String, pos: Vector2, trait_id: String = "", init_affinity: int = 0, p_resident_id: int = 0, p_talent_id: String = "", p_job_xp: Dictionary = {}, p_birth_day: int = -1) -> Node2D:
 	var rid: int = p_resident_id
 	if rid <= 0:
 		rid = int(people_state.get("next_id", 1))
@@ -1070,8 +1095,17 @@ func _spawn_villager(vname: String, pos: Vector2, trait_id: String = "", init_af
 	var v: Node2D = VILLAGER_SCENE.instantiate()
 	v.appearance_variant = villagers.size()
 	entities_root.add_child(v)
-	v.setup(self, vname, pos, trait_id, init_affinity, rid, chosen_talent, p_job_xp)
+	v.setup(self, vname, pos, trait_id, init_affinity, rid, chosen_talent, p_job_xp, p_birth_day)
 	villagers.append(v)
+	if family_state.is_empty():
+		family_state = Households.make_default_state()
+	var names_map: Dictionary = family_state.get("names", {})
+	names_map[str(rid)] = vname
+	family_state["names"] = names_map
+	if p_birth_day >= 0:
+		var bdays: Dictionary = family_state.get("birth_days", {})
+		bdays[str(rid)] = p_birth_day
+		family_state["birth_days"] = bdays
 	_jobs_dirty = true
 	return v
 
@@ -2190,6 +2224,12 @@ func _unhandled_input(event: InputEvent) -> void:
 					landmark_modal.close()
 				elif pet_modal != null and pet_modal.is_open():
 					pet_modal.close()
+				elif museum_modal != null and museum_modal.is_open():
+					museum_modal.close()
+				elif cave_modal != null and cave_modal.is_open():
+					cave_modal.close()
+				elif outpost_modal != null and outpost_modal.is_open():
+					outpost_modal.close()
 				elif noble_rank_modal != null and noble_rank_modal.is_open():
 					noble_rank_modal.close()
 				elif caravan_market_modal != null and caravan_market_modal.is_open():
@@ -3476,11 +3516,18 @@ func refresh_commissions_paid() -> bool:
 
 func _on_new_day_pastoral() -> void:
 	# 1. Reset daily gift limit & roll thank-you gifts from high-bond villagers (>= 2 hearts)
-	var thank_given := false
 	for v in villagers:
 		if not is_instance_valid(v) or v.is_queued_for_deletion() or bool(v.is_dead):
 			continue
 		v.gifts_today = 0
+	if outpost_state is Dictionary and outpost_state.get("residents") is Array:
+		for ores in outpost_state["residents"]:
+			if ores is Dictionary:
+				(ores as Dictionary)["gifts_today"] = 0
+	var thank_given := false
+	for v in villagers:
+		if not is_instance_valid(v) or v.is_queued_for_deletion() or bool(v.is_dead):
+			continue
 		var blv: int = v.get_bond_level()
 		if not thank_given and blv >= 2 and randf() < float(blv) * 0.14:
 			thank_given = true
@@ -4096,6 +4143,7 @@ func on_enemy_defeated(enemy: Node2D) -> void:
 
 
 func on_villager_died(v: Node2D, cause: String) -> void:
+	_on_villager_died_family_cleanup(v)
 	_clear_assignment_for_resident(int(v.resident_id))
 	if bool(pet_state.get("exists", false)) and int(pet_state.get("companion_rid", 0)) == int(v.resident_id):
 		pet_state["companion_rid"] = 0
@@ -4114,6 +4162,10 @@ func on_villager_died(v: Node2D, cause: String) -> void:
 func _trigger_game_over() -> void:
 	is_game_over = true
 	time_scale = 0.0
+	if cave_modal != null and cave_modal.is_open():
+		cave_modal.close()
+	if outpost_modal != null and outpost_modal.is_open():
+		outpost_modal.close()
 	if game_over_stats_label != null:
 		var sname: String = str(GameData.SEASONS[season_index]["name"])
 		game_over_stats_label.text = "存活时间：第 %d 年 %s（共 %d 天）\n击退兽潮：%d 波   ·   建成建筑：%d 座\n阵亡村民：%d 人   ·   完成探险：%d 次" % [
@@ -4280,20 +4332,24 @@ func harvest_resource_node(rid: int, amount: int) -> Dictionary:
 	if not resource_nodes.has(rid):
 		return {}
 	var rn: Dictionary = resource_nodes[rid]
-	var taken := mini(amount, int(rn["amount"]))
-	rn["amount"] = int(rn["amount"]) - taken
+	var raw_taken: int = mini(amount, int(rn["amount"]))
+	rn["amount"] = int(rn["amount"]) - raw_taken
 	var node_type: String = str(rn["type"])
 	var yield_type := node_type
+	var taken: int = raw_taken
 	if node_type == "berry":
 		yield_type = "food"
 	elif node_type == "gold_ore":
 		yield_type = "gold"
-		taken = maxi(2, int(round(float(taken) * 1.4)))
+		taken = maxi(2, int(round(float(raw_taken) * 1.4))) if raw_taken > 0 else 0
 	elif node_type == "crystal":
 		yield_type = "ore" if randf() < 0.6 else "stone"
-		if randf() < 0.18:
+		if raw_taken > 0 and randf() < 0.18:
 			add_resource("blueprint", 1, (rn["world_pos"] as Vector2) + Vector2(0, -24))
 			show_alert("从晶石矿脉中采集到 1 份古代蓝图！", Color(0.45, 1.0, 0.92), 3.5)
+
+	if raw_taken > 0:
+		_record_collectible_harvest(node_type, raw_taken, rn["world_pos"] as Vector2)
 
 	if is_instance_valid(rn["sprite"]):
 		var spr: Sprite2D = rn["sprite"]
@@ -5305,7 +5361,7 @@ func _launch_expedition(exp_def: Dictionary) -> void:
 		if sent_indices.size() >= 2:
 			break
 		var v: Node2D = villagers[idx]
-		if is_instance_valid(v) and v.state != v.State.ON_EXPEDITION:
+		if is_instance_valid(v) and not v.is_child() and v.state != v.State.ON_EXPEDITION:
 			v.send_on_expedition()
 			sent_indices.append(idx)
 
@@ -5567,6 +5623,7 @@ func _build_save_dict() -> Dictionary:
 				"affinity": int(v.affinity),
 				"gifts_today": int(v.gifts_today),
 				"job_xp": xp_copy,
+				"birth_day": int(v.birth_day),
 			})
 
 	var c_list: Array = []
@@ -5742,7 +5799,8 @@ func _hydrate_from_save(data: Dictionary) -> void:
 				seen_rids[rid] = true
 				var vtalent := str(vd.get("talent_id", ""))
 				var vxp: Dictionary = vd.get("job_xp", {}) if vd.get("job_xp") is Dictionary else {}
-				var vnode := _spawn_villager(vn, vpos, vt, va, rid, vtalent, vxp)
+				var vbirth: int = int(vd.get("birth_day", -1))
+				var vnode := _spawn_villager(vn, vpos, vt, va, rid, vtalent, vxp, vbirth)
 				vnode.gifts_today = clampi(int(vd.get("gifts_today", 0)), 0, 2)
 		people_state["next_id"] = maxi(int(people_state.get("next_id", 1)), next_alloc)
 	else:
@@ -6208,7 +6266,12 @@ func _build_hud() -> void:
 	qm_row2.add_child(menu_btn)
 	qm_vb.add_child(qm_row2)
 
-	# --- 2A. TOP-CENTER FLOATING ALERT BANNER (Lightweight, non-blocking) ---
+	# --- 2A. TOP-CENTER FLOATING ALERT BANNER (Always visible even over CaveModal!) ---
+	var alert_layer := CanvasLayer.new()
+	alert_layer.layer = 30
+	alert_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(alert_layer)
+
 	alert_panel = PanelContainer.new()
 	alert_panel.visible = false
 	alert_panel.anchor_left = 0.5
@@ -6227,7 +6290,7 @@ func _build_hud() -> void:
 	alert_label.add_theme_constant_override("outline_size", 2)
 	alert_label.add_theme_color_override("font_outline_color", Color(0.08, 0.03, 0.02, 0.92))
 	alert_panel.add_child(alert_label)
-	root.add_child(alert_panel)
+	alert_layer.add_child(alert_panel)
 
 	# --- 2B. TOP-LEFT ACTIVE PROGRESS CHIPS (Expedition & Research, hidden when idle) ---
 	var mid_left := VBoxContainer.new()
@@ -6886,6 +6949,28 @@ func _build_hud() -> void:
 	inbox_btn.pressed.connect(func() -> void: _open_event_inbox_modal(0))
 	dock_hb.add_child(inbox_btn)
 
+	cave_resume_btn = Button.new()
+	cave_resume_btn.text = "继续探洞"
+	cave_resume_btn.tooltip_text = "打开当前地下矿洞行程或待领战利品"
+	cave_resume_btn.custom_minimum_size = Vector2(82, 32)
+	cave_resume_btn.focus_mode = Control.FOCUS_NONE
+	cave_resume_btn.visible = false
+	cave_resume_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(cave_resume_btn, "hud_btn_active")
+	cave_resume_btn.pressed.connect(func() -> void: open_cave_modal())
+	dock_hb.add_child(cave_resume_btn)
+
+	outpost_btn = Button.new()
+	outpost_btn.text = "分镇"
+	outpost_btn.tooltip_text = "管理第一座分镇的库存、运输与驻民"
+	outpost_btn.custom_minimum_size = Vector2(68, 32)
+	outpost_btn.focus_mode = Control.FOCUS_NONE
+	outpost_btn.visible = false
+	outpost_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(outpost_btn, "hud_btn")
+	outpost_btn.pressed.connect(func() -> void: open_outpost_modal())
+	dock_hb.add_child(outpost_btn)
+
 	# --- 6C. BOTTOM-LEFT COMPACT MILESTONE CHIP + MINI HERO SKILL POD ---
 	var bl_col := VBoxContainer.new()
 	bl_col.anchor_left = 0.0
@@ -7044,6 +7129,12 @@ func _build_hud() -> void:
 	landmark_modal.build(self, modal_layer, ui_theme)
 	pet_modal = PetModal.new()
 	pet_modal.build(self, modal_layer, ui_theme)
+	museum_modal = MuseumModal.new()
+	museum_modal.build(self, modal_layer, ui_theme)
+	cave_modal = CaveModal.new()
+	cave_modal.build(self, modal_layer, ui_theme)
+	outpost_modal = OutpostModal.new()
+	outpost_modal.build(self, modal_layer, ui_theme)
 	_build_expedition_modal(ui_theme)
 	_build_pause_modal(ui_theme)
 	_build_help_modal(ui_theme)
@@ -7916,6 +8007,18 @@ func _refresh_hud() -> void:
 		if desired_in_style != _last_inbox_btn_style:
 			_last_inbox_btn_style = desired_in_style
 			UITheme.style_button(inbox_btn, desired_in_style)
+	if cave_resume_btn != null:
+		var has_cave: bool = has_cave_active_or_pending()
+		cave_resume_btn.visible = has_cave
+		if has_cave:
+			var pc_nonempty: bool = not (cave_state.get("pending_claim", {}) as Dictionary).is_empty()
+			cave_resume_btn.text = "待领洞利" if pc_nonempty else "继续探洞"
+	if outpost_btn != null:
+		var has_outpost: bool = bool(outpost_state.get("exists", false))
+		outpost_btn.visible = has_outpost
+		if has_outpost:
+			var opop: int = (outpost_state.get("residents", []) as Array).size()
+			outpost_btn.text = "分镇(%d)" % opop
 
 	if not is_equal_approx(_last_speed_scale, time_scale):
 		_last_speed_scale = time_scale
@@ -7961,6 +8064,12 @@ func _build_extensions_save_dict() -> Dictionary:
 	out["festivals"] = _build_festivals_save_dict()
 	out["pet"] = _build_pet_save_dict()
 	out["policy"] = policy_state.duplicate(true)
+	out["families"] = family_state.duplicate(true)
+	out["collection"] = collection_state.duplicate(true)
+	out["director"] = director_state.duplicate(true)
+	out["diplomacy"] = diplomacy_state.duplicate(true)
+	out["cave"] = cave_state.duplicate(true)
+	out["outpost"] = outpost_state.duplicate(true)
 	return out
 
 
@@ -7968,6 +8077,12 @@ func _hydrate_people_state_from_data(data: Dictionary) -> void:
 	people_state = {"next_id": 1, "assignments": []}
 	festival_state = Festivals.make_season_state(year, season_index, day_in_season)
 	policy_state = TownPolicy.make_default_state()
+	family_state = Households.make_default_state()
+	collection_state = CollectionCatalog.make_default_state()
+	director_state = EventDirector.make_default_state(villagers_lost, total_days_survived)
+	diplomacy_state = Diplomacy.make_default_state()
+	cave_state = CaveRun.make_default_state()
+	outpost_state = Outpost.make_default_state()
 	if not (data.get("extensions") is Dictionary):
 		return
 	var exts: Dictionary = data["extensions"]
@@ -8005,6 +8120,12 @@ func _hydrate_extensions(data: Dictionary) -> void:
 
 	_hydrate_festivals_from_data(data)
 	_hydrate_policy_from_data(data)
+	_hydrate_families_from_data(data)
+	_hydrate_collection_from_data(data)
+	_hydrate_director_from_data(data)
+	_hydrate_diplomacy_from_data(data)
+	_hydrate_cave_from_data(data)
+	_hydrate_outpost_from_data(data)
 
 
 func _sanitize_event_state(raw: Dictionary) -> Dictionary:
@@ -8089,22 +8210,40 @@ func _on_new_day_settled() -> bool:
 	if cur_day <= int(event_state.get("last_day", 0)):
 		return false
 	event_state["last_day"] = cur_day
+	is_settling_new_day = true
 
-	# Order per workorder spec: 1) population & deliveries, 2) festivals, 3) due follow-ups, 4) periodic event
+	# Order per workorder spec: 1) arrivals/treaties/outpost/families, 2) festivals, 3) followups/diplo, 4) EventDirector
 	_flush_pending_event_rewards()
+	var ship_dirty: bool = _settle_outpost_arrivals(cur_day)
+	var diplo_dirty: bool = _settle_daily_diplomacy_treaty(cur_day)
+	var outpost_dirty: bool = _settle_outpost_daily(cur_day)
+	var family_dirty: bool = _run_daily_family_step(cur_day)
 	var fest_dirty: bool = _settle_daily_festival()
 	var added_followup: bool = _deliver_due_followup_events(cur_day)
-	var added_periodic: bool = _deliver_periodic_town_event(cur_day)
-	if added_followup or added_periodic:
+	var added_diplo_letter: bool = _flush_queued_diplomacy_letters(cur_day)
+	var added_periodic: bool = _deliver_periodic_town_event(cur_day, added_followup or added_diplo_letter)
+	is_settling_new_day = false
+
+	if added_followup or added_diplo_letter or added_periodic or family_dirty:
 		_inbox_flash_timer = 5.0
 		_refresh_hud()
 		if event_inbox_modal != null and event_inbox_modal.is_open():
 			event_inbox_modal.refresh()
-	if fest_dirty:
+	if fest_dirty or family_dirty:
 		_refresh_hud()
 		if pastoral_modal != null and pastoral_modal.is_open():
 			pastoral_modal.refresh()
-	return fest_dirty or added_followup or added_periodic
+	if diplo_dirty or added_diplo_letter:
+		_refresh_hud()
+		if caravan_market_modal != null and caravan_market_modal.is_open():
+			caravan_market_modal.refresh()
+	if ship_dirty or outpost_dirty:
+		_refresh_hud()
+		if outpost_modal != null and outpost_modal.is_open():
+			outpost_modal.refresh()
+		if noble_rank_modal != null and noble_rank_modal.is_open():
+			noble_rank_modal.refresh()
+	return fest_dirty or added_followup or added_diplo_letter or added_periodic or family_dirty or diplo_dirty or ship_dirty or outpost_dirty
 
 
 func _flush_pending_event_rewards() -> void:
@@ -8169,31 +8308,55 @@ func _deliver_due_followup_events(cur_day: int) -> bool:
 	return delivered_any
 
 
-func _deliver_periodic_town_event(cur_day: int) -> bool:
+func _deliver_periodic_town_event(cur_day: int, has_followup_today: bool = false) -> bool:
 	var pending: Array = event_state.get("pending", [])
 	if cur_day == 2:
 		var day2_key: String = "daily:2:travelers"
-		if _has_event_source_key(day2_key):
+		if _has_event_source_key(day2_key) or pending.size() >= EVENT_PENDING_CAP:
 			return false
+		if _append_pending_event("travelers", cur_day, cur_day, day2_key, false, {}) != -1:
+			if director_state.is_empty():
+				director_state = EventDirector.make_default_state(villagers_lost, cur_day)
+			EventDirector.update_daily_loss_window(director_state, cur_day, villagers_lost)
+			EventDirector.record_enqueued(director_state, "travelers", cur_day, {"reason": "第 2 天固定来信"})
+			return true
+		return false
+
+	if periodic_event_picker.is_valid():
+		var next_p_day: int = int(event_state.get("next_periodic_day", 5))
+		if cur_day < next_p_day:
+			return false
+		event_state["next_periodic_day"] = cur_day + 3
 		if pending.size() >= EVENT_PENDING_CAP:
 			return false
-		_append_pending_event("travelers", cur_day, cur_day, day2_key, false, {})
-		return true
+		var override_id: String = str(periodic_event_picker.call(cur_day))
+		if override_id.is_empty():
+			return false
+		var okey: String = "daily:%d:%s" % [cur_day, override_id]
+		if _has_event_source_key(okey):
+			return false
+		return _append_pending_event(override_id, cur_day, cur_day, okey, false, {}) != -1
 
-	var next_p_day: int = int(event_state.get("next_periodic_day", 5))
-	if cur_day < next_p_day:
+	if director_state.is_empty():
+		director_state = EventDirector.make_default_state(villagers_lost, cur_day)
+	if int(director_state.get("last_evaluated_day", 0)) >= cur_day:
 		return false
-	event_state["next_periodic_day"] = cur_day + 3
-	if pending.size() >= EVENT_PENDING_CAP:
-		return false
-	var ev_id: String = _pick_periodic_event_id(cur_day)
+
+	var snap: Dictionary = _build_director_snapshot(cur_day, has_followup_today)
+	var eval_res: Dictionary = EventDirector.evaluate_daily(director_state, snap)
+	var ev_id: String = str(eval_res.get("selected_id", ""))
 	if ev_id.is_empty():
+		EventDirector.record_skipped(director_state, cur_day, eval_res)
 		return false
 	var skey: String = "daily:%d:%s" % [cur_day, ev_id]
 	if _has_event_source_key(skey):
+		EventDirector.record_skipped(director_state, cur_day, eval_res)
 		return false
-	_append_pending_event(ev_id, cur_day, cur_day, skey, false, {})
-	return true
+	if _append_pending_event(ev_id, cur_day, cur_day, skey, false, {}) != -1:
+		EventDirector.record_enqueued(director_state, ev_id, cur_day, eval_res)
+		return true
+	EventDirector.record_skipped(director_state, cur_day, eval_res)
+	return false
 
 
 func _pick_periodic_event_id(day: int) -> String:
@@ -8281,12 +8444,27 @@ func resolve_event(instance_id: int, option_id: String) -> Dictionary:
 
 	var entry: Dictionary = pending[pending_idx]
 	var event_id: String = str(entry.get("event_id", ""))
+	var payload: Dictionary = entry.get("payload", {}) if entry.get("payload") is Dictionary else {}
+	var ev_def: Dictionary = TownEvents.get_event(event_id)
+	if event_id == "family_partner" and option_id == "accept":
+		var fchk: Dictionary = _validate_family_partner_accept(payload)
+		if not bool(fchk.get("ok", false)):
+			return _archive_cancelled_family_event(pending_idx, entry, ev_def, str(fchk.get("reason", "计划有变")))
+	elif event_id == "family_child" and option_id == "accept":
+		var cchk: Dictionary = _validate_family_child_accept(payload)
+		if not bool(cchk.get("ok", false)):
+			return _archive_cancelled_family_event(pending_idx, entry, ev_def, str(cchk.get("reason", "计划有变")))
+	elif (event_id == "diplomacy_ridge" or event_id == "diplomacy_grove") and option_id == "accept":
+		var dfid_pre: String = "ridge" if event_id == "diplomacy_ridge" else "grove"
+		var achk: Dictionary = Diplomacy.check_aid(diplomacy_state, dfid_pre, total_days_survived, resources)
+		if not bool(achk.get("ok", false)):
+			return {"ok": false, "reason": str(achk.get("reason", "当前不可援助"))}
+
 	var snap: Dictionary = {"resources": resources.duplicate(), "day": total_days_survived}
 	var prev: Dictionary = TownEvents.preview(event_id, option_id, snap)
 	if not bool(prev.get("ok", false)):
 		return {"ok": false, "reason": str(prev.get("reason", "无法执行该选择"))}
 
-	var ev_def: Dictionary = TownEvents.get_event(event_id)
 	var opt_def: Dictionary = TownEvents.get_option(event_id, option_id)
 	var cost: Dictionary = opt_def.get("cost", {})
 	var reward: Dictionary = opt_def.get("reward", {})
@@ -8325,6 +8503,15 @@ func resolve_event(instance_id: int, option_id: String) -> Dictionary:
 	if not is_zero_approx(morale_delta):
 		adjust_morale(morale_delta)
 
+	if option_id == "accept":
+		if event_id == "family_partner":
+			_apply_family_partner_accept(payload)
+		elif event_id == "family_child":
+			_apply_family_child_accept(payload)
+		elif event_id == "diplomacy_ridge" or event_id == "diplomacy_grove":
+			var dfid_done: String = "ridge" if event_id == "diplomacy_ridge" else "grove"
+			_record_diplomacy_aid_success(dfid_done, "来信援助")
+
 	var followup_id: String = str(prev.get("followup_event_id", ""))
 	var due_day: int = int(prev.get("due_day", 0))
 	if not followup_id.is_empty():
@@ -8348,7 +8535,7 @@ func resolve_event(instance_id: int, option_id: String) -> Dictionary:
 	history.append({
 		"instance_id": instance_id,
 		"event_id": event_id,
-		"title": str(ev_def.get("title", event_id)),
+		"title": str(payload.get("title_text", ev_def.get("title", event_id))),
 		"option_id": option_id,
 		"option_label": str(opt_def.get("label", option_id)),
 		"day": total_days_survived,
@@ -8439,6 +8626,9 @@ func _is_any_blocking_modal_open() -> bool:
 		(event_inbox_modal != null and event_inbox_modal.is_open())
 		or (landmark_modal != null and landmark_modal.is_open())
 		or (pet_modal != null and pet_modal.is_open())
+		or (museum_modal != null and museum_modal.is_open())
+		or (cave_modal != null and cave_modal.is_open())
+		or (outpost_modal != null and outpost_modal.is_open())
 		or (pastoral_modal != null and pastoral_modal.is_open())
 		or (noble_rank_modal != null and noble_rank_modal.is_open())
 		or (caravan_market_modal != null and caravan_market_modal.is_open())
@@ -8598,6 +8788,8 @@ func assign_villager_to_building(rid: int, bid: int, confirm_replace: bool = fal
 	var v: Node2D = get_villager_by_resident_id(rid)
 	if v == null:
 		return {"ok": false, "needs_confirm": false, "reason": "镇民不存在"}
+	if v.is_child():
+		return {"ok": false, "needs_confirm": false, "reason": "孩童尚未成年，无法指派工作岗位"}
 
 	var current_holder_rid: int = get_building_assignment_resident_id(bid)
 	var current_worker: Node2D = get_building_worker(bid)
@@ -9445,6 +9637,28 @@ func resolve_landmark_action(landmark_id: String, action_id: String) -> Dictiona
 	if not followup_ev.is_empty():
 		var src_key: String = "%s:repair" % landmark_id
 		schedule_followup_event(src_key, followup_ev, total_days_survived + 1, {"landmark_id": landmark_id})
+
+	var lm_type: String = str(lm["type"])
+	if CollectionCatalog.LANDMARK_DROPS.has(lm_type):
+		if collection_state.is_empty():
+			collection_state = CollectionCatalog.make_default_state()
+		var migrated: Dictionary = collection_state.get("migrated_landmarks", {})
+		migrated[landmark_id] = true
+		collection_state["migrated_landmarks"] = migrated
+		var col_id: String = str(CollectionCatalog.LANDMARK_DROPS[lm_type])
+		var gres: Dictionary = CollectionCatalog.grant(collection_state, col_id, 1, total_days_survived)
+		if bool(gres.get("ok", false)):
+			var cname: String = str((CollectionCatalog.ITEMS[col_id] as Dictionary)["name"])
+			show_alert("旅途拾遗：获得藏品【%s】x1，可前往田园「博物展柜」捐赠！" % cname, Color(1.0, 0.88, 0.45), 5.0)
+
+	var dfid: String = Diplomacy.get_faction_for_landmark(lm_type)
+	if not dfid.is_empty():
+		if diplomacy_state.is_empty():
+			diplomacy_state = Diplomacy.make_default_state()
+		if Diplomacy.mark_met(diplomacy_state, dfid, total_days_survived, true):
+			var dname: String = str((Diplomacy.FACTIONS[dfid] as Dictionary)["name"])
+			show_alert("邻邦初识：已结识【%s】！可打开集市「邻邦外交」页查看详情。" % dname, Color(0.68, 0.96, 0.82), 5.0)
+			_flush_queued_diplomacy_letters(total_days_survived)
 
 	_apply_landmark_visual_style(lm)
 	if world_renderer != null:
@@ -10340,3 +10554,1150 @@ func build_policy_project(route_id: String) -> Dictionary:
 	_save_checkpoint()
 	var pname: String = str((TownPolicy.ROUTES[route_id] as Dictionary)["project_name"])
 	return {"ok": true, "project_id": pid, "message": "永久工程【%s】已建成，路线倍率升至 ×1.25！" % pname}
+
+
+# ============================================================================
+# Card 10: Households, Daily Dinner, Aging Children, Kinship & Memories
+# ============================================================================
+
+func _hydrate_families_from_data(data: Dictionary) -> void:
+	if data.get("extensions") is Dictionary:
+		var exts: Dictionary = data["extensions"]
+		if exts.get("families") is Dictionary:
+			family_state = Households.sanitize_state(exts["families"] as Dictionary)
+		else:
+			family_state = Households.make_default_state()
+	else:
+		family_state = Households.make_default_state()
+
+	var bdays: Dictionary = family_state.get("birth_days", {})
+	var names_map: Dictionary = family_state.get("names", {})
+	for v in villagers:
+		if not is_instance_valid(v) or v.is_queued_for_deletion() or bool(v.is_dead):
+			continue
+		var rk: String = str(int(v.resident_id))
+		names_map[rk] = str(v.villager_name)
+		if v.birth_day >= 0:
+			bdays[rk] = int(v.birth_day)
+		elif bdays.has(rk):
+			v.birth_day = int(bdays[rk])
+		v.refresh_age_visual()
+	family_state["birth_days"] = bdays
+	family_state["names"] = names_map
+
+
+func _build_family_residents_info() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for v in villagers:
+		if not is_instance_valid(v) or v.is_queued_for_deletion() or bool(v.is_dead):
+			continue
+		var rid: int = int(v.resident_id)
+		if rid <= 0:
+			continue
+		out.append({
+			"rid": rid,
+			"name": str(v.villager_name),
+			"alive": true,
+			"in_town": v.state != v.State.ON_EXPEDITION,
+			"talent_id": str(v.talent_id),
+			"birth_day": int(v.birth_day),
+		})
+	return out
+
+
+func _build_family_residents_map() -> Dictionary:
+	var by_rid: Dictionary = {}
+	for r in _build_family_residents_info():
+		by_rid[int(r["rid"])] = r
+	return by_rid
+
+
+func _run_daily_family_step(cur_day: int) -> bool:
+	if family_state.is_empty():
+		family_state = Households.make_default_state()
+	var changed: bool = false
+	var names_map: Dictionary = family_state.get("names", {})
+	for v in villagers:
+		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead):
+			names_map[str(int(v.resident_id))] = str(v.villager_name)
+	family_state["names"] = names_map
+
+	# 1. Partner-loss grief penalty: -5 entertainment/day (min 0) for 2 settled days
+	var grief_until: Dictionary = family_state.get("grief_until", {})
+	for v in villagers:
+		if not is_instance_valid(v) or v.is_queued_for_deletion() or bool(v.is_dead):
+			continue
+		var rk: String = str(int(v.resident_id))
+		if not grief_until.has(rk):
+			continue
+		var until_d: int = int(grief_until[rk])
+		if cur_day <= until_d:
+			v.entertainment_need = maxf(0.0, float(v.entertainment_need) - Households.GRIEF_ENTERTAINMENT_PENALTY)
+			changed = true
+		else:
+			grief_until.erase(rk)
+			changed = true
+	family_state["grief_until"] = grief_until
+
+	# 2. Child coming-of-age check at age >= CHILD_ADULT_DAYS (20 days)
+	var adult_logged: Dictionary = family_state.get("adult_logged", {})
+	for v in villagers:
+		if not is_instance_valid(v) or v.is_queued_for_deletion() or bool(v.is_dead):
+			continue
+		var rid: int = int(v.resident_id)
+		var rk: String = str(rid)
+		if v.birth_day >= 0 and (cur_day - int(v.birth_day)) >= Households.CHILD_ADULT_DAYS and not bool(adult_logged.get(rk, false)):
+			adult_logged[rk] = true
+			Households.append_memory(family_state, rid, cur_day, "adult", 0, "")
+			v.refresh_age_visual()
+			_jobs_dirty = true
+			changed = true
+			show_alert("喜讯！【%s】今日正式成年，可以参加劳作与探险！" % str(v.villager_name), Color(0.55, 0.96, 0.72), 5.0)
+	family_state["adult_logged"] = adult_logged
+
+	var res_info: Array[Dictionary] = _build_family_residents_info()
+	var res_map: Dictionary = {}
+	for r in res_info:
+		res_map[int(r["rid"])] = r
+
+	# 3. Daily adult partner duration counter + 1 deterministic daily dinner (+20 bond)
+	if int(family_state.get("last_dinner_day", 0)) < cur_day:
+		family_state["last_dinner_day"] = cur_day
+		var partners: Dictionary = family_state.get("partners", {})
+		var pdays: Dictionary = family_state.get("partner_days", {})
+		var counted_pks: Dictionary = {}
+		for rk_str in partners.keys():
+			var ra: int = int(rk_str)
+			var rb: int = int(partners[rk_str])
+			var pk_p: String = Households.pair_key(ra, rb)
+			if pk_p.is_empty() or counted_pks.has(pk_p):
+				continue
+			counted_pks[pk_p] = true
+			if res_map.has(ra) and res_map.has(rb):
+				pdays[pk_p] = int(pdays.get(pk_p, 0)) + 1
+				changed = true
+		family_state["partner_days"] = pdays
+
+		var pair: Array[int] = Households.pick_daily_dinner_pair(family_state, res_info, cur_day)
+		if pair.size() == 2:
+			var a: int = pair[0]
+			var b: int = pair[1]
+			var pk: String = Households.pair_key(a, b)
+			var bonds: Dictionary = family_state.get("bonds", {})
+			var rec: Dictionary = (bonds[pk] as Dictionary).duplicate() if (bonds.has(pk) and bonds[pk] is Dictionary) else {"score": 0, "last_day": 0}
+			var old_score: int = int(rec.get("score", 0))
+			var new_score: int = mini(Households.MAX_BOND_SCORE, old_score + Households.DINNER_BOND_GAIN)
+			rec["score"] = new_score
+			rec["last_day"] = cur_day
+			bonds[pk] = rec
+			family_state["bonds"] = bonds
+			changed = true
+			if old_score < Households.FRIEND_THRESHOLD and new_score >= Households.FRIEND_THRESHOLD:
+				var na: String = str(res_map[a]["name"])
+				var nb: String = str(res_map[b]["name"])
+				Households.append_memory(family_state, a, cur_day, "friend", b, nb)
+				Households.append_memory(family_state, b, cur_day, "friend", a, na)
+
+	# 4. Trigger partner & child inbox invitations when preconditions hold
+	var pending: Array = event_state.get("pending", [])
+	var has_house: bool = _count_buildings("house") >= 1
+	var asked_partners: Dictionary = family_state.get("asked_partner_pairs", {})
+	var rids_sorted: Array[int] = []
+	for rid_k in res_map.keys():
+		rids_sorted.append(int(rid_k))
+	rids_sorted.sort()
+
+	for i in range(rids_sorted.size()):
+		for j in range(i + 1, rids_sorted.size()):
+			if pending.size() >= EVENT_PENDING_CAP:
+				break
+			var ra: int = rids_sorted[i]
+			var rb: int = rids_sorted[j]
+			var pk: String = Households.pair_key(ra, rb)
+			if bool(asked_partners.get(pk, false)):
+				continue
+			if Households.get_bond_score(family_state, ra, rb) < Households.PARTNER_THRESHOLD:
+				continue
+			var pchk: Dictionary = Households.can_pair_up(family_state, ra, rb, res_map, cur_day, has_house)
+			if not bool(pchk.get("ok", false)):
+				continue
+			var skey: String = "family_partner:%s" % pk
+			if _has_event_source_key(skey):
+				continue
+			asked_partners[pk] = true
+			var na: String = str(res_map[ra]["name"])
+			var nb: String = str(res_map[rb]["name"])
+			enqueue_event(skey, "family_partner", {
+				"rid_a": ra,
+				"rid_b": rb,
+				"title_text": "良缘佳音：%s 与 %s" % [na, nb],
+				"body_text": "「%s」与「%s」每日同食、情意相投，希望能正式结为伴侣、共建新家。" % [na, nb],
+			})
+			changed = true
+			break
+	family_state["asked_partner_pairs"] = asked_partners
+
+	var asked_children: Dictionary = family_state.get("asked_child_pairs", {})
+	var had_children: Dictionary = family_state.get("had_child_pairs", {})
+	var pdays2: Dictionary = family_state.get("partner_days", {})
+	var partners2: Dictionary = family_state.get("partners", {})
+	var seen_child_pks: Dictionary = {}
+	for rk_str in partners2.keys():
+		if pending.size() >= EVENT_PENDING_CAP:
+			break
+		var ra: int = int(rk_str)
+		var rb: int = int(partners2[rk_str])
+		var pk: String = Households.pair_key(ra, rb)
+		if pk.is_empty() or seen_child_pks.has(pk):
+			continue
+		seen_child_pks[pk] = true
+		if bool(had_children.get(pk, false)) or bool(asked_children.get(pk, false)):
+			continue
+		if int(pdays2.get(pk, 0)) < Households.CHILD_PARTNER_WAIT_DAYS:
+			continue
+		if not has_house or villagers.size() >= get_pop_cap():
+			continue
+		if not res_map.has(ra) or not res_map.has(rb):
+			continue
+		if not bool(res_map[ra]["in_town"]) or not bool(res_map[rb]["in_town"]):
+			continue
+		var ckey: String = "family_child:%s" % pk
+		if _has_event_source_key(ckey):
+			continue
+		asked_children[pk] = true
+		var na: String = str(res_map[ra]["name"])
+		var nb: String = str(res_map[rb]["name"])
+		enqueue_event(ckey, "family_child", {
+			"rid_a": ra,
+			"rid_b": rb,
+			"title_text": "新生命诞生：%s 与 %s" % [na, nb],
+			"body_text": "伴侣「%s」与「%s」已相守 %d 天，期盼迎来一位新成员（需备 4 干粮与 4 清水）。" % [na, nb, int(pdays2.get(pk, 0))],
+		})
+		changed = true
+	family_state["asked_child_pairs"] = asked_children
+	return changed
+
+
+func _validate_family_partner_accept(payload: Dictionary) -> Dictionary:
+	var ra: int = int(payload.get("rid_a", 0))
+	var rb: int = int(payload.get("rid_b", 0))
+	return Households.can_pair_up(family_state, ra, rb, _build_family_residents_map(), total_days_survived, _count_buildings("house") >= 1)
+
+
+func _validate_family_child_accept(payload: Dictionary) -> Dictionary:
+	var ra: int = int(payload.get("rid_a", 0))
+	var rb: int = int(payload.get("rid_b", 0))
+	var pk: String = Households.pair_key(ra, rb)
+	if pk.is_empty():
+		return {"ok": false, "reason": "家庭信息无效"}
+	var res_map: Dictionary = _build_family_residents_map()
+	if not res_map.has(ra) or not res_map.has(rb):
+		return {"ok": false, "reason": "父母双方已不在镇上"}
+	if Households.get_partner_rid(family_state, ra) != rb:
+		return {"ok": false, "reason": "伴侣关系已变更"}
+	if bool((family_state.get("had_child_pairs", {}) as Dictionary).get(pk, false)):
+		return {"ok": false, "reason": "该伴侣已育有子女"}
+	if _count_buildings("house") < 1:
+		return {"ok": false, "reason": "需保留民居才可迎接新生"}
+	if villagers.size() >= get_pop_cap():
+		return {"ok": false, "reason": "镇上人口已满"}
+	return {"ok": true, "reason": ""}
+
+
+func _archive_cancelled_family_event(pending_idx: int, entry: Dictionary, ev_def: Dictionary, reason: String) -> Dictionary:
+	var pending: Array = event_state.get("pending", [])
+	pending.remove_at(pending_idx)
+	event_state["pending"] = pending
+	var payload: Dictionary = entry.get("payload", {}) if entry.get("payload") is Dictionary else {}
+	var history: Array = event_state.get("history", [])
+	history.append({
+		"instance_id": int(entry.get("instance_id", 0)),
+		"event_id": str(entry.get("event_id", "")),
+		"title": str(payload.get("title_text", ev_def.get("title", ""))),
+		"option_id": "cancelled",
+		"option_label": "计划有变（%s）" % reason,
+		"day": total_days_survived,
+		"source_key": str(entry.get("source_key", "")),
+		"deltas": {},
+		"morale_delta": 0.0,
+		"pending_rewards": {},
+	})
+	while history.size() > EVENT_HISTORY_CAP:
+		history.remove_at(0)
+	event_state["history"] = history
+	_refresh_hud()
+	_save_checkpoint()
+	if event_inbox_modal != null and event_inbox_modal.is_open():
+		event_inbox_modal.refresh()
+	return {
+		"ok": true,
+		"cancelled": true,
+		"reason": "计划有变：%s" % reason,
+		"deltas": {},
+		"morale_delta": 0.0,
+		"pending_rewards": {},
+		"followup_event_id": "",
+		"due_day": 0,
+	}
+
+
+func _apply_family_partner_accept(payload: Dictionary) -> void:
+	var ra: int = int(payload.get("rid_a", 0))
+	var rb: int = int(payload.get("rid_b", 0))
+	var pk: String = Households.pair_key(ra, rb)
+	if pk.is_empty():
+		return
+	var partners: Dictionary = family_state.get("partners", {})
+	partners[str(ra)] = rb
+	partners[str(rb)] = ra
+	family_state["partners"] = partners
+	var pdays: Dictionary = family_state.get("partner_days", {})
+	pdays[pk] = 0
+	family_state["partner_days"] = pdays
+	var names_map: Dictionary = family_state.get("names", {})
+	var na: String = str(names_map.get(str(ra), "#%d" % ra))
+	var nb: String = str(names_map.get(str(rb), "#%d" % rb))
+	Households.append_memory(family_state, ra, total_days_survived, "partner", rb, nb)
+	Households.append_memory(family_state, rb, total_days_survived, "partner", ra, na)
+	show_alert("喜结连理！【%s】与【%s】正式结为伴侣！" % [na, nb], Color(1.0, 0.80, 0.86), 5.0)
+	if pastoral_modal != null and pastoral_modal.is_open():
+		pastoral_modal.refresh()
+
+
+func _pick_child_name(child_rid: int) -> String:
+	var used: Dictionary = {}
+	for v in villagers:
+		if is_instance_valid(v):
+			used[str(v.villager_name)] = true
+	for n_v in GameData.VILLAGER_NAMES:
+		var cand: String = str(n_v)
+		if not used.has(cand):
+			return cand
+	return "新芽#%d" % child_rid
+
+
+func _apply_family_child_accept(payload: Dictionary) -> void:
+	var ra: int = int(payload.get("rid_a", 0))
+	var rb: int = int(payload.get("rid_b", 0))
+	var pk: String = Households.pair_key(ra, rb)
+	var child_rid: int = int(people_state.get("next_id", 1))
+	var va: Node2D = get_villager_by_resident_id(ra)
+	var vb: Node2D = get_villager_by_resident_id(rb)
+	var ta: String = str(va.talent_id) if va != null else ""
+	var tb: String = str(vb.talent_id) if vb != null else ""
+	var inherited_talent: String = Households.pick_inherited_talent(child_rid, ra, ta, rb, tb, world_seed)
+	var cname: String = _pick_child_name(child_rid)
+	var spawn_pos: Vector2 = get_town_center_pos() + Vector2(randf_range(-42.0, 42.0), randf_range(24.0, 56.0))
+	var cnode: Node2D = _spawn_villager(cname, spawn_pos, "", 20, child_rid, inherited_talent, {}, total_days_survived)
+
+	var parents_map: Dictionary = family_state.get("parents", {})
+	parents_map[str(child_rid)] = [ra, rb]
+	family_state["parents"] = parents_map
+
+	var children_map: Dictionary = family_state.get("children", {})
+	for prid in [ra, rb]:
+		var prk: String = str(prid)
+		var arr: Array = children_map.get(prk, [])
+		if not arr.has(child_rid):
+			arr.append(child_rid)
+		children_map[prk] = arr
+	family_state["children"] = children_map
+
+	var had_map: Dictionary = family_state.get("had_child_pairs", {})
+	had_map[pk] = true
+	family_state["had_child_pairs"] = had_map
+
+	Households.append_memory(family_state, child_rid, total_days_survived, "birth", 0, "")
+	Households.append_memory(family_state, ra, total_days_survived, "birth", child_rid, cname)
+	Households.append_memory(family_state, rb, total_days_survived, "birth", child_rid, cname)
+	_jobs_dirty = true
+	if is_instance_valid(cnode):
+		cnode.refresh_age_visual()
+	show_alert("喜迎新生！【%s】出生了，正在小镇广场成长！" % cname, Color(0.75, 0.96, 1.0), 5.5)
+	if pastoral_modal != null and pastoral_modal.is_open():
+		pastoral_modal.refresh()
+
+
+func _on_villager_died_family_cleanup(v: Node2D) -> void:
+	if family_state.is_empty() or not is_instance_valid(v):
+		return
+	var rid: int = int(v.resident_id)
+	var vname: String = str(v.villager_name)
+	var names_map: Dictionary = family_state.get("names", {})
+	names_map[str(rid)] = vname
+	family_state["names"] = names_map
+
+	var partner_rid: int = Households.get_partner_rid(family_state, rid)
+	if partner_rid > 0:
+		var partners: Dictionary = family_state.get("partners", {})
+		partners.erase(str(rid))
+		partners.erase(str(partner_rid))
+		family_state["partners"] = partners
+		var grief_until: Dictionary = family_state.get("grief_until", {})
+		grief_until[str(partner_rid)] = total_days_survived + Households.GRIEF_DAYS
+		family_state["grief_until"] = grief_until
+		Households.append_memory(family_state, partner_rid, total_days_survived, "loss", rid, vname)
+
+	for child_v in (family_state.get("children", {}) as Dictionary).get(str(rid), []):
+		var crid: int = int(child_v)
+		if crid > 0:
+			Households.append_memory(family_state, crid, total_days_survived, "loss", rid, vname)
+
+
+# ============================================================================
+# Card 11: Frontier Museum & Collectibles Catalog
+# ============================================================================
+
+func _hydrate_collection_from_data(data: Dictionary) -> void:
+	if data.get("extensions") is Dictionary:
+		var exts: Dictionary = data["extensions"]
+		if exts.get("collection") is Dictionary:
+			collection_state = CollectionCatalog.sanitize_state(exts["collection"] as Dictionary)
+		else:
+			collection_state = CollectionCatalog.make_default_state()
+	else:
+		collection_state = CollectionCatalog.make_default_state()
+
+	# One-time migration: grant matching homeland collectible for Card 05 landmarks already resolved prior to Card 11
+	var migrated: Dictionary = collection_state.get("migrated_landmarks", {})
+	for lm in landmarks_by_id.values():
+		if not (lm is Dictionary):
+			continue
+		if str(lm.get("outcome", "")).is_empty():
+			continue
+		var lm_id: String = str(lm.get("id", ""))
+		var ltype: String = str(lm.get("type", ""))
+		if lm_id.is_empty() or bool(migrated.get(lm_id, false)):
+			continue
+		if CollectionCatalog.LANDMARK_DROPS.has(ltype):
+			migrated[lm_id] = true
+			CollectionCatalog.grant(collection_state, str(CollectionCatalog.LANDMARK_DROPS[ltype]), 1, total_days_survived)
+	collection_state["migrated_landmarks"] = migrated
+
+
+func _record_collectible_harvest(node_type: String, raw_taken: int, wpos: Vector2) -> void:
+	if raw_taken <= 0 or not CollectionCatalog.HARVEST_DROPS.has(node_type):
+		return
+	if collection_state.is_empty():
+		collection_state = CollectionCatalog.make_default_state()
+	var drops: Array[String] = CollectionCatalog.record_harvest(collection_state, node_type, raw_taken, total_days_survived)
+	if not drops.is_empty():
+		var col_id: String = drops[0]
+		var cname: String = str((CollectionCatalog.ITEMS[col_id] as Dictionary)["name"])
+		show_alert("采集奇遇：发现藏品【%s】x%d！" % [cname, drops.size()], Color(0.82, 0.96, 1.0), 4.5)
+		if is_instance_valid(fx_root):
+			_spawn_floating_text("+%s x%d" % [cname, drops.size()], wpos + Vector2(0, -18), Color(1.0, 0.92, 0.50))
+
+
+## Public collectible grant entrypoint (used by landmarks, harvests, and Card 14 quests).
+func grant_collectible(item_id: String, qty: int = 1) -> Dictionary:
+	if collection_state.is_empty():
+		collection_state = CollectionCatalog.make_default_state()
+	var res: Dictionary = CollectionCatalog.grant(collection_state, item_id, qty, total_days_survived)
+	if bool(res.get("ok", false)):
+		if museum_modal != null and museum_modal.is_open():
+			museum_modal.refresh()
+		if pastoral_modal != null and pastoral_modal.is_open():
+			pastoral_modal.refresh()
+		_save_checkpoint()
+	return res
+
+
+## Donates 1 copy of item_id from the collectible bag to the museum showcase permanently.
+func donate_collectible(item_id: String) -> Dictionary:
+	if collection_state.is_empty():
+		collection_state = CollectionCatalog.make_default_state()
+	var res: Dictionary = CollectionCatalog.donate(collection_state, item_id)
+	if not bool(res.get("ok", false)):
+		return res
+	var cname: String = str((CollectionCatalog.ITEMS[item_id] as Dictionary)["name"])
+	res["message"] = "已将【%s】永久捐入博物展柜！" % cname
+	if pastoral_modal != null and pastoral_modal.is_open():
+		pastoral_modal.refresh()
+	_save_checkpoint()
+	return res
+
+
+## Sells 1 duplicate copy of an already-exhibited collectible from bag for 5 gold.
+func sell_extra_collectible(item_id: String) -> Dictionary:
+	if collection_state.is_empty():
+		collection_state = CollectionCatalog.make_default_state()
+	var res: Dictionary = CollectionCatalog.sell_extra(collection_state, item_id)
+	if not bool(res.get("ok", false)):
+		return res
+	var gain: int = int(res.get("gold", CollectionCatalog.SELL_PRICE_GOLD))
+	add_resource("gold", gain, get_town_center_pos())
+	var cname: String = str((CollectionCatalog.ITEMS[item_id] as Dictionary)["name"])
+	res["message"] = "已出售多余【%s】，获 +%d 金币！" % [cname, gain]
+	_refresh_hud()
+	if pastoral_modal != null and pastoral_modal.is_open():
+		pastoral_modal.refresh()
+	_save_checkpoint()
+	return res
+
+
+## Claims the completion reward (1 blueprint or 20 gold) and plaque once all 3 distinct items of set_id are exhibited.
+func claim_collection_set_reward(set_id: String) -> Dictionary:
+	if collection_state.is_empty():
+		collection_state = CollectionCatalog.make_default_state()
+	var res: Dictionary = CollectionCatalog.claim_set_reward(collection_state, set_id)
+	if not bool(res.get("ok", false)):
+		return res
+	var rew: Dictionary = res.get("reward", {})
+	for rk in rew.keys():
+		var amt: int = int(rew[rk])
+		if amt > 0:
+			add_resource(str(rk), amt, get_town_center_pos())
+	var sdef: Dictionary = CollectionCatalog.SETS[set_id]
+	res["message"] = "集齐【%s】，已铭刻「%s」并获 %s！" % [str(sdef["name"]), str(res.get("plaque", "")), str(sdef["reward_label"])]
+	_refresh_hud()
+	_save_checkpoint()
+	return res
+
+
+func get_collection_summary() -> Dictionary:
+	if collection_state.is_empty():
+		return {"donated": 0, "total": CollectionCatalog.ITEM_ORDER.size(), "bag_total": 0}
+	return {
+		"donated": CollectionCatalog.get_donated_count(collection_state),
+		"total": CollectionCatalog.ITEM_ORDER.size(),
+		"bag_total": CollectionCatalog.get_total_bag_count(collection_state),
+	}
+
+
+func open_museum_modal(focus_id: String = "") -> void:
+	if museum_modal == null:
+		return
+	museum_modal.open(focus_id)
+
+
+# ============================================================================
+# Card 12: Situation-Aware Event Director & Snapshot History
+# ============================================================================
+
+func _hydrate_director_from_data(data: Dictionary) -> void:
+	if data.get("extensions") is Dictionary:
+		var exts: Dictionary = data["extensions"]
+		if exts.get("director") is Dictionary:
+			director_state = EventDirector.sanitize_state(exts["director"] as Dictionary, villagers_lost, total_days_survived)
+			return
+	director_state = EventDirector.make_default_state(villagers_lost, total_days_survived)
+
+
+func _build_director_snapshot(cur_day: int, has_followup_today: bool) -> Dictionary:
+	var in_town_pop: int = 0
+	for v in villagers:
+		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead) and v.state != v.State.ON_EXPEDITION:
+			in_town_pop += 1
+
+	var pending_reg: int = 0
+	var pending: Array = event_state.get("pending", [])
+	for item in pending:
+		if not (item is Dictionary):
+			continue
+		if bool(item.get("is_followup", false)):
+			continue
+		var peid: String = str(item.get("event_id", ""))
+		if not peid.begins_with("family_"):
+			pending_reg += 1
+
+	return {
+		"day": cur_day,
+		"seed": world_seed,
+		"is_festival_day": day_in_season == Festivals.CELEBRATION_DAY,
+		"wheat": int(resources.get("food", 0)),
+		"bread": int(resources.get("ration", 0)),
+		"pop": in_town_pop,
+		"gold": int(resources.get("gold", 0)),
+		"villagers_lost": villagers_lost,
+		"pending_regular_count": pending_reg,
+		"has_followup_today": has_followup_today,
+		"inbox_full": pending.size() >= EVENT_PENDING_CAP,
+	}
+
+
+# ============================================================================
+# Card 13: Neighbor Diplomacy, Aid Cooldowns & 3-Day Treaties
+# ============================================================================
+
+func _hydrate_diplomacy_from_data(data: Dictionary) -> void:
+	if data.get("extensions") is Dictionary:
+		var exts: Dictionary = data["extensions"]
+		if exts.get("diplomacy") is Dictionary:
+			diplomacy_state = Diplomacy.sanitize_state(exts["diplomacy"] as Dictionary)
+		else:
+			diplomacy_state = Diplomacy.make_default_state()
+	else:
+		diplomacy_state = Diplomacy.make_default_state()
+
+	# Pre-13 save migration: mark met only for already-resolved landmarks without granting aid/treaty rewards
+	for lm in landmarks_by_id.values():
+		if not (lm is Dictionary) or str(lm.get("outcome", "")).is_empty():
+			continue
+		var dfid: String = Diplomacy.get_faction_for_landmark(str(lm.get("type", "")))
+		if not dfid.is_empty():
+			Diplomacy.mark_met(diplomacy_state, dfid, total_days_survived, false)
+
+
+func _flush_queued_diplomacy_letters(cur_day: int) -> bool:
+	if diplomacy_state.is_empty():
+		return false
+	var ql: Array = diplomacy_state.get("queued_letters", [])
+	if ql.is_empty():
+		return false
+	ql.sort()
+	var dlk: Dictionary = diplomacy_state.get("delivered_letter_keys", {})
+	var pending: Array = event_state.get("pending", [])
+	var remaining: Array[String] = []
+	var sent_any: bool = false
+	for qv in ql:
+		var fid: String = str(qv)
+		if not Diplomacy.FACTIONS.has(fid):
+			continue
+		var skey: String = "diplomacy_contact:%s" % fid
+		if bool(dlk.get(skey, false)) or _has_event_source_key(skey):
+			dlk[skey] = true
+			continue
+		if pending.size() >= EVENT_PENDING_CAP:
+			remaining.append(fid)
+			continue
+		var ev_id: String = str((Diplomacy.FACTIONS[fid] as Dictionary)["event_id"])
+		if _append_pending_event(ev_id, cur_day, cur_day, skey, true, {"faction_id": fid}) != -1:
+			dlk[skey] = true
+			sent_any = true
+		else:
+			remaining.append(fid)
+	diplomacy_state["queued_letters"] = remaining
+	diplomacy_state["delivered_letter_keys"] = dlk
+	return sent_any
+
+
+func _record_diplomacy_aid_success(faction_id: String, via_label: String) -> int:
+	if diplomacy_state.is_empty():
+		diplomacy_state = Diplomacy.make_default_state()
+	var facs: Dictionary = diplomacy_state.get("factions", {})
+	var fstate: Dictionary = facs.get(faction_id, {})
+	fstate["last_aid_day"] = total_days_survived
+	facs[faction_id] = fstate
+	diplomacy_state["factions"] = facs
+	var new_rel: int = Diplomacy.adjust_relation(diplomacy_state, faction_id, Diplomacy.AID_REL_GAIN)
+	var fdef: Dictionary = Diplomacy.FACTIONS[faction_id]
+	Diplomacy.append_history(diplomacy_state, faction_id, {
+		"day": total_days_survived,
+		"kind": "aid",
+		"status": "aid_ok",
+		"detail": "%s %s（消耗 %s）" % [via_label, str(fdef["short_name"]), str(fdef["aid_label"])],
+		"rel_delta": Diplomacy.AID_REL_GAIN,
+		"rel_after": new_rel,
+		"treaty_id": 0,
+	})
+	if caravan_market_modal != null and caravan_market_modal.is_open() and not is_settling_new_day:
+		caravan_market_modal.refresh()
+	return new_rel
+
+
+## Manual aid action triggered from CaravanMarketModal's Neighbor Diplomacy tab.
+func aid_diplomacy_faction(faction_id: String) -> Dictionary:
+	if diplomacy_state.is_empty():
+		diplomacy_state = Diplomacy.make_default_state()
+	var chk: Dictionary = Diplomacy.check_aid(diplomacy_state, faction_id, total_days_survived, resources)
+	if not bool(chk.get("ok", false)):
+		return {"ok": false, "reason": str(chk.get("reason", "无法援助"))}
+	var cost: Dictionary = chk.get("cost", {})
+	if not _consume_resources(cost):
+		return {"ok": false, "reason": "库存不足，扣款失败"}
+	var new_rel: int = _record_diplomacy_aid_success(faction_id, "主动援助")
+	_refresh_hud()
+	_save_checkpoint()
+	var fname: String = str((Diplomacy.FACTIONS[faction_id] as Dictionary)["name"])
+	return {"ok": true, "relation": new_rel, "message": "已向【%s】援助 %s，关系升至 %d！" % [fname, str((Diplomacy.FACTIONS[faction_id] as Dictionary)["aid_label"]), new_rel]}
+
+
+## Signs a 3-day treaty with faction_id (starts cur_day + 1, no resources deducted on signing day).
+func sign_diplomacy_treaty(faction_id: String) -> Dictionary:
+	if diplomacy_state.is_empty():
+		diplomacy_state = Diplomacy.make_default_state()
+	var res: Dictionary = Diplomacy.sign_treaty(diplomacy_state, faction_id, total_days_survived)
+	if not bool(res.get("ok", false)):
+		return res
+	_refresh_hud()
+	_save_checkpoint()
+	var fname: String = str((Diplomacy.FACTIONS[faction_id] as Dictionary)["name"])
+	res["message"] = "已签署【%s】三日协议 #%d（第 %d~%d 天每日交割）！" % [fname, int(res["treaty_id"]), int(res["start_day"]), int(res["end_day"])]
+	return res
+
+
+func _settle_daily_diplomacy_treaty(cur_day: int) -> bool:
+	if diplomacy_state.is_empty():
+		return false
+	var active: Dictionary = diplomacy_state.get("active_treaty", {})
+	if active.is_empty():
+		return false
+	var tid: int = int(active.get("id", 0))
+	var fid: String = str(active.get("faction_id", ""))
+	if not Diplomacy.FACTIONS.has(fid):
+		return false
+	var start_d: int = int(active.get("start_day", 999999))
+	var runs: int = int(active.get("total_runs", 0))
+	if cur_day < start_d or runs >= Diplomacy.TREATY_DURATION_DAYS:
+		return false
+	var ddays: Dictionary = active.get("delivered_days", {})
+	if ddays.has(str(cur_day)):
+		return false
+
+	var fdef: Dictionary = Diplomacy.FACTIONS[fid]
+	var give_d: Dictionary = fdef["treaty_give"]
+	var take_d: Dictionary = fdef["treaty_take"]
+	var gkey: String = str(give_d.keys()[0])
+	var gneed: int = int(give_d[gkey])
+	var tkey: String = str(take_d.keys()[0])
+	var tgain: int = int(take_d[tkey])
+
+	var prev_g: int = int(resources.get(gkey, 0))
+	var prev_t: int = int(resources.get(tkey, 0))
+	var after_g: int = prev_g
+	var after_t: int = prev_t
+	var status: String = ""
+	var rel_delta: int = 0
+	var summary_txt: String = ""
+
+	if prev_g < gneed:
+		status = "shortage"
+		rel_delta = Diplomacy.TREATY_SHORTAGE_REL
+		summary_txt = "协议#%d 缺货违约（%s %d/%d→不变）" % [tid, GameData.get_resource_name(gkey), prev_g, gneed]
+	elif prev_t + tgain > resource_cap:
+		status = "warehouse_full"
+		rel_delta = 0
+		summary_txt = "协议#%d 仓库已满暂停（%s %d/%d，双方不动）" % [tid, GameData.get_resource_name(tkey), prev_t, resource_cap]
+	else:
+		_consume_resources(give_d)
+		add_resource(tkey, tgain, get_town_center_pos())
+		after_g = int(resources.get(gkey, 0))
+		after_t = int(resources.get(tkey, 0))
+		status = "success"
+		rel_delta = Diplomacy.TREATY_SUCCESS_REL
+		summary_txt = "协议#%d 交割：%s %d→%d，%s %d→%d" % [
+			tid,
+			GameData.get_resource_name(gkey), prev_g, after_g,
+			GameData.get_resource_name(tkey), prev_t, after_t,
+		]
+
+	ddays[str(cur_day)] = status
+	active["delivered_days"] = ddays
+	active["total_runs"] = runs + 1
+	active["last_result"] = summary_txt
+	active["last_reason"] = status
+	diplomacy_state["active_treaty"] = active
+
+	var new_rel: int = Diplomacy.adjust_relation(diplomacy_state, fid, rel_delta)
+	Diplomacy.append_history(diplomacy_state, fid, {
+		"day": cur_day,
+		"kind": "treaty_day",
+		"status": status,
+		"detail": summary_txt,
+		"rel_delta": rel_delta,
+		"rel_after": new_rel,
+		"treaty_id": tid,
+	})
+
+	if int(active["total_runs"]) >= Diplomacy.TREATY_DURATION_DAYS:
+		Diplomacy.append_history(diplomacy_state, fid, {
+			"day": cur_day,
+			"kind": "treaty_archive",
+			"status": "archived",
+			"detail": "协议 #%d 已完成全部 %d 次交割并归档" % [tid, Diplomacy.TREATY_DURATION_DAYS],
+			"rel_delta": 0,
+			"rel_after": new_rel,
+			"treaty_id": tid,
+		})
+		diplomacy_state["active_treaty"] = {}
+	return true
+
+
+## Read-only query returning met neighbor settlements (used by Card 15 annual chronicle & modal summaries).
+func get_diplomacy_met_factions() -> Array[Dictionary]:
+	if diplomacy_state.is_empty():
+		return []
+	return Diplomacy.get_met_factions(diplomacy_state)
+
+
+# ============================================================================
+# Card 14: Underground Mine Cave Graph Exploration
+# ============================================================================
+
+func _hydrate_cave_from_data(data: Dictionary) -> void:
+	if data.get("extensions") is Dictionary:
+		var exts: Dictionary = data["extensions"]
+		if exts.get("cave") is Dictionary:
+			cave_state = CaveRun.sanitize_state(exts["cave"] as Dictionary)
+			return
+	cave_state = CaveRun.make_default_state()
+
+
+func has_cave_active_or_pending() -> bool:
+	if cave_state.is_empty():
+		return false
+	return (not (cave_state.get("active_run", {}) as Dictionary).is_empty()) or (not (cave_state.get("pending_claim", {}) as Dictionary).is_empty())
+
+
+func can_start_cave_run(landmark_id: String) -> Dictionary:
+	if cave_state.is_empty():
+		cave_state = CaveRun.make_default_state()
+	var lm: Dictionary = get_landmark_info(landmark_id)
+	return CaveRun.can_start_run(cave_state, landmark_id, lm, total_days_survived, resources)
+
+
+func start_cave_run(landmark_id: String) -> Dictionary:
+	if cave_state.is_empty():
+		cave_state = CaveRun.make_default_state()
+	var chk: Dictionary = can_start_cave_run(landmark_id)
+	if not bool(chk.get("ok", false)):
+		return chk
+	if not _consume_resources(CaveRun.ENTRY_COST):
+		return {"ok": false, "reason": "物资扣除失败"}
+	var res: Dictionary = CaveRun.begin_run(cave_state, landmark_id, total_days_survived)
+	_refresh_hud()
+	_save_checkpoint()
+	return res
+
+
+func step_cave_run(target_node_id: String) -> Dictionary:
+	if cave_state.is_empty():
+		return {"ok": false, "reason": "无进行中的探洞"}
+	var res: Dictionary = CaveRun.step_to(cave_state, target_node_id)
+	if not bool(res.get("ok", false)):
+		return res
+	if bool(res.get("finished", false)):
+		var mode: String = str(res.get("exit_mode", ""))
+		if mode == "safe_return":
+			res["message"] = "安全返回洞口！全部战利品已转入待领，请点击结清。"
+		else:
+			res["message"] = "灯油已耗尽触发紧急撤离！普通资源已减半，蓝图与藏品全数保留。"
+	else:
+		var nname: String = str((CaveRun.NODES[target_node_id] as Dictionary)["name"])
+		if bool(res.get("first_visit", false)):
+			res["message"] = "抵达【%s】并完成搜寻！" % nname
+		else:
+			res["message"] = "返回【%s】（已搜过，消耗 1 灯油）。" % nname
+	_refresh_hud()
+	_save_checkpoint()
+	return res
+
+
+func retreat_cave_run() -> Dictionary:
+	if cave_state.is_empty():
+		return {"ok": false, "reason": "无进行中的探洞"}
+	var res: Dictionary = CaveRun.retreat_now(cave_state)
+	if not bool(res.get("ok", false)):
+		return res
+	res["message"] = "已主动撤离矿洞（普通资源折半保留，蓝图与藏品全留），请一次性结清战利品。"
+	_refresh_hud()
+	_save_checkpoint()
+	return res
+
+
+func claim_cave_pending() -> Dictionary:
+	if cave_state.is_empty():
+		return {"ok": false, "reason": "暂无待领探洞战利品"}
+	var chk: Dictionary = CaveRun.can_claim_pending(cave_state, resources, resource_cap)
+	if not bool(chk.get("ok", false)):
+		return chk
+	var pc: Dictionary = cave_state["pending_claim"]
+	var pres: Dictionary = pc.get("resources", {})
+	var pcol: Dictionary = pc.get("collectibles", {})
+	for rk in pres.keys():
+		var amt: int = int(pres[rk])
+		if amt > 0:
+			add_resource(str(rk), amt, get_town_center_pos())
+	for ck in pcol.keys():
+		var camt: int = int(pcol[ck])
+		if camt > 0:
+			grant_collectible(str(ck), camt)
+	cave_state["pending_claim"] = {}
+	_refresh_hud()
+	_save_checkpoint()
+	return {"ok": true, "message": "战利品已一次性全部结清带回小镇！"}
+
+
+func open_cave_modal() -> void:
+	if cave_modal == null:
+		return
+	cave_modal.open()
+
+
+# ============================================================================
+# Card 15: First Outpost, Daily Simulation, Two-Way Shipments & Transfers
+# ============================================================================
+
+func _hydrate_outpost_from_data(data: Dictionary) -> void:
+	if data.get("extensions") is Dictionary:
+		var exts: Dictionary = data["extensions"]
+		if exts.get("outpost") is Dictionary:
+			outpost_state = Outpost.sanitize_state(exts["outpost"] as Dictionary)
+		else:
+			outpost_state = Outpost.make_default_state()
+	else:
+		outpost_state = Outpost.make_default_state()
+
+	# Keep next resident ID above any resident currently stationed at the outpost
+	var max_orid: int = 0
+	for r in outpost_state.get("residents", []):
+		if r is Dictionary:
+			max_orid = maxi(max_orid, int((r as Dictionary).get("resident_id", 0)))
+	if max_orid > 0:
+		people_state["next_id"] = maxi(int(people_state.get("next_id", 1)), max_orid + 1)
+
+
+func _count_in_town_adults() -> int:
+	var cnt: int = 0
+	for v in villagers:
+		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead):
+			if not v.is_child() and v.state != v.State.ON_EXPEDITION:
+				cnt += 1
+	return cnt
+
+
+func _is_villager_eligible_for_outpost(v: Node2D) -> bool:
+	if not is_instance_valid(v) or v.is_queued_for_deletion() or bool(v.is_dead):
+		return false
+	if v.is_child():
+		return false
+	if v.state == v.State.ON_EXPEDITION or bool(v.is_hiding) or v.state == v.State.HIDING:
+		return false
+	if int(v.carry_amount) > 0 or not str(v.carry_type).is_empty():
+		return false
+	var rid: int = int(v.resident_id)
+	if rid <= 0:
+		return false
+	if Households.get_partner_rid(family_state, rid) > 0:
+		return false
+	for cid_v in (family_state.get("children", {}) as Dictionary).get(str(rid), []):
+		var cid: int = int(cid_v)
+		if cid > 0 and not Households.is_adult(family_state, cid, total_days_survived):
+			return false
+	return true
+
+
+## Returns live main-town villagers meeting all 15-B/15-E outpost transfer eligibility rules.
+func get_eligible_outpost_transfer_villagers() -> Array[Node2D]:
+	var out: Array[Node2D] = []
+	for v in villagers:
+		if _is_villager_eligible_for_outpost(v):
+			out.append(v)
+	return out
+
+
+## Read-only founding quote evaluating rank, neighbor contact, adult counts, and stocks without mutating anything.
+func get_outpost_founding_quote() -> Dictionary:
+	if outpost_state.is_empty():
+		outpost_state = Outpost.make_default_state()
+	var total_adults: int = _count_in_town_adults()
+	var elig_cnt: int = get_eligible_outpost_transfer_villagers().size()
+	var met_cnt: int = get_diplomacy_met_factions().size()
+	return Outpost.get_founding_quote(outpost_state, resources, noble_rank_index, met_cnt, total_adults, elig_cnt)
+
+
+func _snapshot_villager_for_outpost(v: Node2D) -> Dictionary:
+	var xp_copy: Dictionary = {}
+	for jk in v.job_xp.keys():
+		xp_copy[str(jk)] = int(v.job_xp[jk])
+	return {
+		"resident_id": int(v.resident_id),
+		"name": str(v.villager_name),
+		"trait_id": str(v.trait_id),
+		"talent_id": str(v.talent_id),
+		"affinity": int(v.affinity),
+		"gifts_today": int(v.gifts_today),
+		"job_xp": xp_copy,
+		"birth_day": int(v.birth_day),
+		"appearance_variant": int(v.appearance_variant),
+		"moved_day": total_days_survived,
+	}
+
+
+func _detach_villager_to_outpost(v: Node2D) -> Dictionary:
+	var snap: Dictionary = _snapshot_villager_for_outpost(v)
+	var rid: int = int(v.resident_id)
+	_clear_assignment_for_resident(rid)
+	if bool(pet_state.get("exists", false)) and int(pet_state.get("companion_rid", 0)) == rid:
+		pet_state["companion_rid"] = 0
+		_sync_cat_node_from_state()
+	villagers.erase(v)
+	v.queue_free()
+	_jobs_dirty = true
+	return snap
+
+
+## Founds the player's first outpost after full precondition validation; never calls on_villager_died.
+func found_outpost(outpost_name: String, route_id: String, chosen_rids: Array) -> Dictionary:
+	if outpost_state.is_empty():
+		outpost_state = Outpost.make_default_state()
+	var tname: String = outpost_name.strip_edges()
+	if tname.length() < 1 or tname.length() > Outpost.NAME_MAX_LEN:
+		return {"ok": false, "reason": "分镇名称须为 1 至 %d 个字符" % Outpost.NAME_MAX_LEN}
+	if not Outpost.ROUTES.has(route_id):
+		return {"ok": false, "reason": "请选择农庄或矿镇路线"}
+	if chosen_rids.size() != 2 or int(chosen_rids[0]) == int(chosen_rids[1]):
+		return {"ok": false, "reason": "须选择 2 名不同的成年镇民出发"}
+
+	var q: Dictionary = get_outpost_founding_quote()
+	if not bool(q.get("ok", false)):
+		return {"ok": false, "reason": "；".join(q.get("reasons", ["条件尚不满足"]))}
+
+	var v1: Node2D = get_villager_by_resident_id(int(chosen_rids[0]))
+	var v2: Node2D = get_villager_by_resident_id(int(chosen_rids[1]))
+	if not _is_villager_eligible_for_outpost(v1) or not _is_villager_eligible_for_outpost(v2):
+		return {"ok": false, "reason": "所选镇民不满足分镇派遣条件"}
+	if (_count_in_town_adults() - 2) < Outpost.MIN_MAIN_ADULTS_LEFT:
+		return {"ok": false, "reason": "主镇须保留至少 %d 名成年人" % Outpost.MIN_MAIN_ADULTS_LEFT}
+
+	var total_cost: Dictionary = q["total_cost"]
+	if not _consume_resources(total_cost):
+		return {"ok": false, "reason": "主镇物资扣除失败"}
+
+	var s1: Dictionary = _detach_villager_to_outpost(v1)
+	var s2: Dictionary = _detach_villager_to_outpost(v2)
+	outpost_state["exists"] = true
+	outpost_state["name"] = tname
+	outpost_state["route"] = route_id
+	outpost_state["founded_day"] = total_days_survived
+	outpost_state["last_settled_day"] = total_days_survived
+	outpost_state["stock"] = {"wood": 0, "stone": 0, "food": int(Outpost.INIT_TRANSFER["food"]), "water": int(Outpost.INIT_TRANSFER["water"]), "ore": 0}
+	outpost_state["residents"] = [s1, s2]
+	outpost_state["last_daily_note"] = "第 %d 天建镇成立，明日开始每日消费与生产" % total_days_survived
+	Outpost.append_ledger(outpost_state, total_days_survived, "found", "成立分镇【%s】，%s、%s 驻守（携 20 小麦 20 水）" % [tname, str(s1["name"]), str(s2["name"])], {"food": 20, "water": 20})
+	_refresh_hud()
+	_save_checkpoint()
+	show_alert("分镇【%s】正式建成！可在顶部「分镇」按钮管理运输与人员。" % tname, Color(0.55, 0.96, 0.72), 5.5)
+	return {"ok": true, "message": "分镇【%s】建立成功！" % tname}
+
+
+func _settle_outpost_arrivals(cur_day: int) -> bool:
+	if outpost_state.is_empty() or not bool(outpost_state.get("exists", false)):
+		return false
+	var res: Dictionary = ShipmentRules.process_arrivals(outpost_state, resources, resource_cap, cur_day)
+	var settled: Array = res.get("settled", [])
+	var waiting: Array = res.get("waiting", [])
+	for sb in settled:
+		var dir_lbl: String = "主镇→分镇" if str(sb["dir"]) == "to_outpost" else "分镇→主镇"
+		var rnote: String = "（退回返仓）" if bool(sb.get("returned", false)) else ""
+		Outpost.append_ledger(outpost_state, cur_day, "shipment_arrived", "批次 #%d 到货%s：%s %s x%d" % [
+			int(sb["id"]), rnote, dir_lbl, GameData.get_resource_name(str(sb["item"])), int(sb["qty"])
+		], {})
+	for wb in waiting:
+		Outpost.append_ledger(outpost_state, cur_day, "shipment_wait", "批次 #%d 目标仓满待卸：%s x%d" % [
+			int(wb["id"]), GameData.get_resource_name(str(wb["item"])), int(wb["qty"])
+		], {})
+	return (not settled.is_empty()) or (not waiting.is_empty())
+
+
+func _settle_outpost_daily(cur_day: int) -> bool:
+	if outpost_state.is_empty() or not bool(outpost_state.get("exists", false)):
+		return false
+	var res: Dictionary = Outpost.settle_daily(outpost_state, cur_day)
+	return bool(res.get("settled", false))
+
+
+## Dispatches 1..20 units of wood/stone/food/water/ore between main town and outpost (arrives after 2 days).
+func dispatch_outpost_shipment(dir: String, item_id: String, qty: int) -> Dictionary:
+	if outpost_state.is_empty():
+		outpost_state = Outpost.make_default_state()
+	var res: Dictionary = ShipmentRules.create_shipment(outpost_state, dir, item_id, qty, resources, total_days_survived)
+	if not bool(res.get("ok", false)):
+		return res
+	var b: Dictionary = res["batch"]
+	var dir_lbl: String = "主镇→分镇" if dir == "to_outpost" else "分镇→主镇"
+	Outpost.append_ledger(outpost_state, total_days_survived, "shipment_send", "发出批次 #%d（%s）：%s x%d，预计第 %d 天到达" % [
+		int(b["id"]), dir_lbl, GameData.get_resource_name(item_id), qty, int(b["arrive_day"])
+	], {})
+	_refresh_hud()
+	_save_checkpoint()
+	res["message"] = "已发出批次 #%d（%s x%d），将于第 %d 天到达！" % [int(b["id"]), GameData.get_resource_name(item_id), qty, int(b["arrive_day"])]
+	return res
+
+
+## Returns a waiting_unload batch back toward its original sender keeping batch ID and origin slot locked.
+func return_outpost_shipment(batch_id: int) -> Dictionary:
+	if outpost_state.is_empty():
+		return {"ok": false, "reason": "尚未建立分镇"}
+	var res: Dictionary = ShipmentRules.return_waiting_shipment(outpost_state, batch_id, total_days_survived)
+	if not bool(res.get("ok", false)):
+		return res
+	var b: Dictionary = res["batch"]
+	Outpost.append_ledger(outpost_state, total_days_survived, "shipment_return", "批次 #%d 已发起退回（%s x%d，第 %d 天返抵）" % [
+		batch_id, GameData.get_resource_name(str(b["item"])), int(b["qty"]), int(b["arrive_day"])
+	], {})
+	_refresh_hud()
+	_save_checkpoint()
+	res["message"] = "批次 #%d 已退回原仓库，预计第 %d 天到达！" % [batch_id, int(b["arrive_day"])]
+	return res
+
+
+## Transfers one eligible adult villager from main town to outpost (cap 4, keeping >=2 main adults).
+func transfer_villager_to_outpost(rid: int) -> Dictionary:
+	if outpost_state.is_empty() or not bool(outpost_state.get("exists", false)):
+		return {"ok": false, "reason": "尚未建立分镇"}
+	var o_res: Array = outpost_state.get("residents", [])
+	if o_res.size() >= Outpost.MAX_OUTPOST_POP:
+		return {"ok": false, "reason": "分镇人口已达上限（%d 人）" % Outpost.MAX_OUTPOST_POP}
+	if (_count_in_town_adults() - 1) < Outpost.MIN_MAIN_ADULTS_LEFT:
+		return {"ok": false, "reason": "主镇须保留至少 %d 名成年人" % Outpost.MIN_MAIN_ADULTS_LEFT}
+	var v: Node2D = get_villager_by_resident_id(rid)
+	if not _is_villager_eligible_for_outpost(v):
+		return {"ok": false, "reason": "该镇民不满足派遣条件"}
+	var snap: Dictionary = _detach_villager_to_outpost(v)
+	o_res.append(snap)
+	outpost_state["residents"] = o_res
+	Outpost.append_ledger(outpost_state, total_days_survived, "resident_in", "调派 #%d %s 前往分镇驻守" % [rid, str(snap["name"])], {})
+	_refresh_hud()
+	_save_checkpoint()
+	return {"ok": true, "message": "已将 #%d %s 调往分镇！" % [rid, str(snap["name"])]}
+
+
+## Recalls one resident from outpost back to main town preserving resident_id, XP, traits, gifts_today & family.
+func recall_villager_from_outpost(rid: int) -> Dictionary:
+	if outpost_state.is_empty() or not bool(outpost_state.get("exists", false)):
+		return {"ok": false, "reason": "尚未建立分镇"}
+	if villagers.size() >= get_pop_cap():
+		return {"ok": false, "reason": "主镇人口已满，无法接回驻民"}
+	var o_res: Array = outpost_state.get("residents", [])
+	if o_res.size() <= Outpost.MIN_OUTPOST_POP_LEFT:
+		return {"ok": false, "reason": "分镇须保留至少 %d 名驻民" % Outpost.MIN_OUTPOST_POP_LEFT}
+
+	var found_idx: int = -1
+	var snap: Dictionary = {}
+	for i in range(o_res.size()):
+		if o_res[i] is Dictionary and int((o_res[i] as Dictionary).get("resident_id", 0)) == rid:
+			found_idx = i
+			snap = o_res[i]
+			break
+	if found_idx == -1:
+		return {"ok": false, "reason": "分镇中未找到居民 #%d" % rid}
+
+	o_res.remove_at(found_idx)
+	outpost_state["residents"] = o_res
+	var spawn_pos: Vector2 = get_town_center_pos() + Vector2(randf_range(-36.0, 36.0), randf_range(18.0, 48.0))
+	var vnode: Node2D = _spawn_villager(
+		str(snap.get("name", "")),
+		spawn_pos,
+		str(snap.get("trait_id", "")),
+		int(snap.get("affinity", 0)),
+		rid,
+		str(snap.get("talent_id", "")),
+		snap.get("job_xp", {}),
+		int(snap.get("birth_day", -1))
+	)
+	vnode.gifts_today = clampi(int(snap.get("gifts_today", 0)), 0, 2)
+	if snap.has("appearance_variant"):
+		vnode.appearance_variant = int(snap["appearance_variant"])
+		vnode._refresh_appearance()
+	Outpost.append_ledger(outpost_state, total_days_survived, "resident_out", "接回 #%d %s 返回主镇" % [rid, str(snap.get("name", ""))], {})
+	_refresh_hud()
+	_save_checkpoint()
+	return {"ok": true, "message": "已将 #%d %s 接回主镇！" % [rid, str(snap.get("name", ""))]}
+
+
+func open_outpost_modal() -> void:
+	if outpost_modal == null:
+		return
+	outpost_modal.open()

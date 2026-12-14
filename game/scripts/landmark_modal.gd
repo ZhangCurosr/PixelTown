@@ -242,6 +242,62 @@ func refresh() -> void:
 		row.add_child(btn)
 		actions_vb.add_child(card)
 
+	if ltype == "mine_shaft" and controller.has_method("can_start_cave_run"):
+		var cave_card := PanelContainer.new()
+		UITheme.style_panel(cave_card, "card_inner")
+		var crow := HBoxContainer.new()
+		crow.add_theme_constant_override("separation", 10)
+		cave_card.add_child(crow)
+
+		var cinfo := VBoxContainer.new()
+		cinfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cinfo.add_theme_constant_override("separation", 2)
+		crow.add_child(cinfo)
+
+		var clbl := Label.new()
+		clbl.text = "矿洞地下探险（携 6 格灯油）"
+		clbl.add_theme_font_size_override("font_size", 15)
+		clbl.add_theme_color_override("font_color", Color(0.98, 0.90, 0.56))
+		cinfo.add_child(clbl)
+
+		var cdesc := Label.new()
+		cdesc.text = "耗费 4 面包、4 清水下洞（不动用镇民），沿暗河或浅矿岔路探索可带回铁矿、蓝图与化石藏品。"
+		cdesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		cdesc.add_theme_font_size_override("font_size", 12)
+		cdesc.add_theme_color_override("font_color", Color(0.78, 0.84, 0.90))
+		cinfo.add_child(cdesc)
+
+		var cbtn := Button.new()
+		cbtn.focus_mode = Control.FOCUS_NONE
+		if controller.has_cave_active_or_pending():
+			cbtn.text = "继续探洞"
+			UITheme.style_button(cbtn, "gold")
+			cbtn.pressed.connect(func() -> void:
+				SfxManager.play_sfx("click", 0.04, -3.0)
+				close()
+				controller.open_cave_modal()
+			)
+		else:
+			var cchk: Dictionary = controller.can_start_cave_run(current_landmark_id)
+			var cok: bool = bool(cchk.get("ok", false))
+			cbtn.disabled = not cok
+			cbtn.text = "下洞" if cok else ("下洞（%s）" % str(cchk.get("reason", "")))
+			UITheme.style_button(cbtn, "primary" if cok else "secondary")
+			var cap_lm: String = current_landmark_id
+			cbtn.pressed.connect(func() -> void:
+				var sres: Dictionary = controller.start_cave_run(cap_lm)
+				if bool(sres.get("ok", false)):
+					SfxManager.play_sfx("build", 0.05, -2.0)
+					close()
+					controller.open_cave_modal()
+				else:
+					SfxManager.play_sfx("click", 0.04, -3.0)
+					feedback_lbl.text = str(sres.get("reason", "无法下洞"))
+					refresh()
+			)
+		crow.add_child(cbtn)
+		actions_vb.add_child(cave_card)
+
 
 func _on_action_pressed(action_id: String) -> void:
 	if _resolving or controller == null or current_landmark_id.is_empty():

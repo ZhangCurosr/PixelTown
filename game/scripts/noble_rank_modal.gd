@@ -16,6 +16,17 @@ var policy_confirm_lbl: Label
 var policy_columns_hb: HBoxContainer
 var policy_feedback_lbl: Label
 
+var terr_info_lbl: Label
+var terr_quote_lbl: Label
+var terr_name_edit: LineEdit
+var terr_route_opt: OptionButton
+var terr_pick1_opt: OptionButton
+var terr_pick2_opt: OptionButton
+var terr_action_btn: Button
+var terr_open_btn: Button
+var terr_feedback_lbl: Label
+var _last_terr_sig: String = ""
+
 var current_rank_title_lbl: Label
 var current_rank_desc_lbl: Label
 var prestige_total_lbl: Label
@@ -102,7 +113,7 @@ func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> voi
 
 	var tab_row := HBoxContainer.new()
 	tab_row.add_theme_constant_override("separation", 8)
-	var tab_names := ["领地爵位", "城镇方向"]
+	var tab_names := ["领地爵位", "城镇方向", "领地"]
 	for idx in range(tab_names.size()):
 		var tbtn := Button.new()
 		tbtn.text = tab_names[idx]
@@ -134,6 +145,12 @@ func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> voi
 	policy_tab.visible = false
 	stack.add_child(policy_tab)
 	tab_containers.append(policy_tab)
+
+	var terr_tab := _build_territory_tab()
+	terr_tab.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	terr_tab.visible = false
+	stack.add_child(terr_tab)
+	tab_containers.append(terr_tab)
 
 	# Left Column: Current Rank + Promotion Progress
 	var left_vb := VBoxContainer.new()
@@ -291,14 +308,18 @@ func open(tab_idx: int = 0) -> void:
 	if modal_root == null:
 		return
 	_pending_switch_route = ""
+	_last_terr_sig = ""
 	if policy_feedback_lbl != null:
 		policy_feedback_lbl.text = ""
+	if terr_feedback_lbl != null:
+		terr_feedback_lbl.text = ""
 	modal_root.visible = true
 	switch_tab(tab_idx)
 
 
 func switch_tab(idx: int) -> void:
 	_pending_switch_route = ""
+	_last_terr_sig = ""
 	active_tab = clampi(idx, 0, tab_containers.size() - 1)
 	for i in range(tab_containers.size()):
 		tab_containers[i].visible = (i == active_tab)
@@ -314,6 +335,12 @@ func close() -> void:
 
 func refresh() -> void:
 	if controller == null or modal_root == null or not modal_root.visible:
+		return
+	if active_tab == 1:
+		_refresh_policy_tab()
+		return
+	if active_tab == 2:
+		_refresh_territory_tab()
 		return
 
 	var cur_idx: int = int(controller.noble_rank_index)
@@ -664,6 +691,164 @@ func _refresh_policy_tab() -> void:
 		cvb.add_child(p_btn)
 
 		policy_columns_hb.add_child(col)
+
+
+func _build_territory_tab() -> Control:
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+
+	var top_p := PanelContainer.new()
+	UITheme.style_panel(top_p, "card")
+	var tvb := VBoxContainer.new()
+	tvb.add_theme_constant_override("separation", 5)
+	top_p.add_child(tvb)
+
+	terr_info_lbl = Label.new()
+	terr_info_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	terr_info_lbl.add_theme_font_size_override("font_size", 13)
+	terr_info_lbl.add_theme_color_override("font_color", Color(0.88, 0.94, 0.88))
+	tvb.add_child(terr_info_lbl)
+
+	terr_quote_lbl = Label.new()
+	terr_quote_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	terr_quote_lbl.add_theme_font_size_override("font_size", 12)
+	terr_quote_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.52))
+	tvb.add_child(terr_quote_lbl)
+	vb.add_child(top_p)
+
+	var form_p := PanelContainer.new()
+	UITheme.style_panel(form_p, "card")
+	var fvb := VBoxContainer.new()
+	fvb.add_theme_constant_override("separation", 8)
+	form_p.add_child(fvb)
+
+	var row1 := HBoxContainer.new()
+	row1.add_theme_constant_override("separation", 10)
+	var nl := Label.new()
+	nl.text = "分镇名称（1~10字）："
+	row1.add_child(nl)
+	terr_name_edit = LineEdit.new()
+	terr_name_edit.text = "新垦分镇"
+	terr_name_edit.custom_minimum_size = Vector2(200, 0)
+	row1.add_child(terr_name_edit)
+
+	var rl := Label.new()
+	rl.text = "分镇类型："
+	row1.add_child(rl)
+	terr_route_opt = OptionButton.new()
+	terr_route_opt.add_item("农庄分镇（产 3 小麦/人日）")
+	terr_route_opt.set_item_metadata(0, "farm_outpost")
+	terr_route_opt.add_item("矿镇分镇（产 2 铁矿/人日）")
+	terr_route_opt.set_item_metadata(1, "mine_outpost")
+	terr_route_opt.focus_mode = Control.FOCUS_NONE
+	row1.add_child(terr_route_opt)
+	fvb.add_child(row1)
+
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 10)
+	var pl := Label.new()
+	pl.text = "指派拓荒镇民（2名）："
+	row2.add_child(pl)
+	terr_pick1_opt = OptionButton.new()
+	terr_pick1_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	terr_pick1_opt.focus_mode = Control.FOCUS_NONE
+	row2.add_child(terr_pick1_opt)
+	terr_pick2_opt = OptionButton.new()
+	terr_pick2_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	terr_pick2_opt.focus_mode = Control.FOCUS_NONE
+	row2.add_child(terr_pick2_opt)
+	fvb.add_child(row2)
+
+	var row3 := HBoxContainer.new()
+	row3.add_theme_constant_override("separation", 10)
+	terr_action_btn = Button.new()
+	terr_action_btn.text = "成立第一座分镇"
+	terr_action_btn.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(terr_action_btn, "gold")
+	terr_action_btn.pressed.connect(_on_found_outpost_pressed)
+	row3.add_child(terr_action_btn)
+
+	terr_open_btn = Button.new()
+	terr_open_btn.text = "打开分镇管理总览"
+	terr_open_btn.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(terr_open_btn, "primary")
+	terr_open_btn.pressed.connect(func() -> void:
+		close()
+		controller.open_outpost_modal()
+	)
+	row3.add_child(terr_open_btn)
+	fvb.add_child(row3)
+	vb.add_child(form_p)
+
+	terr_feedback_lbl = Label.new()
+	terr_feedback_lbl.text = ""
+	terr_feedback_lbl.add_theme_font_size_override("font_size", 12)
+	terr_feedback_lbl.add_theme_color_override("font_color", Color(0.68, 0.96, 0.72))
+	vb.add_child(terr_feedback_lbl)
+	return vb
+
+
+func _refresh_territory_tab() -> void:
+	if terr_info_lbl == null or controller == null:
+		return
+	var os: Dictionary = controller.outpost_state if controller.outpost_state is Dictionary else Outpost.make_default_state()
+	var sig: String = "%d|%d|%s|%s" % [int(controller.noble_rank_index), controller.villagers.size(), JSON.stringify(controller.resources), JSON.stringify(os)]
+	if sig == _last_terr_sig:
+		return
+	_last_terr_sig = sig
+
+	var pstate: Dictionary = controller.policy_state if controller.policy_state is Dictionary else {}
+	var pol_id: String = str(pstate.get("route_id", ""))
+	var pol_name: String = str((TownPolicy.ROUTES.get(pol_id, {}) as Dictionary).get("name", "未选定"))
+	var mets: Array[Dictionary] = controller.get_diplomacy_met_factions()
+	var met_names: PackedStringArray = []
+	for m in mets:
+		met_names.append(str(m.get("short_name", "")))
+	var met_str: String = "、".join(met_names) if not met_names.is_empty() else "尚无"
+	terr_info_lbl.text = "09 城镇方向：%s ｜ 13 已结识邻邦：%s" % [pol_name, met_str]
+
+	var exists: bool = bool(os.get("exists", false))
+	if exists:
+		terr_quote_lbl.text = "已建立分镇【%s】（%s · 驻民 %d/%d）。点击下方按钮管理库存、运输与调人。" % [
+			str(os["name"]),
+			str((Outpost.ROUTES.get(str(os.get("route", "farm_outpost")), {}) as Dictionary).get("name", "")),
+			(os.get("residents", []) as Array).size(),
+			Outpost.MAX_OUTPOST_POP,
+		]
+		terr_action_btn.disabled = true
+		terr_open_btn.visible = true
+	else:
+		var q: Dictionary = controller.get_outpost_founding_quote()
+		var ok: bool = bool(q.get("ok", false))
+		var status_line: String = "条件已齐备，可立即派遣 2 名独立成年镇民开建分镇。" if ok else ("尚未满足：" + "；".join(q.get("reasons", [])))
+		terr_quote_lbl.text = "尚无分镇｜建镇报价：消耗 30 木材、20 石料，另调拨 20 小麦、20 清水（保留主镇≥2名成年人）\n%s" % status_line
+		terr_open_btn.visible = false
+		terr_action_btn.disabled = not ok
+
+	terr_pick1_opt.clear()
+	terr_pick2_opt.clear()
+	var elig: Array[Node2D] = controller.get_eligible_outpost_transfer_villagers()
+	for v in elig:
+		var txt: String = "#%d %s" % [int(v.resident_id), str(v.villager_name)]
+		terr_pick1_opt.add_item(txt)
+		terr_pick1_opt.set_item_metadata(terr_pick1_opt.get_item_count() - 1, int(v.resident_id))
+		terr_pick2_opt.add_item(txt)
+		terr_pick2_opt.set_item_metadata(terr_pick2_opt.get_item_count() - 1, int(v.resident_id))
+	if terr_pick2_opt.get_item_count() >= 2:
+		terr_pick2_opt.select(1)
+
+
+func _on_found_outpost_pressed() -> void:
+	if controller == null or terr_pick1_opt.selected < 0 or terr_pick2_opt.selected < 0:
+		return
+	var r1: int = int(terr_pick1_opt.get_item_metadata(terr_pick1_opt.selected))
+	var r2: int = int(terr_pick2_opt.get_item_metadata(terr_pick2_opt.selected))
+	var route_id: String = str(terr_route_opt.get_item_metadata(terr_route_opt.selected))
+	var oname: String = terr_name_edit.text.strip_edges()
+	var res: Dictionary = controller.found_outpost(oname, route_id, [r1, r2])
+	terr_feedback_lbl.text = str(res.get("message", res.get("reason", "")))
+	_last_terr_sig = ""
+	refresh()
 
 
 func _show_policy_feedback(res: Dictionary) -> void:

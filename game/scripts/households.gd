@@ -45,17 +45,68 @@ static func make_default_state() -> Dictionary:
 	}
 
 
-## Sanitizes loaded extensions.families dictionary while ensuring structural defaults.
+## Sanitizes loaded extensions.families dictionary while ensuring structural defaults and int-typed IDs after JSON roundtrips.
 static func sanitize_state(raw: Dictionary) -> Dictionary:
 	var out: Dictionary = make_default_state()
 	out["last_dinner_day"] = maxi(0, int(raw.get("last_dinner_day", 0)))
-	for k in [
-		"bonds", "partners", "partner_days", "had_child_pairs",
-		"asked_partner_pairs", "asked_child_pairs", "parents", "children",
-		"birth_days", "adult_logged", "grief_until", "names", "memories"
-	]:
+	for k in ["asked_partner_pairs", "asked_child_pairs", "had_child_pairs", "adult_logged"]:
 		if raw.get(k) is Dictionary:
-			out[k] = (raw[k] as Dictionary).duplicate(true)
+			var d_b: Dictionary = {}
+			for dk in (raw[k] as Dictionary).keys():
+				d_b[str(dk)] = bool((raw[k] as Dictionary)[dk])
+			out[k] = d_b
+	for k in ["partners", "partner_days", "birth_days", "grief_until"]:
+		if raw.get(k) is Dictionary:
+			var d_i: Dictionary = {}
+			for dk in (raw[k] as Dictionary).keys():
+				d_i[str(dk)] = int((raw[k] as Dictionary)[dk])
+			out[k] = d_i
+	if raw.get("names") is Dictionary:
+		var d_s: Dictionary = {}
+		for dk in (raw["names"] as Dictionary).keys():
+			d_s[str(dk)] = str((raw["names"] as Dictionary)[dk])
+		out["names"] = d_s
+	for k in ["parents", "children"]:
+		if raw.get(k) is Dictionary:
+			var d_a: Dictionary = {}
+			for dk in (raw[k] as Dictionary).keys():
+				var arr: Variant = (raw[k] as Dictionary)[dk]
+				if arr is Array:
+					var clean_arr: Array[int] = []
+					for elem in arr:
+						var eid: int = int(elem)
+						if eid > 0 and not clean_arr.has(eid):
+							clean_arr.append(eid)
+					d_a[str(dk)] = clean_arr
+			out[k] = d_a
+	if raw.get("bonds") is Dictionary:
+		var d_bd: Dictionary = {}
+		for pk in (raw["bonds"] as Dictionary).keys():
+			var rec: Variant = (raw["bonds"] as Dictionary)[pk]
+			if rec is Dictionary:
+				d_bd[str(pk)] = {
+					"score": clampi(int((rec as Dictionary).get("score", 0)), 0, MAX_BOND_SCORE),
+					"last_day": maxi(0, int((rec as Dictionary).get("last_day", 0))),
+				}
+		out["bonds"] = d_bd
+	if raw.get("memories") is Dictionary:
+		var d_mem: Dictionary = {}
+		for rk in (raw["memories"] as Dictionary).keys():
+			var mlist: Variant = (raw["memories"] as Dictionary)[rk]
+			if mlist is Array:
+				var clean_m: Array = []
+				for item in mlist:
+					if item is Dictionary:
+						clean_m.append({
+							"day": maxi(1, int((item as Dictionary).get("day", 1))),
+							"type": str((item as Dictionary).get("type", "")),
+							"other_rid": int((item as Dictionary).get("other_rid", 0)),
+							"other_name": str((item as Dictionary).get("other_name", "")),
+						})
+				while clean_m.size() > MEMORY_CAP:
+					clean_m.remove_at(0)
+				d_mem[str(rk)] = clean_m
+		out["memories"] = d_mem
 	return out
 
 
