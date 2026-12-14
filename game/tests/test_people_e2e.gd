@@ -580,8 +580,8 @@ func _run_arch18_population_tests(packed: PackedScene) -> void:
 		rel_v1.hunger = 95.0
 		rel_v1.thirst = 95.0
 		rel_v1.energy = 95.0
-		rel_v1._process(0.1)
-		rel_v1._process(0.1)
+		rel_v1._process(0.25)
+		rel_v1._process(0.25)
 		_assert_eq("ARCH18_offscreen_delivered_once_24", int(c_rel.resources["wood"]), 24)
 		_assert_eq("ARCH18_carry_cleared_after_delivery", int(rel_v1.carry_amount), 0)
 	_assert_eq("ARCH18_kinship_partner_2_kept", Households.get_partner_rid(c_rel.family_state, 1), 2)
@@ -630,9 +630,9 @@ func _run_arch25_lod_tests(packed: PackedScene) -> void:
 	v1.hunger = 90.0
 	v1.thirst = 90.0
 	v1.energy = 90.0
-	c_base.resources["wood"] = 15
 	c_base.noble_rank_index = 2
 	Diplomacy.mark_met(c_base.diplomacy_state, "ridge", 1, false)
+	c_base.resources["wood"] = 45
 	c_base.resources["stone"] = 100
 	c_base.resources["food"] = 100
 	c_base.resources["water"] = 100
@@ -641,6 +641,7 @@ func _run_arch25_lod_tests(packed: PackedScene) -> void:
 	c_base._spawn_villager("镇守戊", c_base.get_town_center_pos())
 	c_base._spawn_villager("镇守己", c_base.get_town_center_pos())
 	c_base.found_outpost("南境分镇", "farm_outpost", [r3_id, r4_id])
+	c_base.resources["wood"] = 15
 	var l3_recs: Array[Dictionary] = OutpostOps.get_outpost_handoff_records(c_base)
 	_assert_eq("ARCH25_L3_outpost_handoffs_2", l3_recs.size(), 2)
 	if not l3_recs.is_empty():
