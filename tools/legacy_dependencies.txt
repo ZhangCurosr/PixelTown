@@ -1,0 +1,778 @@
+DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/game_data.gd : if not GameData.is_crop_suited_for_season(cid, scene.season_index):
+DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/game_data.gd : var cid: String = str(b.get("crop_id", GameData.get_default_crop_for_season(scene.season_index)))
+DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/game_data.gd : var rank_def: Dictionary = GameData.get_noble_rank_def(scene.noble_rank_index)
+DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : conflicts.append("#%d %s 将离开原指定【%s】" % [rid, str(v.villager_name), ProfessionRules.get_job_display_name(pbtype)])
+DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : if not ProfessionRules.is_tracked_job(btype):
+DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : if not ProfessionRules.is_tracked_job(btype):
+DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : info["talent_bonus"] = ProfessionRules.get_talent_bonus(talent, btype) if worker != null else 0.0
+DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : info["talent_name"] = str(ProfessionRules.get_talent_def(talent).get("name", "无")) if worker != null else ""
+DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : var mastery: Dictionary = ProfessionRules.get_mastery_info(info["batches"]) if worker != null else {}
+DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : var minfo: Dictionary = ProfessionRules.get_mastery_info(int(v.job_xp.get(btype, 0)))
+DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : var tdef: Dictionary = ProfessionRules.get_talent_def(str(v.talent_id))
+DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : var worker_mult: float = ProfessionRules.compute_worker_speed_mult(tid, btype, batches) if on_duty else 1.0
+DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/ui_theme.gd : UITheme.style_button(btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/building_index.gd -> scripts/villager_appearance.gd : for btype in VillagerAppearance.JOB_ASSIGN_PRIORITY:
+DEP-04(module-bridge) | scripts/controller/building_index.gd -> scripts/villager_appearance.gd : for btype in VillagerAppearance.JOB_ASSIGN_PRIORITY:
+DEP-04(module-bridge) | scripts/controller/calendar.gd -> scripts/game_data.gd : var diff_r: float = float(GameData.get_difficulty_cfg()["raid_mult"])
+DEP-04(module-bridge) | scripts/controller/calendar.gd -> scripts/game_data.gd : var sdata: Dictionary = GameData.SEASONS[scene.season_index]
+DEP-04(module-bridge) | scripts/controller/calendar.gd -> scripts/game_data.gd : var target_s_tint: Color = GameData.SEASONS[scene.season_index]["tint"]
+DEP-04(module-bridge) | scripts/controller/calendar.gd -> scripts/game_data.gd : var vname := GameData.VILLAGER_NAMES[(scene.villagers.size() + scene.villagers_lost) % GameData.VILLAGER_NAMES.size()]
+DEP-04(module-bridge) | scripts/controller/calendar.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("celebrate")
+DEP-04(module-bridge) | scripts/controller/cave.gd -> scripts/cave_run.gd : if not scene._consume_resources(CaveRun.ENTRY_COST):
+DEP-04(module-bridge) | scripts/controller/cave.gd -> scripts/cave_run.gd : return CaveRun.can_start_run(scene.cave_state, landmark_id, lm, scene.total_days_survived, scene.resources)
+DEP-04(module-bridge) | scripts/controller/cave.gd -> scripts/cave_run.gd : scene.cave_state = CaveRun.make_default_state()
+DEP-04(module-bridge) | scripts/controller/cave.gd -> scripts/cave_run.gd : scene.cave_state = CaveRun.make_default_state()
+DEP-04(module-bridge) | scripts/controller/cave.gd -> scripts/cave_run.gd : scene.cave_state = CaveRun.make_default_state()
+DEP-04(module-bridge) | scripts/controller/cave.gd -> scripts/cave_run.gd : scene.cave_state = CaveRun.sanitize_state(exts["cave"] as Dictionary)
+DEP-04(module-bridge) | scripts/controller/cave.gd -> scripts/cave_run.gd : var chk: Dictionary = CaveRun.can_claim_pending(scene.cave_state, scene.resources, scene.resource_cap)
+DEP-04(module-bridge) | scripts/controller/cave.gd -> scripts/cave_run.gd : var nname: String = str((CaveRun.NODES[target_node_id] as Dictionary)["name"])
+DEP-04(module-bridge) | scripts/controller/cave.gd -> scripts/cave_run.gd : var res: Dictionary = CaveRun.begin_run(scene.cave_state, landmark_id, scene.total_days_survived)
+DEP-04(module-bridge) | scripts/controller/cave.gd -> scripts/cave_run.gd : var res: Dictionary = CaveRun.retreat_now(scene.cave_state)
+DEP-04(module-bridge) | scripts/controller/cave.gd -> scripts/cave_run.gd : var res: Dictionary = CaveRun.step_to(scene.cave_state, target_node_id)
+DEP-04(module-bridge) | scripts/controller/chunks.gd -> scripts/game_data.gd : var cs := GameData.CHUNK_SIZE
+DEP-04(module-bridge) | scripts/controller/commissions.gd -> scripts/game_data.gd : for cid in GameData.SEASONAL_CROP_ORDER:
+DEP-04(module-bridge) | scripts/controller/commissions.gd -> scripts/game_data.gd : if GameData.is_crop_suited_for_season(cid, scene.season_index):
+DEP-04(module-bridge) | scripts/controller/commissions.gd -> scripts/game_data.gd : scene.show_alert("委托所需【%s】数量不足！" % GameData.get_item_name(req_item), Color(1.0, 0.55, 0.35), 2.5)
+DEP-04(module-bridge) | scripts/controller/commissions.gd -> scripts/game_data.gd : scene.show_alert("挚友回礼：【%s】(♥%d) 悄悄送来了 2 份【%s】！" % [str(v.villager_name), blv, GameData.get_item_name(scrop)], Color(1.0, 0.78, 0.88), 4.5)
+DEP-04(module-bridge) | scripts/controller/commissions.gd -> scripts/game_data.gd : var desc := "「最近正在筹备%s储备，能否帮忙筹集 %d 份%s？定有重谢！」" % [str(GameData.SEASONS[scene.season_index]["name"]), req_amt, iname]
+DEP-04(module-bridge) | scripts/controller/commissions.gd -> scripts/game_data.gd : var iname := GameData.get_item_name(req_item)
+DEP-04(module-bridge) | scripts/controller/commissions.gd -> scripts/game_data.gd : var is_crop := GameData.SEASONAL_CROPS.has(req_item)
+DEP-04(module-bridge) | scripts/controller/commissions.gd -> scripts/game_data.gd : var rew_gold := req_amt * (int(GameData.SEASONAL_CROPS[req_item]["sell_gold"]) + 4) if is_crop else (26 + req_amt * 5)
+DEP-04(module-bridge) | scripts/controller/commissions.gd -> scripts/game_data.gd : var scrop := GameData.get_default_crop_for_season(scene.season_index)
+DEP-04(module-bridge) | scripts/controller/commissions.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("celebrate", 0.05, -2.0)
+DEP-04(module-bridge) | scripts/controller/commissions.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -2.0)
+DEP-04(module-bridge) | scripts/controller/commissions.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/construction.gd -> scripts/building_visuals.gd : BuildingVisuals.apply_sprite_to_node(spr, btype, init_level, scene._bld_tex_cache)
+DEP-04(module-bridge) | scripts/controller/construction.gd -> scripts/game_data.gd : var bdef: Dictionary = GameData.BUILDINGS.get(btype, {})
+DEP-04(module-bridge) | scripts/controller/construction.gd -> scripts/game_data.gd : var cname := GameData.get_item_name(init_crop_id)
+DEP-04(module-bridge) | scripts/controller/construction.gd -> scripts/game_data.gd : var ctex: Texture2D = GameData.get_item_icon(init_crop_id)
+DEP-04(module-bridge) | scripts/controller/construction.gd -> scripts/game_data.gd : var init_crop_id := GameData.get_default_crop_for_season(scene.season_index)
+DEP-04(module-bridge) | scripts/controller/construction.gd -> scripts/game_data.gd : var rank_def: Dictionary = GameData.get_noble_rank_def(scene.noble_rank_index)
+DEP-04(module-bridge) | scripts/controller/construction.gd -> scripts/game_data.gd : var rank_def: Dictionary = GameData.get_noble_rank_def(scene.noble_rank_index)
+DEP-04(module-bridge) | scripts/controller/construction.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("build")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ai_settings_modal.gd : scene.ai_settings_modal = AiSettingsModal.new()
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/game_data.gd : GameData.HERO_NAME,
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/game_data.gd : GameData.pending_load_save = false
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/game_data.gd : GameData.pending_load_save = false
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/game_data.gd : for exp_def in GameData.EXPEDITIONS:
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_button(ai_set_btn, "compact")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_button(close_btn, "compact_danger")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_button(go_btn, "primary")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_button(menu_btn, "wood")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_button(ok_btn, "primary")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_button(restart_btn, "wood")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_button(resume_btn, "primary")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_button(retry_btn, "primary")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_button(save_btn, "gold")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_button(title_btn, "danger")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_panel(body_card, "card")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_panel(card, "alert")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_panel(card, "modal")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_panel(card, "modal")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_panel(card, "modal")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_panel(exp_hero_pill, "pill")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_panel(row_panel, "card")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_panel(stats_card, "card")
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_title_label(title, 22, Color(1.0, 0.92, 0.48), 3)
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_title_label(title, 22, Color(1.0, 0.92, 0.48), 3)
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_title_label(title, 24, Color(1.0, 0.92, 0.48), 4)
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : UITheme.style_title_label(title, 30, Color(1.0, 0.42, 0.34), 4)
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : vb.add_child(UITheme.make_divider())
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : vb.add_child(UITheme.make_divider())
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : vb.add_child(UITheme.make_divider())
+DEP-04(module-bridge) | scripts/controller/dialogs.gd -> scripts/ui_theme.gd : vb.add_child(UITheme.make_divider())
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : "detail": "协议 #%d 已完成全部 %d 次交割并归档" % [tid, Diplomacy.TREATY_DURATION_DAYS],
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : "rel_delta": Diplomacy.AID_REL_GAIN,
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : Diplomacy.append_history(scene.diplomacy_state, faction_id, {
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : Diplomacy.append_history(scene.diplomacy_state, fid, {
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : Diplomacy.append_history(scene.diplomacy_state, fid, {
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : Diplomacy.mark_met(scene.diplomacy_state, dfid, scene.total_days_survived, false)
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : if cur_day < start_d or runs >= Diplomacy.TREATY_DURATION_DAYS:
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : if int(active["total_runs"]) >= Diplomacy.TREATY_DURATION_DAYS:
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : if not Diplomacy.FACTIONS.has(fid):
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : if not Diplomacy.FACTIONS.has(fid):
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : rel_delta = Diplomacy.TREATY_SHORTAGE_REL
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : rel_delta = Diplomacy.TREATY_SUCCESS_REL
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : return Diplomacy.get_met_factions(scene.diplomacy_state)
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : return {"ok": true, "relation": new_rel, "message": "已向【%s】援助 %s，关系升至 %d！" % [fname, str((Diplomacy.FACTIONS[faction_id] as Dictionary)["aid_label"]), new_rel]}
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : scene.diplomacy_state = Diplomacy.make_default_state()
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : scene.diplomacy_state = Diplomacy.make_default_state()
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : scene.diplomacy_state = Diplomacy.make_default_state()
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : scene.diplomacy_state = Diplomacy.make_default_state()
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : scene.diplomacy_state = Diplomacy.make_default_state()
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : scene.diplomacy_state = Diplomacy.sanitize_state(exts["diplomacy"] as Dictionary)
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : var chk: Dictionary = Diplomacy.check_aid(scene.diplomacy_state, faction_id, scene.total_days_survived, scene.resources)
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : var dfid: String = Diplomacy.get_faction_for_landmark(str(lm.get("type", "")))
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : var ev_id: String = str((Diplomacy.FACTIONS[fid] as Dictionary)["event_id"])
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : var fdef: Dictionary = Diplomacy.FACTIONS[faction_id]
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : var fdef: Dictionary = Diplomacy.FACTIONS[fid]
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : var fname: String = str((Diplomacy.FACTIONS[faction_id] as Dictionary)["name"])
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : var fname: String = str((Diplomacy.FACTIONS[faction_id] as Dictionary)["name"])
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : var new_rel: int = Diplomacy.adjust_relation(scene.diplomacy_state, faction_id, Diplomacy.AID_REL_GAIN)
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : var new_rel: int = Diplomacy.adjust_relation(scene.diplomacy_state, fid, rel_delta)
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/diplomacy.gd : var res: Dictionary = Diplomacy.sign_treaty(scene.diplomacy_state, faction_id, scene.total_days_survived)
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/game_data.gd : GameData.get_resource_name(gkey), prev_g, after_g,
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/game_data.gd : GameData.get_resource_name(tkey), prev_t, after_t,
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/game_data.gd : summary_txt = "协议#%d 仓库已满暂停（%s %d/%d，双方不动）" % [tid, GameData.get_resource_name(tkey), prev_t, scene.resource_cap]
+DEP-04(module-bridge) | scripts/controller/diplomacy.gd -> scripts/game_data.gd : summary_txt = "协议#%d 缺货违约（%s %d/%d→不变）" % [tid, GameData.get_resource_name(gkey), prev_g, gneed]
+DEP-04(module-bridge) | scripts/controller/director.gd -> scripts/event_director.gd : if last_reg > 0 and (scene.total_days_survived - last_reg) < EventDirector.REGULAR_COOLDOWN_DAYS:
+DEP-04(module-bridge) | scripts/controller/director.gd -> scripts/event_director.gd : scene.director_state = EventDirector.make_default_state(scene.villagers_lost, scene.total_days_survived)
+DEP-04(module-bridge) | scripts/controller/director.gd -> scripts/event_director.gd : scene.director_state = EventDirector.sanitize_state(exts["director"] as Dictionary, scene.villagers_lost, scene.total_days_survived)
+DEP-04(module-bridge) | scripts/controller/director.gd -> scripts/festivals.gd : "is_festival_day": scene.day_in_season == Festivals.CELEBRATION_DAY,
+DEP-04(module-bridge) | scripts/controller/director.gd -> scripts/haul_route.gd : var route: Array[Vector2i] = HaulRoute.find_route(scene, start_cell, pcell)
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/game_data.gd : var bname := str(GameData.BUILDINGS[b["type"]]["name"])
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/game_data.gd : var bname := str(GameData.BUILDINGS[b["type"]]["name"])
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/game_data.gd : var diff_d: float = float(GameData.get_difficulty_cfg()["disaster_mult"])
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/game_data.gd : var diff_r: float = float(GameData.get_difficulty_cfg()["raid_mult"])
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/game_data.gd : var diff_r: float = float(GameData.get_difficulty_cfg()["raid_mult"])
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/game_data.gd : var edef: Dictionary = GameData.ENEMY_DEFS.get(enemy.species, GameData.ENEMY_DEFS["boar"])
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/game_data.gd : var edef: Dictionary = GameData.ENEMY_DEFS.get(sp, {})
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/game_data.gd : var fire_risk: float = float(GameData.SEASONS[scene.season_index]["fire_risk"])
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/game_data.gd : var is_casual := GameData.selected_difficulty == 0
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/game_data.gd : var is_hard := GameData.selected_difficulty >= 2
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/game_data.gd : var sname: String = str(GameData.SEASONS[scene.season_index]["name"])
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("alarm")
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("alarm")
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("alarm")
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("alarm")
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("celebrate")
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("demolish")
+DEP-04(module-bridge) | scripts/controller/encounters.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("splash")
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/diplomacy.gd : var achk: Dictionary = Diplomacy.check_aid(scene.diplomacy_state, dfid_pre, scene.total_days_survived, scene.resources)
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/event_director.gd : EventDirector.record_enqueued(scene.director_state, "travelers", cur_day, {"reason": "第 2 天固定来信"})
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/event_director.gd : EventDirector.record_enqueued(scene.director_state, ev_id, cur_day, eval_res)
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/event_director.gd : EventDirector.record_skipped(scene.director_state, cur_day, eval_res)
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/event_director.gd : EventDirector.record_skipped(scene.director_state, cur_day, eval_res)
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/event_director.gd : EventDirector.record_skipped(scene.director_state, cur_day, eval_res)
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/event_director.gd : EventDirector.update_daily_loss_window(scene.director_state, cur_day, scene.villagers_lost)
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/event_director.gd : scene.director_state = EventDirector.make_default_state(scene.villagers_lost, cur_day)
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/event_director.gd : scene.director_state = EventDirector.make_default_state(scene.villagers_lost, cur_day)
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/event_director.gd : var eval_res: Dictionary = EventDirector.evaluate_daily(scene.director_state, snap)
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/town_events.gd : if item is Dictionary and TownEvents.EVENTS.has(str(item.get("event_id", ""))):
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/town_events.gd : if item is Dictionary and TownEvents.EVENTS.has(str(item.get("event_id", ""))):
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/town_events.gd : if not TownEvents.EVENTS.has(event_id):
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/town_events.gd : if not TownEvents.EVENTS.has(event_id):
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/town_events.gd : return TownEvents.pick_random_event_id(scene.world_seed, day)
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/town_events.gd : var ev_def: Dictionary = TownEvents.get_event(event_id)
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/town_events.gd : var opt_def: Dictionary = TownEvents.get_option(event_id, option_id)
+DEP-04(module-bridge) | scripts/controller/events.gd -> scripts/town_events.gd : var prev: Dictionary = TownEvents.preview(event_id, option_id, snap)
+DEP-04(module-bridge) | scripts/controller/expedition.gd -> scripts/game_data.gd : reward_parts.append("+%d%s" % [amt, GameData.get_resource_name(k)])
+DEP-04(module-bridge) | scripts/controller/expedition.gd -> scripts/game_data.gd : scene.show_alert("探险小队在队长「%s」(Lv.%d)指挥下前往【%s】！预计 %d 秒后凯旋（成功率 %d%%）。" % [GameData.HERO_NAME, scene.hero_level, exp_def["name"], int(ceil(eff_dur)), int(round(eff_sr * 100.0))], Color(0.45, 0.9, 1.0), 5.0)
+DEP-04(module-bridge) | scripts/controller/expedition.gd -> scripts/game_data.gd : var vname := GameData.VILLAGER_NAMES[(scene.villagers.size() + scene.villagers_lost) % GameData.VILLAGER_NAMES.size()]
+DEP-04(module-bridge) | scripts/controller/expedition.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("celebrate")
+DEP-04(module-bridge) | scripts/controller/expedition.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("celebrate", 0.05, -2.0)
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/game_data.gd : for n_v in GameData.VILLAGER_NAMES:
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : Households.append_memory(scene.family_state, rid, day_num, kind, other_rid, other_name)
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : grief_until[str(partner_rid)] = scene.total_days_survived + Households.GRIEF_DAYS
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : if Households.get_partner_rid(scene.family_state, ra) != rb:
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : if int(pdays2.get(pk, 0)) < Households.CHILD_PARTNER_WAIT_DAYS:
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : if not (rec is Dictionary) or int((rec as Dictionary).get("score", 0)) < Households.PARTNER_THRESHOLD:
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : if old_score < Households.FRIEND_THRESHOLD and new_score >= Households.FRIEND_THRESHOLD:
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : if v.birth_day >= 0 and (cur_day - int(v.birth_day)) >= Households.CHILD_ADULT_DAYS and not bool(adult_logged.get(rk, false)):
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : return Households.can_pair_up(scene.family_state, ra, rb, _build_family_residents_map(scene), scene.total_days_survived, scene._count_buildings("house") >= 1)
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : scene.family_state = Households.make_default_state()
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : scene.family_state = Households.make_default_state()
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : scene.family_state = Households.make_default_state()
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : scene.family_state = Households.sanitize_state(exts["families"] as Dictionary)
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : v.entertainment_need = maxf(0.0, float(v.entertainment_need) - Households.GRIEF_ENTERTAINMENT_PENALTY)
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : var inherited_talent: String = Households.pick_inherited_talent(child_rid, ra, ta, rb, tb, scene.world_seed)
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : var new_score: int = mini(Households.MAX_BOND_SCORE, old_score + Households.DINNER_BOND_GAIN)
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : var pair: Array[int] = Households.pick_daily_dinner_pair(scene.family_state, res_info, cur_day)
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : var partner_rid: int = Households.get_partner_rid(scene.family_state, rid)
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : var pchk: Dictionary = Households.can_pair_up(scene.family_state, ra, rb, res_map, cur_day, has_house)
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : var pk: String = Households.pair_key(a, b)
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : var pk: String = Households.pair_key(int(payload.get("rid_a", 0)), int(payload.get("rid_b", 0)))
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : var pk: String = Households.pair_key(ra, rb)
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : var pk: String = Households.pair_key(ra, rb)
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : var pk: String = Households.pair_key(ra, rb)
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : var pk: String = Households.pair_key(ra, rb)
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : var pk_p: String = Households.pair_key(ra, rb)
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/households.gd : var summary: String = Households.format_memory_line(scene.family_state, {
+DEP-04(module-bridge) | scripts/controller/families.gd -> scripts/town_events.gd : var ev_def: Dictionary = TownEvents.get_event(event_id)
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/game_data.gd : b["crop_id"] = GameData.get_default_crop_for_season(scene.season_index)
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/game_data.gd : if GameData.SEASONAL_CROPS.has(item_id):
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/game_data.gd : if GameData.SEASONAL_CROPS.has(item_id):
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/game_data.gd : if amount <= 0 or not GameData.SEASONAL_CROPS.has(crop_id):
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/game_data.gd : if not GameData.SEASONAL_CROPS.has(crop_id):
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/game_data.gd : if not scene.buildings.has(bid) or not GameData.SEASONAL_CROPS.has(crop_id):
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/game_data.gd : scene._spawn_floating_text("改种 " + GameData.get_item_name(crop_id), (b["world_pos"] as Vector2) + Vector2(0, -24), Color(0.68, 0.98, 0.72))
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/game_data.gd : scene.show_alert("向商队售出 %d 份【%s】，获得 +%d 金币！" % [qty, GameData.get_item_name(crop_id), price], Color(1.0, 0.90, 0.38), 3.0)
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/game_data.gd : scene.show_alert("库存不足，无法送出【%s】！" % GameData.get_item_name(item_id), Color(1.0, 0.52, 0.35), 2.5)
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/game_data.gd : scene.show_alert("应季换种：%d 座麦田已自动播种本季良种【%s】！" % [switched, GameData.get_item_name(def_crop)], Color(0.62, 0.98, 0.72), 4.5)
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/game_data.gd : var btitle: String = GameData.BOND_TITLES[clampi(blv, 0, GameData.BOND_TITLES.size() - 1)]
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/game_data.gd : var cdef: Dictionary = GameData.SEASONAL_CROPS[crop_id]
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/game_data.gd : var ctex: Texture2D = GameData.get_item_icon(cid)
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/game_data.gd : var def_crop := GameData.get_default_crop_for_season(scene.season_index)
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/game_data.gd : var price := int(GameData.SEASONAL_CROPS[crop_id]["sell_gold"]) * qty
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/game_data.gd : var react: Dictionary = GameData.get_gift_reaction(str(v.trait_id), item_id)
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/game_data.gd : var suited := GameData.is_crop_suited_for_season(cid, scene.season_index)
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("celebrate" if leveled else "resource", 0.05, -2.0)
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/farming.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("resource", 0.06, -2.0)
+DEP-04(module-bridge) | scripts/controller/festivals.gd -> scripts/festivals.gd : "season_key": str(scene.festival_state.get("season_key", Festivals.make_instance_key(scene.year, scene.season_index))),
+DEP-04(module-bridge) | scripts/controller/festivals.gd -> scripts/festivals.gd : if scene.day_in_season == Festivals.CELEBRATION_DAY:
+DEP-04(module-bridge) | scripts/controller/festivals.gd -> scripts/festivals.gd : if scene.day_in_season >= Festivals.ENDED_START_DAY and str(scene.festival_state.get("result", "")).is_empty():
+DEP-04(module-bridge) | scripts/controller/festivals.gd -> scripts/festivals.gd : scene.festival_state = Festivals.make_season_state(scene.year, scene.season_index, scene.day_in_season)
+DEP-04(module-bridge) | scripts/controller/festivals.gd -> scripts/festivals.gd : scene.festival_state = Festivals.make_season_state(scene.year, scene.season_index, scene.day_in_season)
+DEP-04(module-bridge) | scripts/controller/festivals.gd -> scripts/festivals.gd : scene.festival_state = Festivals.make_season_state(scene.year, scene.season_index, scene.day_in_season, last_settled)
+DEP-04(module-bridge) | scripts/controller/festivals.gd -> scripts/festivals.gd : scene.festival_state = Festivals.make_season_state(scene.year, scene.season_index, scene.day_in_season, prev_settled)
+DEP-04(module-bridge) | scripts/controller/festivals.gd -> scripts/festivals.gd : var chk: Dictionary = Festivals.get_prep_check(scene.season_index, scene.day_in_season, scene.festival_state, scene.resources)
+DEP-04(module-bridge) | scripts/controller/festivals.gd -> scripts/festivals.gd : var cur_key: String = Festivals.make_instance_key(scene.year, scene.season_index)
+DEP-04(module-bridge) | scripts/controller/festivals.gd -> scripts/festivals.gd : var cur_key: String = Festivals.make_instance_key(scene.year, scene.season_index)
+DEP-04(module-bridge) | scripts/controller/festivals.gd -> scripts/festivals.gd : var cur_key: String = Festivals.make_instance_key(scene.year, scene.season_index)
+DEP-04(module-bridge) | scripts/controller/festivals.gd -> scripts/festivals.gd : var fdef: Dictionary = Festivals.get_festival(scene.season_index)
+DEP-04(module-bridge) | scripts/controller/festivals.gd -> scripts/festivals.gd : var fdef: Dictionary = Festivals.get_festival(scene.season_index)
+DEP-04(module-bridge) | scripts/controller/festivals.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("build", 0.05, -2.0)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : if garrison_gain > 0 and scene.garrison_level < GameData.GARRISON_MAX_LEVEL:
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : if hero_gain > 0 and scene.hero_level < GameData.HERO_MAX_LEVEL:
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : if scene.garrison_level >= GameData.GARRISON_MAX_LEVEL:
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : if scene.guard_gear_tier >= GameData.GUARD_GEAR_TIERS.size() - 1:
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : if scene.hero_armor_tier >= GameData.HERO_ARMORS.size() - 1:
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : if scene.hero_level >= GameData.HERO_MAX_LEVEL:
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : if scene.hero_weapon_tier >= GameData.HERO_WEAPONS.size() - 1:
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : next_def = GameData.get_guard_gear_def(scene.guard_gear_tier + 1)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : next_def = GameData.get_guard_gear_def(scene.guard_gear_tier + 1)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : next_def = GameData.get_hero_armor_def(scene.hero_armor_tier + 1)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : next_def = GameData.get_hero_armor_def(scene.hero_armor_tier + 1)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : next_def = GameData.get_hero_weapon_def(scene.hero_weapon_tier + 1)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : next_def = GameData.get_hero_weapon_def(scene.hero_weapon_tier + 1)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : scene.show_alert("边境队长「%s」已康复重返防线！" % GameData.HERO_NAME, Color(0.62, 0.98, 0.72), 4.0)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : scene.show_alert("边境队长「%s」晋升至 Lv.%d！生命、攻击与移速全面提升！" % [GameData.HERO_NAME, scene.hero_level], Color(1.0, 0.92, 0.42), 5.0)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : scene.show_alert("边境队长「%s」重伤撤回营地休整，20 秒后重返战场！" % GameData.HERO_NAME, Color(1.0, 0.58, 0.35), 4.5)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : scene.show_alert("铁匠铺锻造完成！队长「%s」换装【%s】！" % [GameData.HERO_NAME, str(next_def["name"])], Color(0.58, 0.98, 0.68), 5.0)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : scene.show_alert("铁匠铺锻造完成！队长「%s」装备【%s】！" % [GameData.HERO_NAME, str(next_def["name"])], Color(0.65, 0.96, 1.0), 5.0)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : scene.show_alert("队长「%s」吹响战吼号角！10 秒内英雄、全体卫兵与防御塔攻速及伤害 +35%%！" % GameData.HERO_NAME, Color(1.0, 0.92, 0.42), 4.0)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : scene.show_alert("队长「%s」正在营地休整，暂无法释放战技！" % GameData.HERO_NAME, Color(1.0, 0.55, 0.35), 2.5)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : scene.show_alert("队长「%s」正在营地休整，暂无法释放战技！" % GameData.HERO_NAME, Color(1.0, 0.55, 0.35), 2.5)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : var ab: Dictionary = GameData.HERO_ABILITIES["warcry"]
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : var ab: Dictionary = GameData.HERO_ABILITIES["whirlwind"]
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : var adef: Dictionary = GameData.get_hero_armor_def(scene.hero_armor_tier)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : var gdef: Dictionary = GameData.get_guard_gear_def(scene.guard_gear_tier)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : var glv := clampi(scene.garrison_level, 1, GameData.GARRISON_MAX_LEVEL)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : var gneed := GameData.get_garrison_xp_needed(scene.garrison_level)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : var lv := clampi(scene.hero_level, 1, GameData.HERO_MAX_LEVEL)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : var lv := clampi(scene.hero_level, 1, GameData.HERO_MAX_LEVEL)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : var need := GameData.get_hero_xp_needed(scene.hero_level)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : var wdef: Dictionary = GameData.get_hero_weapon_def(scene.hero_weapon_tier)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : while scene.garrison_level < GameData.GARRISON_MAX_LEVEL:
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/game_data.gd : while scene.hero_level < GameData.HERO_MAX_LEVEL:
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("build", 0.14, 1.0)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("celebrate", 0.04, -2.0)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("celebrate", 0.05, -2.0)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("celebrate", 0.06, -1.0)
+DEP-04(module-bridge) | scripts/controller/garrison.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/gathering.gd -> scripts/game_data.gd : var bdef: Dictionary = GameData.BUILDINGS[b["type"]]
+DEP-04(module-bridge) | scripts/controller/gathering.gd -> scripts/game_data.gd : var cr := int(ceil(rad / float(GameData.CHUNK_SIZE * GameData.TILE_SIZE)))
+DEP-04(module-bridge) | scripts/controller/gathering.gd -> scripts/game_data.gd : var cs := GameData.CHUNK_SIZE
+DEP-04(module-bridge) | scripts/controller/gathering.gd -> scripts/haul_route.gd : if not HaulRoute.find_route(scene, start_cell, gcell, 600).is_empty():
+DEP-04(module-bridge) | scripts/controller/hazards.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("arrow", 0.06, -1.0)
+DEP-04(module-bridge) | scripts/controller/hazards.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("arrow", 0.12, -3.0)
+DEP-04(module-bridge) | scripts/controller/hazards.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("demolish", 0.12, -8.0)
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/game_data.gd : elif not scene.selected_build_id.is_empty() and GameData.BUILDINGS.has(scene.selected_build_id):
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/game_data.gd : for cat in GameData.CATEGORIES:
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/game_data.gd : icon.texture = GameData.get_resource_icon(rkey)
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/game_data.gd : nlbl.text = GameData.get_resource_name(rkey)
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/game_data.gd : rbox.tooltip_text = GameData.get_resource_name(rkey)
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/game_data.gd : scene.tax_rate_index = (scene.tax_rate_index + 1) % GameData.TAX_RATES.size()
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/game_data.gd : var bname := str(GameData.BUILDINGS[scene.selected_build_id]["name"])
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/game_data.gd : var tcfg: Dictionary = GameData.TAX_RATES[scene.tax_rate_index]
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/game_data.gd : var ui_theme := GameData.create_ui_theme()
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.05, -4.0)
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/sfx_manager.gd : SfxManager.set_muted(not SfxManager.muted)
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/sfx_manager.gd : UITheme.style_button(scene.mute_btn, "hud_btn_danger" if SfxManager.muted else "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/sfx_manager.gd : scene.mute_btn.text = "静音" if SfxManager.muted else "音效"
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/surface_rules.gd : elif not scene.selected_surface_id.is_empty() and SurfaceRules.is_valid_surface(scene.selected_surface_id):
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/surface_rules.gd : var sname := str(SurfaceRules.SURFACES[scene.selected_surface_id]["name"])
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/town_journal_modal.gd : const TownJournalModal = preload("res://scripts/town_journal_modal.gd")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/town_journal_modal.gd : var journal := TownJournalModal.new()
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(btn, "hud_ghost")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(cancel_btn, "hud_ghost")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(close_drawer_btn, "hud_ghost")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(gear_btn, "hud_ghost")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(help_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(home_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(inv_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(inv_close, "hud_ghost")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(menu_btn, "hud_btn_active")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.build_toggle_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.build_toggle_btn, "hud_btn_primary" if is_open else "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.caravan_market_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.cave_resume_btn, "hud_btn_active")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.commissions_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.demolish_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.happiness_btn, "hud_ghost")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.inbox_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.mute_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.mute_btn, "hud_btn_danger" if SfxManager.muted else "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.noble_rank_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.outpost_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.research_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.tax_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.villagers_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.wave_call_btn, "hud_btn_active")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(town_journal_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(zoom_in_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_button(zoom_out_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_panel(center_dock, "hud_island")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_panel(scene.build_drawer, "hud_drawer")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_panel(scene.inventory_popover, "hud_drawer")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_panel(scene.quick_menu_popover, "hud_drawer")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_panel(top_left_island, "hud_island")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_panel(top_right_island, "hud_island")
+DEP-04(module-bridge) | scripts/controller/hud_build.gd -> scripts/ui_theme.gd : UITheme.style_panel(wave_island, "hud_island")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/game_data.gd : for cid in GameData.SEASONAL_CROP_ORDER:
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/game_data.gd : var cdef: Dictionary = GameData.SEASONAL_CROPS[cid]
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_button(cbtn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_button(conf_cancel, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_button(conf_ok, "hud_btn_primary")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_button(h_close, "hud_ghost")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_button(iclose, "hud_ghost")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_button(res_open_btn, "hud_ghost")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_button(sc_cancel, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_button(sc_ok, "hud_btn_danger")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_action_btn, "hud_btn_active")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_assign_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_auto_assign_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_auto_crop_btn, "hud_btn_active")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_demolish_btn, "hud_btn_danger")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_repair_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_target_btn, "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_upgrade_btn, "hud_btn_primary")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_panel(desc_pill, "hud_chip")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_panel(htip_pill, "hud_chip")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_panel(icon_slot, "hud_chip")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_panel(scene.alert_panel, "hud_alert")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_panel(scene.build_active_chip, "hud_island")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_panel(scene.expedition_status_bar, "hud_island")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_panel(scene.happiness_panel, "hud_drawer")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_panel(scene.inspector_panel, "hud_drawer")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_panel(scene.research_status_bar, "hud_island")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_panel(scene.surface_confirm_panel, "hud_drawer")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_panel(scene.tooltip_panel, "hud_drawer")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_panel(tt_icon_slot, "hud_chip")
+DEP-04(module-bridge) | scripts/controller/hud_panels.gd -> scripts/ui_theme.gd : UITheme.style_panel(worker_pill, "hud_chip")
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/game_data.gd : for bid in GameData.BUILDINGS.keys():
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/game_data.gd : if bid.is_empty() or not GameData.BUILDINGS.has(bid):
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/game_data.gd : parts.append("%s %d" % [GameData.get_resource_name(k), int(cost[k])])
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/game_data.gd : parts.append("%s%d" % [GameData.get_resource_short(k), int(cost[k])])
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/game_data.gd : scene.hero_hud_lv_label.text = "%s Lv.%d" % [GameData.HERO_NAME, scene.hero_level]
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/game_data.gd : scene.research_btn.text = "科技 %d/%d" % [scene.researched_techs.size(), GameData.TECHNOLOGIES.size()]
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/game_data.gd : var bdef: Dictionary = GameData.BUILDINGS[bid]
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/game_data.gd : var bdef: Dictionary = GameData.BUILDINGS[bid]
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/game_data.gd : var rdef: Dictionary = GameData.get_noble_rank_def(scene.noble_rank_index)
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/game_data.gd : var rtech_name := str(GameData.TECHNOLOGIES.get(req_tech_id, {}).get("name", "科技"))
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/game_data.gd : var rtname := str(GameData.TECHNOLOGIES.get(rtid, {}).get("name", "科技"))
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/game_data.gd : var rtname := str(GameData.TECHNOLOGIES.get(rtid, {}).get("name", "科技"))
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/game_data.gd : var sdict: Dictionary = GameData.SEASONS[scene.season_index]
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/game_data.gd : var tcfg: Dictionary = GameData.TAX_RATES[clampi(scene.tax_rate_index, 0, GameData.TAX_RATES.size() - 1)]
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click")
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -4.0)
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/surface_rules.gd : if SurfaceRules.is_valid_surface(bid):
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/surface_rules.gd : var sdef: Dictionary = SurfaceRules.get_surface_def(bid)
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/ui_theme.gd : UITheme.style_button(btn, "hud_card_selected" if is_sel else "hud_card")
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/ui_theme.gd : UITheme.style_button(cb, "hud_btn_active" if cid == scene.selected_category else "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/ui_theme.gd : UITheme.style_button(sb, "hud_btn_active" if is_equal_approx(float(sp_val), scene.time_scale) else "hud_ghost")
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.caravan_market_btn, desired_cm_style)
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.commissions_btn, cstyle)
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.demolish_btn, "hud_btn_danger" if scene.demolish_mode else "hud_btn")
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.happiness_btn, hap_style)
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.inbox_btn, desired_in_style)
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.noble_rank_btn, nstyle)
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.research_btn, desired_rstyle)
+DEP-04(module-bridge) | scripts/controller/hud_refresh.gd -> scripts/ui_theme.gd : UITheme.style_panel(icon_slot, "hud_chip")
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/caravan_market_modal.gd : scene.caravan_market_modal = CaravanMarketModal.new()
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/cave_modal.gd : scene.cave_modal = CaveModal.new()
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/event_inbox_modal.gd : scene.event_inbox_modal = EventInboxModal.new()
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/hero_garrison_modal.gd : scene.hero_garrison_modal = HeroGarrisonModal.new()
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/landmark_modal.gd : scene.landmark_modal = LandmarkModal.new()
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/museum_modal.gd : scene.museum_modal = MuseumModal.new()
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/noble_rank_modal.gd : scene.noble_rank_modal = NobleRankModal.new()
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/outpost_modal.gd : scene.outpost_modal = OutpostModal.new()
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/pastoral_modal.gd : scene.pastoral_modal = PastoralModal.new()
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/pet_modal.gd : scene.pet_modal = PetModal.new()
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/tech_tree_modal.gd : scene.tech_tree_modal = TechTreeModal.new()
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/ui_theme.gd : UITheme.style_button(hero_prof_btn, "hud_ghost")
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.hero_wc_btn, "hud_btn_active")
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.hero_ww_btn, "hud_btn_primary")
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.milestone_toggle_btn, "hud_ghost")
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/ui_theme.gd : UITheme.style_panel(m_panel, "hud_island")
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/ui_theme.gd : UITheme.style_panel(m_rew_pill, "hud_chip")
+DEP-04(module-bridge) | scripts/controller/hud_status.gd -> scripts/ui_theme.gd : UITheme.style_panel(scene.hero_skill_bar, "hud_island")
+DEP-04(module-bridge) | scripts/controller/input.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("chop" if (rn["type"] == "wood" or rn["type"] == "berry") else "mine")
+DEP-04(module-bridge) | scripts/controller/input.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/input.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/input.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.05, -2.0)
+DEP-04(module-bridge) | scripts/controller/input.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.05, -2.0)
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/building_visuals.gd : BuildingVisuals.apply_sprite_to_node(b["sprite"] as Sprite2D, str(b["type"]), new_lv, scene._bld_tex_cache)
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/game_data.gd : scene.insp_crop_header.text = "作物：%s (%s)" % [GameData.get_item_name(cur_crop), "已灌溉+35%" if irrigated else "未灌溉"]
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/game_data.gd : var bdef: Dictionary = GameData.BUILDINGS[b["type"]]
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/game_data.gd : var bdef: Dictionary = GameData.BUILDINGS[b["type"]]
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/game_data.gd : var bdef: Dictionary = GameData.BUILDINGS[btype]
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/game_data.gd : var cdef: Dictionary = GameData.SEASONAL_CROPS[cid]
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/game_data.gd : var cost: Dictionary = GameData.get_upgrade_cost(str(b["type"]), lv)
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/game_data.gd : var cur_crop: String = str(b.get("crop_id", GameData.get_default_crop_for_season(scene.season_index)))
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/game_data.gd : var suited: bool = GameData.is_crop_suited_for_season(str(cid), scene.season_index)
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/game_data.gd : var ucost := GameData.get_upgrade_cost(btype, lv)
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("build", 0.08, -2.0)
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("celebrate", 0.05, -2.0)
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click")
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("demolish")
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/ui_theme.gd : UITheme.style_button(cbtn, "compact_active" if is_cur else "compact")
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_action_btn, "danger")
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_action_btn, "gold")
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_action_btn, "gold")
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_action_btn, "gold")
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_action_btn, "gold")
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_action_btn, "gold")
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_action_btn, "gold")
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_action_btn, "gold")
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_action_btn, "primary" if rcnt > 0 else "gold")
+DEP-04(module-bridge) | scripts/controller/inspector.gd -> scripts/ui_theme.gd : UITheme.style_button(scene.insp_auto_crop_btn, "compact_active" if is_auto else "compact")
+DEP-04(module-bridge) | scripts/controller/inventory.gd -> scripts/game_data.gd : scene._spawn_floating_text("+%d %s" % [received, GameData.get_resource_name(rtype)], world_pos + Vector2(0, -18), col)
+DEP-04(module-bridge) | scripts/controller/inventory.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("resource", 0.1, -5.0)
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/collection_catalog.gd : if CollectionCatalog.LANDMARK_DROPS.has(lm_type):
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/collection_catalog.gd : scene.collection_state = CollectionCatalog.make_default_state()
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/collection_catalog.gd : var cname: String = str((CollectionCatalog.ITEMS[col_id] as Dictionary)["name"])
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/collection_catalog.gd : var col_id: String = str(CollectionCatalog.LANDMARK_DROPS[lm_type])
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/collection_catalog.gd : var gres: Dictionary = CollectionCatalog.grant(scene.collection_state, col_id, 1, scene.total_days_survived)
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/diplomacy.gd : if Diplomacy.mark_met(scene.diplomacy_state, dfid, scene.total_days_survived, true):
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/diplomacy.gd : scene.diplomacy_state = Diplomacy.make_default_state()
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/diplomacy.gd : var dfid: String = Diplomacy.get_faction_for_landmark(lm_type)
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/diplomacy.gd : var dname: String = str((Diplomacy.FACTIONS[dfid] as Dictionary)["name"])
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/game_data.gd : parts.append("+%d%s" % [int(claimed[rk]), GameData.get_resource_name(str(rk))])
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/game_data.gd : var cand: Dictionary = Landmarks.get_chunk_candidate_slots(scene.world_seed, cpos, GameData.CHUNK_SIZE)
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/landmarks.gd : HistoryApi.record_discovery(scene.history_state, "landmark", "%s:%s" % [landmark_id, new_outcome], scene.total_days_survived, Landmarks.get_display_name(str(lm["type"]), new_outcome))
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/landmarks.gd : if Landmarks.is_plaza_cell(cell):
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/landmarks.gd : if lm_id.is_empty() or not Landmarks.is_valid_type(ltype):
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/landmarks.gd : if lm_id.is_empty() or not Landmarks.is_valid_type(ltype):
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/landmarks.gd : lbl.text = Landmarks.get_display_name(ltype, outcome)
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/landmarks.gd : var acts: Array[Dictionary] = Landmarks.build_action_states(lm, scene.resources)
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/landmarks.gd : var cand: Dictionary = Landmarks.get_chunk_candidate_slots(scene.world_seed, cpos, GameData.CHUNK_SIZE)
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/landmarks.gd : var cands: Array[Vector2i] = Landmarks.get_first_village_candidate_cells(scene.world_seed)
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/landmarks.gd : var def: Dictionary = Landmarks.CATALOG.get(ltype, {})
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/landmarks.gd : var lm_id: String = Landmarks.make_landmark_id(cpos, cell)
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/landmarks.gd : var lm_id: String = Landmarks.make_landmark_id(cpos, cell)
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/landmarks.gd : var msg: String = "已决定：%s" % Landmarks.get_display_name(str(lm["type"]), new_outcome)
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/landmarks.gd : var title: String = Landmarks.get_display_name(str(lm["type"]), str(lm.get("outcome", "")))
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/landmarks.gd -> scripts/town_events.gd : if not TownEvents.EVENTS.has(event_id):
+DEP-04(module-bridge) | scripts/controller/market.gd -> scripts/game_data.gd : for item_def in GameData.DYNAMIC_MARKET_ITEMS:
+DEP-04(module-bridge) | scripts/controller/market.gd -> scripts/game_data.gd : for tpl in GameData.CARAVAN_ORDER_TEMPLATES:
+DEP-04(module-bridge) | scripts/controller/market.gd -> scripts/game_data.gd : scene._spawn_floating_text("+%d %s" % [int(res["qty"]), GameData.get_resource_name(item_id)], dock_pos + Vector2(0, -18), Color(0.65, 0.96, 0.72))
+DEP-04(module-bridge) | scripts/controller/market.gd -> scripts/game_data.gd : scene.show_alert("仓库剩余空位不足一整捆，无法采购%s！" % GameData.get_resource_name(item_id), Color(1.0, 0.45, 0.32), 2.5)
+DEP-04(module-bridge) | scripts/controller/market.gd -> scripts/game_data.gd : var item_def: Dictionary = GameData.get_dynamic_market_item(item_id)
+DEP-04(module-bridge) | scripts/controller/market.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("celebrate")
+DEP-04(module-bridge) | scripts/controller/market.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("celebrate")
+DEP-04(module-bridge) | scripts/controller/market.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("celebrate", 0.05, -3.0)
+DEP-04(module-bridge) | scripts/controller/market.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/market.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("resource")
+DEP-04(module-bridge) | scripts/controller/market.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("resource")
+DEP-04(module-bridge) | scripts/controller/milestones.gd -> scripts/game_data.gd : for m in GameData.MILESTONES:
+DEP-04(module-bridge) | scripts/controller/milestones.gd -> scripts/game_data.gd : for m in GameData.MILESTONES:
+DEP-04(module-bridge) | scripts/controller/milestones.gd -> scripts/game_data.gd : var vname := GameData.VILLAGER_NAMES[(scene.villagers.size() + scene.villagers_lost) % GameData.VILLAGER_NAMES.size()]
+DEP-04(module-bridge) | scripts/controller/milestones.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("celebrate")
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : "bag_total": CollectionCatalog.get_total_bag_count(scene.collection_state),
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : "donated": CollectionCatalog.get_donated_count(scene.collection_state),
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : "total": CollectionCatalog.ITEM_ORDER.size(),
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : CollectionCatalog.grant(scene.collection_state, str(CollectionCatalog.LANDMARK_DROPS[ltype]), 1, scene.total_days_survived)
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : if CollectionCatalog.LANDMARK_DROPS.has(ltype):
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : if raw_taken <= 0 or not CollectionCatalog.HARVEST_DROPS.has(node_type):
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : return {"donated": 0, "total": CollectionCatalog.ITEM_ORDER.size(), "bag_total": 0}
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : scene.collection_state = CollectionCatalog.make_default_state()
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : scene.collection_state = CollectionCatalog.make_default_state()
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : scene.collection_state = CollectionCatalog.make_default_state()
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : scene.collection_state = CollectionCatalog.make_default_state()
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : scene.collection_state = CollectionCatalog.make_default_state()
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : scene.collection_state = CollectionCatalog.make_default_state()
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : scene.collection_state = CollectionCatalog.make_default_state()
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : scene.collection_state = CollectionCatalog.sanitize_state(exts["collection"] as Dictionary)
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : var cname: String = str((CollectionCatalog.ITEMS[col_id] as Dictionary)["name"])
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : var cname: String = str((CollectionCatalog.ITEMS[item_id] as Dictionary)["name"])
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : var cname: String = str((CollectionCatalog.ITEMS[item_id] as Dictionary)["name"])
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : var drops: Array[String] = CollectionCatalog.record_harvest(scene.collection_state, node_type, raw_taken, scene.total_days_survived)
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : var gain: int = int(res.get("gold", CollectionCatalog.SELL_PRICE_GOLD))
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : var res: Dictionary = CollectionCatalog.claim_set_reward(scene.collection_state, set_id)
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : var res: Dictionary = CollectionCatalog.donate(scene.collection_state, item_id)
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : var res: Dictionary = CollectionCatalog.grant(scene.collection_state, item_id, qty, scene.total_days_survived)
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : var res: Dictionary = CollectionCatalog.sell_extra(scene.collection_state, item_id)
+DEP-04(module-bridge) | scripts/controller/museum.gd -> scripts/collection_catalog.gd : var sdef: Dictionary = CollectionCatalog.SETS[set_id]
+DEP-04(module-bridge) | scripts/controller/neighborhood.gd -> scripts/neighborhood.gd : if Neighborhood.manhattan_dist(bc, center_cell) <= radius:
+DEP-04(module-bridge) | scripts/controller/neighborhood.gd -> scripts/neighborhood.gd : return Neighborhood.preview_candidate(cand_type, cell, houses, bakeries, srcs["wh"], srcs["sm"], srcs["fb"])
+DEP-04(module-bridge) | scripts/controller/neighborhood.gd -> scripts/neighborhood.gd : scene._neighborhood_cache[bid] = Neighborhood.evaluate_building(str(b["type"]), b["cell"], wh, sm, fb)
+DEP-04(module-bridge) | scripts/controller/neighborhood.gd -> scripts/neighborhood.gd : var res: Dictionary = Neighborhood.evaluate_building(btype, scene.buildings[bid]["cell"], srcs["wh"], srcs["sm"], srcs["fb"])
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/game_data.gd : batch_id, GameData.get_resource_name(str(b["item"])), int(b["qty"]), int(b["arrive_day"])
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/game_data.gd : int(b["id"]), dir_lbl, GameData.get_resource_name(item_id), qty, int(b["arrive_day"])
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/game_data.gd : int(sb["id"]), rnote, dir_lbl, GameData.get_resource_name(str(sb["item"])), int(sb["qty"])
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/game_data.gd : int(wb["id"]), GameData.get_resource_name(str(wb["item"])), int(wb["qty"])
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/game_data.gd : res["message"] = "已发出批次 #%d（%s x%d），将于第 %d 天到达！" % [int(b["id"]), GameData.get_resource_name(item_id), qty, int(b["arrive_day"])]
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/households.gd : if Households.get_partner_rid(scene.family_state, rid) > 0:
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/households.gd : if cid > 0 and not Households.is_adult(scene.family_state, cid, scene.total_days_survived):
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : Outpost.append_ledger(scene.outpost_state, cur_day, "shipment_arrived", "批次 #%d 到货%s：%s %s x%d" % [
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : Outpost.append_ledger(scene.outpost_state, cur_day, "shipment_wait", "批次 #%d 目标仓满待卸：%s x%d" % [
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : Outpost.append_ledger(scene.outpost_state, scene.total_days_survived, "found", "成立分镇【%s】，%s、%s 驻守（携 20 小麦 20 水）" % [tname, str(s1["name"]), str(s2["name"])], {"food": 20, "water": 20})
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : Outpost.append_ledger(scene.outpost_state, scene.total_days_survived, "resident_in", "调派 #%d %s 前往分镇驻守" % [rid, str(snap["name"])], {})
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : Outpost.append_ledger(scene.outpost_state, scene.total_days_survived, "resident_out", "接回 #%d %s 返回主镇" % [rid, str(snap.get("name", ""))], {})
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : Outpost.append_ledger(scene.outpost_state, scene.total_days_survived, "shipment_return", "批次 #%d 已发起退回（%s x%d，第 %d 天返抵）" % [
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : Outpost.append_ledger(scene.outpost_state, scene.total_days_survived, "shipment_send", "发出批次 #%d（%s）：%s x%d，预计第 %d 天到达" % [
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : if (_count_in_town_adults(scene) - 1) < Outpost.MIN_MAIN_ADULTS_LEFT:
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : if (_count_in_town_adults(scene) - 2) < Outpost.MIN_MAIN_ADULTS_LEFT:
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : if not Outpost.ROUTES.has(route_id):
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : if o_res.size() <= Outpost.MIN_OUTPOST_POP_LEFT:
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : if o_res.size() >= Outpost.MAX_OUTPOST_POP:
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : if tname.length() < 1 or tname.length() > Outpost.NAME_MAX_LEN:
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : return Outpost.get_founding_quote(scene.outpost_state, scene.resources, scene.noble_rank_index, met_cnt, total_adults, elig_cnt)
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : return {"ok": false, "reason": "主镇须保留至少 %d 名成年人" % Outpost.MIN_MAIN_ADULTS_LEFT}
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : return {"ok": false, "reason": "主镇须保留至少 %d 名成年人" % Outpost.MIN_MAIN_ADULTS_LEFT}
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : return {"ok": false, "reason": "分镇人口已达上限（%d 人）" % Outpost.MAX_OUTPOST_POP}
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : return {"ok": false, "reason": "分镇名称须为 1 至 %d 个字符" % Outpost.NAME_MAX_LEN}
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : return {"ok": false, "reason": "分镇须保留至少 %d 名驻民" % Outpost.MIN_OUTPOST_POP_LEFT}
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : scene.outpost_state = Outpost.make_default_state()
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : scene.outpost_state = Outpost.make_default_state()
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : scene.outpost_state = Outpost.make_default_state()
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : scene.outpost_state = Outpost.make_default_state()
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : scene.outpost_state = Outpost.make_default_state()
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : scene.outpost_state = Outpost.sanitize_state(exts["outpost"] as Dictionary)
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : scene.outpost_state["stock"] = {"wood": 0, "stone": 0, "food": int(Outpost.INIT_TRANSFER["food"]), "water": int(Outpost.INIT_TRANSFER["water"]), "ore": 0}
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/outpost.gd : var res: Dictionary = Outpost.settle_daily(scene.outpost_state, cur_day)
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/shipment_rules.gd : var res: Dictionary = ShipmentRules.create_shipment(scene.outpost_state, dir, item_id, qty, scene.resources, scene.total_days_survived)
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/shipment_rules.gd : var res: Dictionary = ShipmentRules.process_arrivals(scene.outpost_state, scene.resources, scene.resource_cap, cur_day)
+DEP-04(module-bridge) | scripts/controller/outpost.gd -> scripts/shipment_rules.gd : var res: Dictionary = ShipmentRules.return_waiting_shipment(scene.outpost_state, batch_id, scene.total_days_survived)
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/cave_run.gd : scene.cave_state = CaveRun.make_default_state()
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/collection_catalog.gd : scene.collection_state = CollectionCatalog.make_default_state()
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/diplomacy.gd : scene.diplomacy_state = Diplomacy.make_default_state()
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/event_director.gd : scene.director_state = EventDirector.make_default_state(scene.villagers_lost, scene.total_days_survived)
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/festivals.gd : scene.festival_state = Festivals.make_season_state(scene.year, scene.season_index, scene.day_in_season)
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : "difficulty": GameData.selected_difficulty,
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : "duration": maxf(1.0, float(ar.get("duration", GameData.TECHNOLOGIES[arid]["duration"]))),
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : GameData.selected_difficulty = clampi(int(data.get("difficulty", 1)), 0, 2)
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : if GameData.BUILDINGS.has(btype):
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : if GameData.SEASONAL_CROPS.has(scrop):
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : if GameData.SEASONAL_CROPS.has(sk_str) and not scene.specialty_crops.has(sk_str):
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : if GameData.TECHNOLOGIES.has(str(tk)):
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : if not arid.is_empty() and GameData.TECHNOLOGIES.has(arid) and not scene.researched_techs.has(arid):
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : out["content_packs"] = PackLoader.export_active_pack_refs(GameData.active_content_packs)
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : return {GameData.SAVE_KEY: payload}
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : scene._spawn_villager(GameData.VILLAGER_NAMES[i % GameData.VILLAGER_NAMES.size()], vpos)
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : scene.garrison_level = clampi(int(data.get("garrison_level", 1)), 1, GameData.GARRISON_MAX_LEVEL)
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : scene.guard_gear_tier = clampi(int(data.get("guard_gear_tier", 0)), 0, GameData.GUARD_GEAR_TIERS.size() - 1)
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : scene.hero_armor_tier = clampi(int(data.get("hero_armor_tier", 0)), 0, GameData.HERO_ARMORS.size() - 1)
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : scene.hero_level = clampi(int(data.get("hero_level", 1)), 1, GameData.HERO_MAX_LEVEL)
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : scene.hero_weapon_tier = clampi(int(data.get("hero_weapon_tier", 0)), 0, GameData.HERO_WEAPONS.size() - 1)
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : scene.noble_rank_index = clampi(int(data.get("noble_rank_index", 0)), 0, GameData.NOBLE_RANKS.size() - 1)
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : var building_check: Dictionary = SavePipeline.inspect_save_buildings(building_records, GameData.BUILDINGS)
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : var pack_chk: Dictionary = PackLoader.check_save_pack_requirements(mig["data"] as Dictionary, GameData.active_content_packs)
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : var res: Dictionary = await PillowfortStorage.set_serialized_value(GameData.SAVE_KEY, encoded_payload, payload)
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : var scrop := str(rec.get("crop_id", GameData.get_default_crop_for_season(scene.season_index)))
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/game_data.gd : var vn := str(vd.get("name", GameData.VILLAGER_NAMES[i % GameData.VILLAGER_NAMES.size()]))
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/households.gd : scene.family_state = Households.make_default_state()
+DEP-04(module-bridge) | scripts/controller/persistence.gd -> scripts/outpost.gd : scene.outpost_state = Outpost.make_default_state()
+DEP-04(module-bridge) | scripts/controller/pets.gd -> scripts/game_data.gd : var ts := float(GameData.TILE_SIZE)
+DEP-04(module-bridge) | scripts/controller/pets.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/pets.gd -> scripts/surface_rules.gd : if int(scene.get_terrain_at(c)) == SurfaceRules.TERRAIN_WATER:
+DEP-04(module-bridge) | scripts/controller/pets.gd -> scripts/surface_rules.gd : if int(scene.get_terrain_at(cell)) == SurfaceRules.TERRAIN_WATER and scene.surface_at(cell).is_empty() and scene.is_cell_unlocked(cell):
+DEP-04(module-bridge) | scripts/controller/pets.gd -> scripts/surface_rules.gd : if int(scene.get_terrain_at(center)) != SurfaceRules.TERRAIN_WATER:
+DEP-04(module-bridge) | scripts/controller/pets.gd -> scripts/surface_rules.gd : var bad_water: bool = (int(scene.get_terrain_at(dcell)) != SurfaceRules.TERRAIN_WATER) or (not scene.surface_at(dcell).is_empty()) or (not scene.is_cell_unlocked(dcell))
+DEP-04(module-bridge) | scripts/controller/placement.gd -> scripts/game_data.gd : return GameData.BUILDINGS.has(btype)
+DEP-04(module-bridge) | scripts/controller/placement.gd -> scripts/game_data.gd : var bdef: Dictionary = GameData.BUILDINGS.get(btype, {})
+DEP-04(module-bridge) | scripts/controller/placement.gd -> scripts/game_data.gd : var bdef: Dictionary = SurfaceRules.get_surface_def(btype) if SurfaceRules.is_valid_surface(btype) else GameData.BUILDINGS.get(btype, {})
+DEP-04(module-bridge) | scripts/controller/placement.gd -> scripts/game_data.gd : var ts: int = maxi(1, int(GameData.TILE_SIZE))
+DEP-04(module-bridge) | scripts/controller/placement.gd -> scripts/game_data.gd : var unit_cost: Dictionary = GameData.BUILDINGS["wall"]["cost"]
+DEP-04(module-bridge) | scripts/controller/placement.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("build")
+DEP-04(module-bridge) | scripts/controller/placement.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.05, -2.0)
+DEP-04(module-bridge) | scripts/controller/placement.gd -> scripts/surface_rules.gd : var bdef: Dictionary = SurfaceRules.get_surface_def(btype) if SurfaceRules.is_valid_surface(btype) else GameData.BUILDINGS.get(btype, {})
+DEP-04(module-bridge) | scripts/controller/placement.gd -> scripts/surface_rules.gd : var cost: Dictionary = SurfaceRules.quote_cells(btype, planned.size())
+DEP-04(module-bridge) | scripts/controller/placement.gd -> scripts/surface_rules.gd : var is_surface_plan: bool = SurfaceRules.is_valid_surface(btype)
+DEP-04(module-bridge) | scripts/controller/placement.gd -> scripts/surface_rules.gd : var rchk: Dictionary = SurfaceRules.validate_place(btype, scene.get_terrain_at(cell), scene.is_cell_unlocked(cell), scene.occupancy.has(cell) or scene.landmark_cell_index.has(cell), scene.surface_at(cell))
+DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/game_data.gd : eff_season_mult = float(GameData.SEASONS[scene.season_index]["crop_mult"]) # Sprinkler prevents drought loss
+DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/game_data.gd : scene._spawn_floating_text("+%d %s" % [prod_flour, GameData.get_resource_name("flour")], b["world_pos"] + Vector2(0, -18), Color(0.98, 0.92, 0.68))
+DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/game_data.gd : var ardef: Dictionary = GameData.TECHNOLOGIES.get(str(scene.active_research["id"]), {})
+DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/game_data.gd : var bdef: Dictionary = GameData.BUILDINGS[btype]
+DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/game_data.gd : var cdef: Dictionary = GameData.SEASONAL_CROPS.get(cid, GameData.SEASONAL_CROPS["golden_wheat"])
+DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/game_data.gd : var cdef: Dictionary = GameData.SEASONAL_CROPS.get(cid, GameData.SEASONAL_CROPS["golden_wheat"])
+DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/game_data.gd : var cid: String = str(b.get("crop_id", GameData.get_default_crop_for_season(scene.season_index)))
+DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/game_data.gd : var cid: String = str(b.get("crop_id", GameData.get_default_crop_for_season(scene.season_index)))
+DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/game_data.gd : var orch_mult := float(GameData.SEASONS[scene.season_index]["crop_mult"]) if (irrigated and scene.drought_timer > 0.0) else season_crop
+DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/game_data.gd : var rank_def: Dictionary = GameData.get_noble_rank_def(scene.noble_rank_index)
+DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/game_data.gd : var season_crop: float = float(GameData.SEASONS[scene.season_index]["crop_mult"])
+DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/game_data.gd : var suited: bool = GameData.is_crop_suited_for_season(cid, scene.season_index)
+DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/game_data.gd : var suited: bool = GameData.is_crop_suited_for_season(cid, scene.season_index)
+DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/profession_rules.gd : if after_main - before_main > 0 and ProfessionRules.is_tracked_job(btype):
+DEP-04(module-bridge) | scripts/controller/queries.gd -> scripts/game_data.gd : "name": str(GameData.BUILDINGS.get(bt, {}).get("name", "建筑")),
+DEP-04(module-bridge) | scripts/controller/rank.gd -> scripts/game_data.gd : if scene.noble_rank_index >= GameData.NOBLE_RANKS.size() - 1:
+DEP-04(module-bridge) | scripts/controller/rank.gd -> scripts/game_data.gd : var next_def: Dictionary = GameData.get_noble_rank_def(scene.noble_rank_index + 1)
+DEP-04(module-bridge) | scripts/controller/rank.gd -> scripts/game_data.gd : var rdef: Dictionary = GameData.get_noble_rank_def(scene.noble_rank_index)
+DEP-04(module-bridge) | scripts/controller/rank.gd -> scripts/game_data.gd : var rdef: Dictionary = GameData.get_noble_rank_def(scene.noble_rank_index)
+DEP-04(module-bridge) | scripts/controller/rank.gd -> scripts/game_data.gd : var rdef: Dictionary = GameData.get_noble_rank_def(scene.noble_rank_index)
+DEP-04(module-bridge) | scripts/controller/rank.gd -> scripts/game_data.gd : var rdef: Dictionary = GameData.get_noble_rank_def(scene.noble_rank_index)
+DEP-04(module-bridge) | scripts/controller/rank.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("celebrate")
+DEP-04(module-bridge) | scripts/controller/rank.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.04, -3.0)
+DEP-04(module-bridge) | scripts/controller/rank.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click", 0.05, -2.0)
+DEP-04(module-bridge) | scripts/controller/research.gd -> scripts/game_data.gd : if not GameData.TECHNOLOGIES.has(tech_id):
+DEP-04(module-bridge) | scripts/controller/research.gd -> scripts/game_data.gd : if not unlock_b.is_empty() and GameData.BUILDINGS.has(unlock_b):
+DEP-04(module-bridge) | scripts/controller/research.gd -> scripts/game_data.gd : var bdef: Dictionary = GameData.BUILDINGS.get(b["type"], {})
+DEP-04(module-bridge) | scripts/controller/research.gd -> scripts/game_data.gd : var bdef: Dictionary = GameData.BUILDINGS.get(btype, {})
+DEP-04(module-bridge) | scripts/controller/research.gd -> scripts/game_data.gd : var tdef: Dictionary = GameData.TECHNOLOGIES.get(tech_id, {})
+DEP-04(module-bridge) | scripts/controller/research.gd -> scripts/game_data.gd : var tdef: Dictionary = GameData.TECHNOLOGIES.get(tech_id, {})
+DEP-04(module-bridge) | scripts/controller/research.gd -> scripts/game_data.gd : var tdef: Dictionary = GameData.TECHNOLOGIES.get(tid, {})
+DEP-04(module-bridge) | scripts/controller/research.gd -> scripts/game_data.gd : var tdef: Dictionary = GameData.TECHNOLOGIES.get(tid, {})
+DEP-04(module-bridge) | scripts/controller/research.gd -> scripts/game_data.gd : var tdef: Dictionary = GameData.TECHNOLOGIES[tech_id]
+DEP-04(module-bridge) | scripts/controller/research.gd -> scripts/game_data.gd : var tdef: Dictionary = GameData.TECHNOLOGIES[tech_id]
+DEP-04(module-bridge) | scripts/controller/research.gd -> scripts/game_data.gd : var ub_name := str(GameData.BUILDINGS[unlock_b]["name"])
+DEP-04(module-bridge) | scripts/controller/research.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("build", 0.05, -2.0)
+DEP-04(module-bridge) | scripts/controller/research.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("celebrate")
+DEP-04(module-bridge) | scripts/controller/research.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click")
+DEP-04(module-bridge) | scripts/controller/research.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("demolish", 0.06, -4.0)
+DEP-04(module-bridge) | scripts/controller/resident_simulation.gd -> scripts/game_data.gd : v._set_status("搬运" + GameData.get_resource_name(v.carry_type))
+DEP-04(module-bridge) | scripts/controller/resident_simulation.gd -> scripts/game_data.gd : var diff_drain: float = float(GameData.get_difficulty_cfg()["drain_mult"])
+DEP-04(module-bridge) | scripts/controller/resident_simulation.gd -> scripts/game_data.gd : var season: Dictionary = GameData.SEASONS[ctrl.season_index]
+DEP-04(module-bridge) | scripts/controller/residents.gd -> scripts/households.gd : scene.family_state = Households.make_default_state()
+DEP-04(module-bridge) | scripts/controller/residents.gd -> scripts/profession_rules.gd : var chosen_talent: String = p_talent_id if ProfessionRules.TALENTS.has(p_talent_id) else ProfessionRules.roll_talent(scene.world_seed, rid)
+DEP-04(module-bridge) | scripts/controller/resource_views.gd -> scripts/game_data.gd : GameData.CHUNK_SIZE,
+DEP-04(module-bridge) | scripts/controller/resource_views.gd -> scripts/game_data.gd : float(GameData.TILE_SIZE),
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scenes/entities/guard.tscn : const GUARD_SCENE: PackedScene = preload("res://scenes/entities/guard.tscn")
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scenes/entities/hero.tscn : const HERO_SCENE: PackedScene = preload("res://scenes/entities/hero.tscn")
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scenes/entities/pushcart.tscn : const PUSHCART_SCENE: PackedScene = preload("res://scenes/entities/pushcart.tscn")
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scenes/entities/town_animal.tscn : const TOWN_ANIMAL_SCENE: PackedScene = preload("res://scenes/entities/town_animal.tscn")
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scenes/entities/villager.tscn : const VILLAGER_SCENE: PackedScene = preload("res://scenes/entities/villager.tscn")
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scenes/entities/wildlife.tscn : const WILDLIFE_SCENE: PackedScene = preload("res://scenes/entities/wildlife.tscn")
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scripts/caravan_market_modal.gd : var caravan_market_modal: CaravanMarketModal
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scripts/cave_modal.gd : var cave_modal: CaveModal
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scripts/event_inbox_modal.gd : var event_inbox_modal: EventInboxModal
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scripts/hero_garrison_modal.gd : var hero_garrison_modal: HeroGarrisonModal
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scripts/landmark_modal.gd : var landmark_modal: LandmarkModal
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scripts/museum_modal.gd : var museum_modal: MuseumModal
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scripts/noble_rank_modal.gd : var noble_rank_modal: NobleRankModal
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scripts/outpost_modal.gd : var outpost_modal: OutpostModal
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scripts/pastoral_modal.gd : var pastoral_modal: PastoralModal
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scripts/pet_modal.gd : var pet_modal: PetModal
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scripts/tech_tree_modal.gd : var tech_tree_modal: TechTreeModal
+DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scripts/wall_visual.gd : const WALL_VISUAL_SCRIPT: Script = preload("res://scripts/wall_visual.gd")
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("build", 0.05, -2.0)
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("build", 0.05, -2.0)
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("click")
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/sfx_manager.gd : SfxManager.play_sfx("demolish", 0.05, -3.0)
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : for sid in SurfaceRules.SURFACE_ORDER:
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : if not SurfaceRules.is_valid_surface(stype) or stype == "bridge":
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : if not SurfaceRules.is_valid_surface(surface_id):
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : if scene.get_terrain_at(cur) != SurfaceRules.TERRAIN_WATER:
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : if scene.get_terrain_at(endp) == SurfaceRules.TERRAIN_WATER:
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : if water_cells.size() < SurfaceRules.MIN_BRIDGE_WATER_CELLS:
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : if water_cells.size() > SurfaceRules.MAX_BRIDGE_WATER_CELLS:
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : scene.surface_preview_cells = SurfaceRules.compute_axis_line(scene.surface_drag_start, scene.surface_drag_end, SurfaceRules.MAX_DRAG_CELLS)
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : var cells: Array[Vector2i] = SurfaceRules.compute_axis_line(start_cell, end_cell, SurfaceRules.MAX_DRAG_CELLS)
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : var cells: Array[Vector2i] = SurfaceRules.compute_axis_line(start_cell, end_cell, SurfaceRules.MAX_DRAG_CELLS)
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : var chk: Dictionary = SurfaceRules.validate_place(surface_id, scene.get_terrain_at(c), scene.is_cell_unlocked(c), scene.occupancy.has(c) or scene.landmark_cell_index.has(c), surface_at(scene, c))
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : var chk: Dictionary = SurfaceRules.validate_place(surface_id, scene.get_terrain_at(c), scene.is_cell_unlocked(c), scene.occupancy.has(c) or scene.landmark_cell_index.has(c), surface_at(scene, c))
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : var cost: Dictionary = SurfaceRules.quote_cells("bridge", water_cells.size())
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : var sdef: Dictionary = SurfaceRules.get_surface_def(scene.selected_surface_id)
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : var sdef: Dictionary = SurfaceRules.get_surface_def(sid)
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : var sname: String = str(SurfaceRules.SURFACES.get(stype, {}).get("name", stype))
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : var total_cost: Dictionary = SurfaceRules.quote_cells(surface_id, cells.size())
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/surface_rules.gd : var total_cost: Dictionary = SurfaceRules.quote_cells(surface_id, cells.size())
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/ui_theme.gd : UITheme.style_button(btn, "hud_card_selected" if is_sel else "hud_card")
+DEP-04(module-bridge) | scripts/controller/surfaces.gd -> scripts/ui_theme.gd : UITheme.style_panel(icon_slot, "hud_chip")
+DEP-04(module-bridge) | scripts/controller/terrain.gd -> scripts/game_data.gd : return GeographyApi.cell_to_chunk(cell, GameData.CHUNK_SIZE)
+DEP-04(module-bridge) | scripts/controller/terrain.gd -> scripts/game_data.gd : return GeographyApi.cell_to_world(cell, float(GameData.TILE_SIZE))
+DEP-04(module-bridge) | scripts/controller/terrain.gd -> scripts/game_data.gd : return GeographyApi.get_town_center_pos(float(GameData.TILE_SIZE))
+DEP-04(module-bridge) | scripts/controller/terrain.gd -> scripts/game_data.gd : return GeographyApi.world_to_cell(wpos, float(GameData.TILE_SIZE))
+DEP-04(module-bridge) | scripts/controller/terrain.gd -> scripts/game_data.gd : var cs := GameData.CHUNK_SIZE
+DEP-04(module-bridge) | scripts/controller/weather.gd -> scripts/game_data.gd : var wtype: String = str(GameData.SEASONS[scene.season_index]["weather"])
+DEP-04(module-bridge) | scripts/controller/weather.gd -> scripts/game_data.gd : var wtype: String = str(GameData.SEASONS[scene.season_index]["weather"])
+DEP-04(module-bridge) | scripts/controller/welfare.gd -> scripts/game_data.gd : var tax_cfg: Dictionary = GameData.TAX_RATES[clampi(scene.tax_rate_index, 0, GameData.TAX_RATES.size() - 1)]
+DEP-05 | scenes/entities/hero.tscn -> scripts/hero.gd : [ext_resource type="Script" path="res://scripts/hero.gd" id="1"] | scripts/hero.gd -> scripts/game_data.gd : name_label.text = "Lv.%d %s" % [int(controller.hero_level), GameData.HERO_NAME] | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scenes/entities/pushcart.tscn -> scripts/pushcart.gd : [ext_resource type="Script" path="res://scripts/pushcart.gd" id="1"] | scripts/pushcart.gd -> scripts/game_data.gd : var bdef: Dictionary = GameData.BUILDINGS.get(prod["type"], {}) | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scenes/entities/villager.tscn -> scripts/villager.gd : [ext_resource type="Script" path="res://scripts/villager.gd" id="1"] | scripts/villager.gd -> scripts/game_data.gd : var idx := absi(p_name.hash()) % GameData.VILLAGER_TRAITS.size() | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scenes/entities/wildlife.tscn -> scripts/wildlife.gd : [ext_resource type="Script" path="res://scripts/wildlife.gd" id="1"] | scripts/wildlife.gd -> scripts/game_data.gd : var edef: Dictionary = GameData.ENEMY_DEFS.get(species, GameData.ENEMY_DEFS["boar"]) | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : "error": "建筑无法完整还原，已保留原档：%s" % SavePipeline.format_unrestorable(unrestorable),
+DEP-05 | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : SavePipeline.format_unrestorable(unrestorable_buildings),
+DEP-05 | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : const SavePipeline = preload("res://infrastructure/persistence/save_pipeline.gd")
+DEP-05 | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : if scene.save_overwrite_blocked or scene.loaded_schema_version > SavePipeline.CURRENT_SCHEMA_VERSION:
+DEP-05 | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : scene.loaded_schema_version = maxi(SavePipeline.MIN_SUPPORTED_SCHEMA_VERSION, int(mig["source_schema_version"]))
+DEP-05 | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var budget: Dictionary = SavePipeline.check_web_payload_budget_from_json(JSON.stringify(payload))
+DEP-05 | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var budget: Dictionary = SavePipeline.check_web_payload_budget_from_json(encoded_payload)
+DEP-05 | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var building_check: Dictionary = SavePipeline.inspect_save_buildings(building_records, GameData.BUILDINGS)
+DEP-05 | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var fver: int = int(mig.get("schema_version", SavePipeline.CURRENT_SCHEMA_VERSION + 1))
+DEP-05 | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var mig: Dictionary = SavePipeline.inspect_and_migrate(raw_data)
+DEP-05 | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> pillowfort/storage.gd : scene._unsub_auto_save = PillowfortStorage.on_auto_save(
+DEP-05 | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.set_serialized_value(GameData.SAVE_KEY, encoded_payload, payload)
+DEP-05 | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/game_data.gd : if GameData.pending_load_save and not GameData.cached_save_data.is_empty(): | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scenes/title_screen.tscn -> scripts/title_screen.gd : [ext_resource type="Script" path="res://scripts/title_screen.gd" id="1"] | scripts/title_screen.gd -> scripts/game_data.gd : theme = GameData.create_ui_theme() | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/caravan_market_modal.gd -> scripts/game_data.gd : ic.texture = GameData.get_resource_icon(str(rkey)) | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/cave_modal.gd -> scripts/game_data.gd : parts.append("%s x%d" % [GameData.get_resource_name(str(rk)), int(res_d[rk])]) | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/controller/dialogs.gd -> scenes/main.tscn : scene.get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : "error": "建筑无法完整还原，已保留原档：%s" % SavePipeline.format_unrestorable(unrestorable),
+DEP-05 | scripts/controller/dialogs.gd -> scenes/main.tscn : scene.get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : SavePipeline.format_unrestorable(unrestorable_buildings),
+DEP-05 | scripts/controller/dialogs.gd -> scenes/main.tscn : scene.get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : const SavePipeline = preload("res://infrastructure/persistence/save_pipeline.gd")
+DEP-05 | scripts/controller/dialogs.gd -> scenes/main.tscn : scene.get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : if scene.save_overwrite_blocked or scene.loaded_schema_version > SavePipeline.CURRENT_SCHEMA_VERSION:
+DEP-05 | scripts/controller/dialogs.gd -> scenes/main.tscn : scene.get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : scene.loaded_schema_version = maxi(SavePipeline.MIN_SUPPORTED_SCHEMA_VERSION, int(mig["source_schema_version"]))
+DEP-05 | scripts/controller/dialogs.gd -> scenes/main.tscn : scene.get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var budget: Dictionary = SavePipeline.check_web_payload_budget_from_json(JSON.stringify(payload))
+DEP-05 | scripts/controller/dialogs.gd -> scenes/main.tscn : scene.get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var budget: Dictionary = SavePipeline.check_web_payload_budget_from_json(encoded_payload)
+DEP-05 | scripts/controller/dialogs.gd -> scenes/main.tscn : scene.get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var building_check: Dictionary = SavePipeline.inspect_save_buildings(building_records, GameData.BUILDINGS)
+DEP-05 | scripts/controller/dialogs.gd -> scenes/main.tscn : scene.get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var fver: int = int(mig.get("schema_version", SavePipeline.CURRENT_SCHEMA_VERSION + 1))
+DEP-05 | scripts/controller/dialogs.gd -> scenes/main.tscn : scene.get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var mig: Dictionary = SavePipeline.inspect_and_migrate(raw_data)
+DEP-05 | scripts/controller/dialogs.gd -> scenes/main.tscn : scene.get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> pillowfort/storage.gd : scene._unsub_auto_save = PillowfortStorage.on_auto_save(
+DEP-05 | scripts/controller/dialogs.gd -> scenes/main.tscn : scene.get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.set_serialized_value(GameData.SAVE_KEY, encoded_payload, payload)
+DEP-05 | scripts/controller/dialogs.gd -> scenes/main.tscn : scene.get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/game_data.gd : if GameData.pending_load_save and not GameData.cached_save_data.is_empty(): | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/controller/dialogs.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : "error": "建筑无法完整还原，已保留原档：%s" % SavePipeline.format_unrestorable(unrestorable),
+DEP-05 | scripts/controller/dialogs.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : SavePipeline.format_unrestorable(unrestorable_buildings),
+DEP-05 | scripts/controller/dialogs.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : const SavePipeline = preload("res://infrastructure/persistence/save_pipeline.gd")
+DEP-05 | scripts/controller/dialogs.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : if scene.save_overwrite_blocked or scene.loaded_schema_version > SavePipeline.CURRENT_SCHEMA_VERSION:
+DEP-05 | scripts/controller/dialogs.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : scene.loaded_schema_version = maxi(SavePipeline.MIN_SUPPORTED_SCHEMA_VERSION, int(mig["source_schema_version"]))
+DEP-05 | scripts/controller/dialogs.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var budget: Dictionary = SavePipeline.check_web_payload_budget_from_json(JSON.stringify(payload))
+DEP-05 | scripts/controller/dialogs.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var budget: Dictionary = SavePipeline.check_web_payload_budget_from_json(encoded_payload)
+DEP-05 | scripts/controller/dialogs.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var building_check: Dictionary = SavePipeline.inspect_save_buildings(building_records, GameData.BUILDINGS)
+DEP-05 | scripts/controller/dialogs.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var fver: int = int(mig.get("schema_version", SavePipeline.CURRENT_SCHEMA_VERSION + 1))
+DEP-05 | scripts/controller/dialogs.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var mig: Dictionary = SavePipeline.inspect_and_migrate(raw_data)
+DEP-05 | scripts/controller/dialogs.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> pillowfort/storage.gd : scene._unsub_auto_save = PillowfortStorage.on_auto_save(
+DEP-05 | scripts/controller/dialogs.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.set_serialized_value(GameData.SAVE_KEY, encoded_payload, payload)
+DEP-05 | scripts/controller/dialogs.gd -> scripts/game_data.gd : for exp_def in GameData.EXPEDITIONS: | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/controller/hud_build.gd -> scripts/game_data.gd : rbox.tooltip_text = GameData.get_resource_name(rkey) | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/controller/hud_panels.gd -> scripts/game_data.gd : for cid in GameData.SEASONAL_CROP_ORDER: | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/controller/hud_refresh.gd -> scripts/game_data.gd : for bid in GameData.BUILDINGS.keys(): | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/controller/hud_status.gd -> scripts/tech_tree_modal.gd : scene.tech_tree_modal = TechTreeModal.new() | scripts/tech_tree_modal.gd -> scripts/game_data.gd : for branch_cfg in GameData.TECH_BRANCHES: | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/controller/inspector.gd -> scripts/game_data.gd : var cost: Dictionary = GameData.get_upgrade_cost(str(b["type"]), lv) | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/event_inbox_modal.gd -> scripts/game_data.gd : parts.append("即时花费 %d %s" % [int(cost[ck]), GameData.get_resource_name(str(ck))]) | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/hero_garrison_modal.gd -> scripts/game_data.gd : hero_lv_label.text = "%s「%s」 · Lv.1/10" % [GameData.HERO_TITLE, GameData.HERO_NAME] | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/landmark_modal.gd -> scripts/game_data.gd : parts.append("%s ×%d" % [GameData.get_resource_name(str(rk)), int(pending_r[rk])]) | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/noble_rank_modal.gd -> scripts/game_data.gd : var cur_def: Dictionary = GameData.get_noble_rank_def(cur_idx) | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/outpost_modal.gd -> scripts/game_data.gd : ship_item_opt.add_item(GameData.get_resource_name(iid)) | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/pastoral_modal.gd -> scripts/game_data.gd : var tr: Dictionary = GameData.get_trait_by_id(str(sel_v.trait_id)) | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/tech_tree_modal.gd -> scripts/game_data.gd : for branch_cfg in GameData.TECH_BRANCHES: | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/title_screen.gd -> scenes/main.tscn : get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : "error": "建筑无法完整还原，已保留原档：%s" % SavePipeline.format_unrestorable(unrestorable),
+DEP-05 | scripts/title_screen.gd -> scenes/main.tscn : get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : SavePipeline.format_unrestorable(unrestorable_buildings),
+DEP-05 | scripts/title_screen.gd -> scenes/main.tscn : get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : const SavePipeline = preload("res://infrastructure/persistence/save_pipeline.gd")
+DEP-05 | scripts/title_screen.gd -> scenes/main.tscn : get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : if scene.save_overwrite_blocked or scene.loaded_schema_version > SavePipeline.CURRENT_SCHEMA_VERSION:
+DEP-05 | scripts/title_screen.gd -> scenes/main.tscn : get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : scene.loaded_schema_version = maxi(SavePipeline.MIN_SUPPORTED_SCHEMA_VERSION, int(mig["source_schema_version"]))
+DEP-05 | scripts/title_screen.gd -> scenes/main.tscn : get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var budget: Dictionary = SavePipeline.check_web_payload_budget_from_json(JSON.stringify(payload))
+DEP-05 | scripts/title_screen.gd -> scenes/main.tscn : get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var budget: Dictionary = SavePipeline.check_web_payload_budget_from_json(encoded_payload)
+DEP-05 | scripts/title_screen.gd -> scenes/main.tscn : get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var building_check: Dictionary = SavePipeline.inspect_save_buildings(building_records, GameData.BUILDINGS)
+DEP-05 | scripts/title_screen.gd -> scenes/main.tscn : get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var fver: int = int(mig.get("schema_version", SavePipeline.CURRENT_SCHEMA_VERSION + 1))
+DEP-05 | scripts/title_screen.gd -> scenes/main.tscn : get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> infrastructure/persistence/save_pipeline.gd : var mig: Dictionary = SavePipeline.inspect_and_migrate(raw_data)
+DEP-05 | scripts/title_screen.gd -> scenes/main.tscn : get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> pillowfort/storage.gd : scene._unsub_auto_save = PillowfortStorage.on_auto_save(
+DEP-05 | scripts/title_screen.gd -> scenes/main.tscn : get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/controller/persistence.gd : const PersistenceOps = preload("res://scripts/controller/persistence.gd") | scripts/controller/persistence.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.set_serialized_value(GameData.SAVE_KEY, encoded_payload, payload)
+DEP-05 | scripts/title_screen.gd -> scenes/main.tscn : get_tree().change_scene_to_file("res://scenes/main.tscn") | scenes/main.tscn -> scripts/game_controller.gd : [ext_resource type="Script" path="res://scripts/game_controller.gd" id="1"] | scripts/game_controller.gd -> scripts/game_data.gd : if GameData.pending_load_save and not GameData.cached_save_data.is_empty(): | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/title_screen.gd -> scripts/game_data.gd : theme = GameData.create_ui_theme() | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/world_overlay.gd -> scripts/game_data.gd : var wtype: String = str(w_snap.get("weather_type", GameData.SEASONS[controller.season_index]["weather"])) | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)
+DEP-05 | scripts/world_renderer.gd -> scripts/game_data.gd : var season: Dictionary = GameData.SEASONS[controller.season_index] | scripts/game_data.gd -> pillowfort/storage.gd : var res: Dictionary = await PillowfortStorage.get_value(SAVE_KEY, null)

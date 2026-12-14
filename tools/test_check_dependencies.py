@@ -5,7 +5,8 @@ Environment: Python 3.11+, gdtoolkit==4.8.0 (or uv run --no-project --with gdtoo
 Does: Run ARCH-01/02 automated regression cases for tools/check_dependencies.py using isolated
 temporary Godot project copies (valid entry, private entry, 3-file cycle, UI->storage forwarding,
 module->scene_state bypass, reverse test load, missing file, empty dir, legacy swap, stable graph
-export, core->helper->gameplay, new-module->legacy-helper->storage, and exception rule scoping).
+export, core->helper->gameplay, core/module->helper->game_controller, new-module->legacy-helper->storage,
+and exception rule scoping).
 Does not: Modify game/ or player saves.
 Reads: tools/check_dependencies.py and game/ (read-only copy for legacy swap check).
 Writes: Only inside tempfile.TemporaryDirectory().
@@ -22,9 +23,9 @@ CHECKER = ROOT / 'tools' / 'check_dependencies.py'
 GAME = ROOT / 'game'
 
 
-def _run_checker(project_dir: Path, *extra: str) -> tuple[int, str]:
+def _run_checker(project_dir: Path, *extra: str, checker: Path = CHECKER) -> tuple[int, str]:
     res = subprocess.run(
-        [sys.executable, str(CHECKER), str(project_dir), *extra],
+        [sys.executable, str(checker), str(project_dir), *extra],
         capture_output=True,
         text=True,
         encoding='utf-8',
@@ -48,16 +49,16 @@ def _make_valid_base(base: Path) -> None:
             'project.godot': 'config_version=5\n\n[application]\nrun/main_scene="res://scenes/main.tscn"\n',
             'scenes/main.tscn': '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://app/main.gd" id="1"]\n',
             'core/clock/clock.gd': 'extends RefCounted\nfunc tick() -> int:\n\treturn 1\n',
-            'modules/alpha/alpha_rules.gd': 'extends RefCounted\nstatic func value() -> int:\n\treturn 42\n',
-            'modules/alpha/alpha_api.gd': (
+            'modules/history/history_rules.gd': 'extends RefCounted\nstatic func value() -> int:\n\treturn 42\n',
+            'modules/history/history_api.gd': (
                 'extends RefCounted\n'
-                'const Rules = preload("res://modules/alpha/alpha_rules.gd")\n'
+                'const Rules = preload("res://modules/history/history_rules.gd")\n'
                 'const Clock = preload("res://core/clock/clock.gd")\n'
                 'static func run() -> int:\n\treturn Rules.value()\n'
             ),
             'app/main.gd': (
                 'extends Node\n'
-                'const Alpha = preload("res://modules/alpha/alpha_api.gd")\n'
+                'const Alpha = preload("res://modules/history/history_api.gd")\n'
                 'func start() -> int:\n\treturn Alpha.run()\n'
             ),
             'presentation/hud.gd': (
@@ -66,7 +67,7 @@ def _make_valid_base(base: Path) -> None:
             ),
             'pillowfort/storage.gd': 'extends Node\nfunc save_it() -> void:\n\tpass\n',
             'scripts/controller/scene_state.gd': 'extends Node2D\n',
-            'tests/test_sample_e2e.gd': 'extends Node\nconst Alpha = preload("res://modules/alpha/alpha_api.gd")\n',
+            'tests/test_sample_e2e.gd': 'extends Node\nconst Alpha = preload("res://modules/history/history_api.gd")\n',
             'tests/test_sample_e2e.tscn': '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://tests/test_sample_e2e.gd" id="1"]\n',
         },
     )
@@ -91,13 +92,13 @@ def _test_mini_cases() -> None:
         root = Path(tmp)
         _make_valid_base(root)
         _write_files(root, {
-            'modules/beta/beta_api.gd': 'extends RefCounted\nconst R = preload("res://modules/alpha/alpha_rules.gd")\n',
+            'modules/population/population_api.gd': 'extends RefCounted\nconst R = preload("res://modules/history/history_rules.gd")\n',
         })
         code, out = _run_checker(root)
-        _assert(code != 0 and 'DEP-03' in out and 'modules/beta/beta_api.gd' in out and 'modules/alpha/alpha_rules.gd' in out,
+        _assert(code != 0 and 'DEP-03' in out and 'modules/population/population_api.gd' in out and 'modules/history/history_rules.gd' in out,
                 'private_entry_rejected', out)
         _write_files(root, {
-            'modules/beta/beta_api.gd': 'extends RefCounted\nconst A = preload("res://modules/alpha/alpha_api.gd")\n',
+            'modules/population/population_api.gd': 'extends RefCounted\nconst A = preload("res://modules/history/history_api.gd")\n',
         })
         code2, out2 = _run_checker(root)
         _assert(code2 == 0, 'private_entry_fixed', out2)
@@ -107,13 +108,13 @@ def _test_mini_cases() -> None:
         root = Path(tmp)
         _make_valid_base(root)
         _write_files(root, {
-            'modules/a/a_api.gd': 'extends RefCounted\nconst B = preload("res://modules/b/b_api.gd")\n',
-            'modules/b/b_api.gd': 'extends RefCounted\nconst C = preload("res://modules/c/c_api.gd")\n',
-            'modules/c/c_api.gd': 'extends RefCounted\nconst A = preload("res://modules/a/a_api.gd")\n',
+            'modules/economy/economy_api.gd': 'extends RefCounted\nconst B = preload("res://modules/ecology/ecology_api.gd")\n',
+            'modules/ecology/ecology_api.gd': 'extends RefCounted\nconst C = preload("res://modules/production/production_api.gd")\n',
+            'modules/production/production_api.gd': 'extends RefCounted\nconst A = preload("res://modules/economy/economy_api.gd")\n',
         })
         code, out = _run_checker(root)
-        _assert(code != 0 and 'DEP-04' in out and 'modules/a/a_api.gd' in out, 'three_file_cycle_rejected', out)
-        _write_files(root, {'modules/c/c_api.gd': 'extends RefCounted\n'})
+        _assert(code != 0 and 'DEP-04' in out and 'modules/economy/economy_api.gd' in out, 'three_file_cycle_rejected', out)
+        _write_files(root, {'modules/production/production_api.gd': 'extends RefCounted\n'})
         code2, out2 = _run_checker(root)
         _assert(code2 == 0, 'three_file_cycle_fixed', out2)
 
@@ -140,7 +141,7 @@ def _test_mini_cases() -> None:
         root = Path(tmp)
         _make_valid_base(root)
         _write_files(root, {
-            'modules/alpha/alpha_api.gd': 'extends RefCounted\nconst S = preload("res://scripts/controller/scene_state.gd")\n',
+            'modules/history/history_api.gd': 'extends RefCounted\nconst S = preload("res://scripts/controller/scene_state.gd")\n',
         })
         code, out = _run_checker(root)
         _assert(code != 0 and 'DEP-01' in out and 'scripts/controller/scene_state.gd' in out,
@@ -169,10 +170,10 @@ def _test_mini_cases() -> None:
         root = Path(tmp)
         _make_valid_base(root)
         _write_files(root, {
-            'app/main.gd': 'extends Node\nconst Missing = preload("res://modules/alpha/nope.gd")\n',
+            'app/main.gd': 'extends Node\nconst Missing = preload("res://modules/history/nope.gd")\n',
         })
         code, out = _run_checker(root)
-        _assert(code != 0 and 'missing' in out and 'modules/alpha/nope.gd' in out, 'missing_file_rejected', out)
+        _assert(code != 0 and 'missing' in out and 'modules/history/nope.gd' in out, 'missing_file_rejected', out)
 
     # 8. Empty directory (no GDScript files) fails
     with tempfile.TemporaryDirectory(prefix='arch02-empty-') as tmp:
@@ -216,7 +217,7 @@ def _test_graph_export_stable() -> None:
         _write_files(root, {
             'scripts/controller/policy.gd': (
                 'extends RefCounted\n'
-                'const Api = preload("res://modules/alpha/alpha_api.gd")\n'
+                'const Api = preload("res://modules/history/history_api.gd")\n'
             ),
             'scripts/game_data.gd': (
                 'extends Node\n'
@@ -244,14 +245,14 @@ def _test_graph_export_stable() -> None:
         def find(source: str, target: str) -> dict:
             return next((e for e in edges if e['source'] == source and e['target'] == target), {})
 
-        policy_edge = find('scripts/controller/policy.gd', 'modules/alpha/alpha_api.gd')
+        policy_edge = find('scripts/controller/policy.gd', 'modules/history/history_api.gd')
         _assert(
             policy_edge.get('line') == 2
             and 'preload' in policy_edge.get('expression', '')
             and policy_edge.get('ref_type') == 'direct'
             and policy_edge.get('target_kind') == 'script'
             and policy_edge.get('source_module') == 'controller'
-            and policy_edge.get('target_module') == 'modules/alpha',
+            and policy_edge.get('target_module') == 'modules/history',
             'graph_policy_edge_fields',
             str(policy_edge),
         )
@@ -282,6 +283,16 @@ def _test_legacy_exception_scope() -> None:
             ),
         })
         code, out = _run_checker(root)
+        _assert(code != 0 and 'new legacy dependency: DEP-05 app/bridge.gd:2' in out,
+                'unregistered_caller_rejected', out)
+        checker = root / 'check_dependencies.py'
+        shutil.copyfile(CHECKER, checker)
+        (root / 'legacy_dependencies.txt').write_text(
+            'DEP-05 | app/bridge.gd -> scripts/game_data.gd : const Data = preload("res://scripts/game_data.gd")'
+            ' | scripts/game_data.gd -> pillowfort/storage.gd : const Store = preload("res://pillowfort/storage.gd")\n',
+            encoding='utf8',
+        )
+        code, out = _run_checker(root, checker=checker)
         _assert(code == 0 and 'errors=0' in out and 'legacy=1' in out,
                 'legacy_direct_edge_still_recorded', out)
 
@@ -295,7 +306,7 @@ def _test_legacy_exception_scope() -> None:
                 'const Policy = preload("res://scripts/town_policy.gd")\n'
             ),
         })
-        code2, out2 = _run_checker(root)
+        code2, out2 = _run_checker(root, checker=checker)
         _assert(
             code2 != 0
             and 'DEP-05' in out2
@@ -340,6 +351,20 @@ def _test_exception_rule_scope() -> None:
         )
 
 
+def _test_new_controller_bridge() -> None:
+    """An unregistered controller call must not inherit directory-wide approval."""
+    with tempfile.TemporaryDirectory(prefix='arch02-callsite-') as tmp:
+        root = Path(tmp)
+        _write_files(root, {
+            'project.godot': 'config_version=5\n',
+            'scripts/game_data.gd': 'extends Node\n',
+            'scripts/controller/new_feature.gd': 'extends Node\nconst Data = preload("res://scripts/game_data.gd")\n',
+        })
+        code, out = _run_checker(root)
+        _assert(code != 0 and 'DEP-04(module-bridge) scripts/controller/new_feature.gd:2' in out,
+                'new_controller_bridge_rejected', out)
+
+
 def _test_core_helper_dep02() -> None:
     """Core reaching gameplay through a shared helper must fail and show every hop line."""
     with tempfile.TemporaryDirectory(prefix='arch02-core-helper-') as tmp:
@@ -352,25 +377,66 @@ def _test_core_helper_dep02() -> None:
             ),
             'scripts/helper.gd': (
                 'extends RefCounted\n'
-                'const Api = preload("res://modules/b/b_api.gd")\n'
+                'const Api = preload("res://modules/ecology/ecology_api.gd")\n'
             ),
-            'modules/b/b_api.gd': 'extends RefCounted\n',
+            'modules/ecology/ecology_api.gd': 'extends RefCounted\n',
         })
         code, out = _run_checker(root)
         _assert(
             code != 0
             and 'DEP-02' in out
-            and 'core/x.gd:2 -> scripts/helper.gd | scripts/helper.gd:2 -> modules/b/b_api.gd' in out,
+            and 'core/x.gd:2 -> scripts/helper.gd | scripts/helper.gd:2 -> modules/ecology/ecology_api.gd' in out,
             'core_helper_dep02_with_lines',
             out,
         )
+
+
+def _test_indirect_dep07_game_controller() -> None:
+    """Core or module reaching game_controller through a helper must fail with every hop."""
+    cases = [
+        (
+            'core',
+            'core/x.gd',
+            'DEP-07 core/x.gd:2 -> scripts/helper.gd | '
+            'scripts/helper.gd:2 -> scripts/game_controller.gd',
+        ),
+        (
+            'module',
+            'modules/economy/economy_api.gd',
+            'DEP-07 modules/economy/economy_api.gd:2 -> scripts/helper.gd | '
+            'scripts/helper.gd:2 -> scripts/game_controller.gd',
+        ),
+    ]
+    for label, source, expected in cases:
+        with tempfile.TemporaryDirectory(prefix=f'arch02-dep07-{label}-') as tmp:
+            root = Path(tmp)
+            _make_valid_base(root)
+            _write_files(root, {
+                source: 'extends RefCounted\nconst Helper = preload("res://scripts/helper.gd")\n',
+                'scripts/helper.gd': (
+                    'extends RefCounted\n'
+                    'const Game = preload("res://scripts/game_controller.gd")\n'
+                ),
+                'scripts/game_controller.gd': 'extends Node\n',
+            })
+            code, out = _run_checker(root)
+            _assert(
+                code != 0 and expected in out,
+                f'{label}_helper_indirect_dep07_rejected',
+                out,
+            )
+            _write_files(root, {'scripts/helper.gd': 'extends RefCounted\n'})
+            code2, out2 = _run_checker(root)
+            _assert(code2 == 0, f'{label}_helper_indirect_dep07_fixed', out2)
 
 
 if __name__ == '__main__':
     _test_mini_cases()
     _test_legacy_swap()
     _test_graph_export_stable()
+    _test_new_controller_bridge()
     _test_legacy_exception_scope()
     _test_exception_rule_scope()
     _test_core_helper_dep02()
+    _test_indirect_dep07_game_controller()
     print('ALL_ARCH02_DEP_TESTS_PASSED')

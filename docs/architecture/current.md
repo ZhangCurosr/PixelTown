@@ -71,7 +71,7 @@ flowchart LR
 - **状态归属与存档键**：状态归对局实例 `scene.policy_state`（[scene_state.gd](../../game/scripts/controller/scene_state.gd)），模块不持有节点。存档只读写 `extensions.policy`（字段 `route_id`、`chosen_day`、`last_switch_day`、`projects`），写入时保留 `extensions` 下其余未知同级键。读档与新局初始化分开，不依赖 `persistence.gd::_hydrate_people_state_from_data` 顺序。
 - **调用方与消费方**：命令入口 `game_controller.gd::choose_town_policy` / `build_policy_project` → `controller/policy.gd` → `policy_api.gd`；订阅刷新方为 [noble_rank_modal.gd](../../game/scripts/noble_rank_modal.gd) 与 [caravan_market_modal.gd](../../game/scripts/caravan_market_modal.gd)；只读倍率消费方在 `assignments.gd::production_factors`（检视面板经 `production_info`）、`market.gd::complete_caravan_order`、`research.gd::get_research_speed_mult`。
 - **失败行为**：前置条件不足或 `debit` 回调返回 `false` 时，返回 `{"ok": false, "reason": String}`；`policy_state`、库存、HUD 与已建工程保持原状，不发成功通知、不触发 `_save_checkpoint`。
-- **依赖边与约束**：`controller/policy.gd` → `modules/governance/policy_api.gd` → `scripts/town_policy.gd`。模块不引用 `game_controller.gd`、`scene_state.gd`、`*_modal.gd` 或 `pillowfort/storage.gd`。
+- **依赖方向**　`controller/policy.gd` 和旧入口 `scripts/town_policy.gd` 都指向 `modules/governance/policy_api.gd`。治理模块内保留一份政策规则。治理模块不引用场景、弹窗或存档脚本。
 - **怎么跑测试**：
   ```powershell
   uv run --no-project --with gdtoolkit==4.8.0 python tools/check_dependencies.py
@@ -99,13 +99,16 @@ flowchart LR
 
 ```powershell
 uv run --no-project --with gdtoolkit==4.8.0 python tools/test_dependencies.py
+uv run --no-project --with gdtoolkit==4.8.0 python tools/test_check_dependencies.py
 uv run --no-project --with gdtoolkit==4.8.0 python tools/check_dependencies.py
 python tools/run_scenes.py policy people neighborhood
 python tools/run_scenes.py
 git diff --check
 ```
 
-先跑隔离反例，再扫真实项目。检查器读项目、脚本、场景和资源。它查静态直接引用、缺失路径和文件级环。还沿已解析路径追查核心和玩法对界面、存储、完整场景的依赖。跨玩法检查以 `modules/` 下一级目录为边界，在首次进入另一玩法时检查 `_api.gd` 后缀。文件图和玩法图各报首个环，修复后重跑。
+先跑隔离反例，再扫真实项目。检查器读项目、脚本、场景和资源。它查静态引用、缺失路径和文件级环。它还追查通往界面、存储和主控制器的间接引用。跨玩法调用只能走登记的公开入口。文件图和模块图各报首个环，修复后重跑。
+
+`tools/legacy_dependencies.txt` 记录尚未拆开的旧调用。每条记录含规则、源文件、目标和调用语句。相同语句出现两次就占两条。插入空行不影响核对。新增调用、改换目标或借用别处的例外都会报错。迁走一处调用后，移除对应记录。旧控制器通往脚本和场景的登记项只豁免模块环检查。文件环仍会报错。动态路径、运行时信号和界面写入还要人工核查。
 
 本轮发现 `policy_api.gd → town_policy.gd → game_data.gd → storage.gd`。政策只需资源名称。已把 16 个名称和未知编号回退移到 `content/icons.gd`。`GameData.get_resource_name` 仍按原签名转发。`game_data.gd` 从首轮的 313 行降到 296 行。
 

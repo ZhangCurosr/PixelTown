@@ -5,14 +5,14 @@ Environment: Python 3.11+, gdtoolkit==4.8.0.
 Does: Read Godot scripts, scenes, resources and project.godot; export a deterministic
 dependency graph and check static architecture boundaries without executing Godot.
 Does not: Write to game/ or player saves, or trace runtime signal/dictionary mutations.
-Reads: <game>/project.godot, *.gd, *.tscn, *.tres.
+Reads: <game>/project.godot, *.gd, *.tscn, *.tres and tools/legacy_dependencies.txt.
 Writes: Optional JSON graph file when --graph <path> is given.
 """
 import argparse
 import json
 import re
 import sys
-from collections import deque
+from collections import Counter, deque
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
@@ -319,11 +319,13 @@ _UI_SCRIPTS = {
     'scripts/controller/hud_status.gd',
     'scripts/controller/dialogs.gd',
     'scripts/controller/inspector.gd',
+    'scripts/town_advisor.gd',
+    'scripts/town_journal_modal.gd',
 }
 
 _STORAGE_TARGETS = {'pillowfort/storage.gd'}
 
-# Exact callsite edges inherited from the pre-migration monolith; cannot be swapped for new targets.
+# Candidate edges still require a matching callsite in legacy_dependencies.txt.
 LEGACY_EDGE_EXCEPTIONS = {
     ('DEP-01', 'scripts/game_data.gd', 'scripts/ui_theme.gd'),
     ('DEP-05', 'scripts/game_data.gd', 'pillowfort/storage.gd'),
@@ -333,10 +335,7 @@ LEGACY_EDGE_EXCEPTIONS = {
     ('DEP-05', 'scripts/title_screen.gd', 'scenes/main.tscn'),
 }
 
-# Exact transitional edges allowed in the legacy controller<->scripts<->scenes<->governance bridge.
-LEGACY_MODULE_CYCLE_ALLOW = {
-    ('modules/governance/policy_api.gd', 'scripts/town_policy.gd'),
-}
+LEGACY_FILE = Path(__file__).with_name('legacy_dependencies.txt')
 
 
 def _is_ui_file(path: str) -> bool:
@@ -351,6 +350,27 @@ def _is_ui_file(path: str) -> bool:
 def _is_storage_file(path: str) -> bool:
     """Return True if path is a storage/persistence backend."""
     return path in _STORAGE_TARGETS or path.startswith('infrastructure/persistence/')
+
+
+# Real gameplay modules expose exactly one registered public entry each.
+PUBLIC_MODULE_ENTRIES = frozenset({
+    'modules/ecology/ecology_api.gd',
+    'modules/economy/economy_api.gd',
+    'modules/exploration/exploration_api.gd',
+    'modules/finance/ledger_api.gd',
+    'modules/geography/geography_api.gd',
+    'modules/governance/policy_api.gd',
+    'modules/history/history_api.gd',
+    'modules/intelligence/agent_ai_api.gd',
+    'modules/inventory/inventory_api.gd',
+    'modules/population/population_api.gd',
+    'modules/production/production_api.gd',
+})
+
+
+def _is_public_module_entry(dst: str) -> bool:
+    """Return True only for a registered real module entry."""
+    return dst in PUBLIC_MODULE_ENTRIES
 
 
 def violation(src: str, dst: str) -> str:
@@ -370,7 +390,7 @@ def violation(src: str, dst: str) -> str:
         if len(parts) >= 3:
             dst_mod = parts[1]
             same_mod = src.startswith(f'modules/{dst_mod}/')
-            is_public = dst.endswith('_api.gd') or parts[-1] == 'api.gd'
+            is_public = _is_public_module_entry(dst)
             if not same_mod and not is_public:
                 return 'DEP-03'
     if src.startswith((LEGACY, 'modules/', 'core/', 'content/', 'app/', 'intelligence/')) and dst == 'scripts/game_controller.gd':
@@ -378,17 +398,27 @@ def violation(src: str, dst: str) -> str:
     return ''
 
 
-def _is_legacy_bridge_edge(src: str, dst: str) -> bool:
-    """Allow only the documented pre-migration facade/scene/content bridge in module-cycle checks."""
-    if (src, dst) in LEGACY_MODULE_CYCLE_ALLOW:
-        return True
-    if src == 'scripts/game_controller.gd' and dst.startswith(LEGACY):
-        return True
-    if src.startswith(LEGACY) and dst.startswith(('scripts/', 'scenes/')):
-        return True
-    if src.startswith('scenes/') and dst.startswith('scripts/'):
-        return True
-    return False
+def _legacy_signature(hit: str, expressions: dict[tuple[str, int, str], str]) -> str:
+    """Match each hop by source, target and statement, allowing unrelated line shifts."""
+    rule, chain = hit.split(' ', 1)
+    parts = [rule]
+    for hop in chain.split(' | '):
+        location, target = hop.split(' -> ', 1)
+        source, line = location.rsplit(':', 1)
+        parts.append(f'{source} -> {target} : {expressions[source, int(line), target]}')
+    return ' | '.join(parts)
+
+
+def _check_legacy_sites(graph: dict, hits: list[str], errors: list[str]) -> None:
+    """Reject new callers, rerouted paths, changed expressions and duplicate calls."""
+    expressions = {(e['source'], e['line'], e['target']): e['expression'] for e in graph['edges']}
+    remaining = Counter(LEGACY_FILE.read_text(encoding='utf8').splitlines())
+    for hit in sorted(set(hits)):
+        signature = _legacy_signature(hit, expressions)
+        if remaining[signature] <= 0:
+            errors.append(f'new legacy dependency: {hit}')
+        else:
+            remaining[signature] -= 1
 
 
 def _describe_path(path: list[str], lines: list[int]) -> str:
@@ -487,7 +517,7 @@ def _is_private_module_target(src: str, dst: str) -> bool:
     if len(parts) < 3 or parts[0] != 'modules':
         return False
     same_mod = src.startswith(f'modules/{parts[1]}/')
-    is_public = dst.endswith('_api.gd') or parts[-1] == 'api.gd'
+    is_public = _is_public_module_entry(dst)
     return not same_mod and not is_public
 
 
@@ -541,6 +571,11 @@ def _scan_source_violations(
         ):
             if len(p) > 2:
                 errors.append(f'DEP-07 {_describe_path(p, lines)}')
+        for p, lines in _find_indirect_paths(
+            adj, src, lambda x: x == 'scripts/game_controller.gd', 'DEP-07', legacy_hits
+        ):
+            if len(p) > 2:
+                errors.append(f'DEP-07 {_describe_path(p, lines)}')
 
     if not src.startswith(TEST) and src != 'project.godot':
         for p, lines in _find_indirect_paths(adj, src, lambda x: x.startswith(TEST), 'DEP-08', legacy_hits):
@@ -560,7 +595,7 @@ def _collect_module_edges(graph: dict, legacy_hits: list[str]) -> dict[tuple[str
         sm, tm = edge['source_module'], edge['target_module']
         if not sm or not tm or sm == tm:
             continue
-        if _is_legacy_bridge_edge(src, dst):
+        if sm == 'controller' and tm in ('scripts', 'scenes'):
             legacy_hits.append(f"DEP-04(module-bridge) {src}:{edge['line']} -> {dst}")
         else:
             mod_edges.setdefault((sm, tm), f"{src}:{edge['line']} -> {dst}")
@@ -635,6 +670,7 @@ def check(root: Path, graph_out: Path | None = None) -> int:
             edges_map.setdefault((src, dst), line)
 
     _check_indirect_and_cycles(graph, edges_map, errors, legacy_hits)
+    _check_legacy_sites(graph, legacy_hits, errors)
     dep06_checks = _collect_dep06_manual_checks(root, graph['scanned_files'])
     errors = sorted(set(errors))
     legacy_hits = sorted(set(legacy_hits))
@@ -668,4 +704,3 @@ if __name__ == '__main__':
     ns = _parse_args(sys.argv[1:])
     directory = Path(ns.directory) if ns.directory else Path(__file__).resolve().parents[1] / 'game'
     sys.exit(check(directory.resolve(), ns.graph))
-
