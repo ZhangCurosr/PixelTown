@@ -2,13 +2,15 @@
 """python tools/test_check_dependencies.py
 
 Environment: Python 3.11+, gdtoolkit==4.8.0 (or uv run --no-project --with gdtoolkit==4.8.0).
-Does: Run ARCH-02 automated regression cases for tools/check_dependencies.py using isolated
+Does: Run ARCH-01/02 automated regression cases for tools/check_dependencies.py using isolated
 temporary Godot project copies (valid entry, private entry, 3-file cycle, UI->storage forwarding,
-module->scene_state bypass, reverse test load, missing file, empty dir, legacy swap).
+module->scene_state bypass, reverse test load, missing file, empty dir, legacy swap, stable graph
+export, core->helper->gameplay, new-module->legacy-helper->storage, and exception rule scoping).
 Does not: Modify game/ or player saves.
 Reads: tools/check_dependencies.py and game/ (read-only copy for legacy swap check).
 Writes: Only inside tempfile.TemporaryDirectory().
 """
+import json
 import shutil
 import subprocess
 import sys
@@ -20,9 +22,9 @@ CHECKER = ROOT / 'tools' / 'check_dependencies.py'
 GAME = ROOT / 'game'
 
 
-def _run_checker(project_dir: Path) -> tuple[int, str]:
+def _run_checker(project_dir: Path, *extra: str) -> tuple[int, str]:
     res = subprocess.run(
-        [sys.executable, str(CHECKER), str(project_dir)],
+        [sys.executable, str(CHECKER), str(project_dir), *extra],
         capture_output=True,
         text=True,
         encoding='utf-8',
@@ -206,7 +208,169 @@ def _test_legacy_swap() -> None:
         )
 
 
+def _test_graph_export_stable() -> None:
+    """Two exports of the same tree must match, with line and module fields for each edge."""
+    with tempfile.TemporaryDirectory(prefix='arch01-graph-') as tmp:
+        root = Path(tmp)
+        _make_valid_base(root)
+        _write_files(root, {
+            'scripts/controller/policy.gd': (
+                'extends RefCounted\n'
+                'const Api = preload("res://modules/alpha/alpha_api.gd")\n'
+            ),
+            'scripts/game_data.gd': (
+                'extends Node\n'
+                'const Buildings = preload("res://content/buildings.gd")\n'
+            ),
+            'content/buildings.gd': 'extends RefCounted\n',
+        })
+        first, second = root / 'graph1.json', root / 'graph2.json'
+        code1, out1 = _run_checker(root, '--graph', str(first))
+        code2, out2 = _run_checker(root, '--graph', str(second))
+        _assert(code1 == 0 and code2 == 0, 'graph_export_exit_0', out1 + out2)
+        _assert(first.read_bytes() == second.read_bytes(), 'graph_export_repeat_identical')
+
+        graph = json.loads(first.read_text(encoding='utf-8'))
+        for key in ('scanned_files', 'parse_failures', 'entry_point', 'autoloads',
+                    'global_classes', 'omitted_syntax', 'edges'):
+            _assert(key in graph, f'graph_key_{key}')
+        _assert(graph['entry_point'] == 'res://scenes/main.tscn', 'graph_entry_point',
+                str(graph['entry_point']))
+        _assert(graph['scanned_files'] == sorted(graph['scanned_files']), 'graph_scanned_sorted')
+        edges = graph['edges']
+        order = lambda e: (e['source'], e['line'], e['target'] or '', e['ref_type'], e['expression'])
+        _assert(edges == sorted(edges, key=order), 'graph_edges_sorted')
+
+        def find(source: str, target: str) -> dict:
+            return next((e for e in edges if e['source'] == source and e['target'] == target), {})
+
+        policy_edge = find('scripts/controller/policy.gd', 'modules/alpha/alpha_api.gd')
+        _assert(
+            policy_edge.get('line') == 2
+            and 'preload' in policy_edge.get('expression', '')
+            and policy_edge.get('ref_type') == 'direct'
+            and policy_edge.get('target_kind') == 'script'
+            and policy_edge.get('source_module') == 'controller'
+            and policy_edge.get('target_module') == 'modules/alpha',
+            'graph_policy_edge_fields',
+            str(policy_edge),
+        )
+        data_edge = find('scripts/game_data.gd', 'content/buildings.gd')
+        _assert(
+            data_edge.get('line') == 2
+            and data_edge.get('target_module') == 'content'
+            and data_edge.get('target_kind') == 'script',
+            'graph_game_data_edge_fields',
+            str(data_edge),
+        )
+
+
+def _test_legacy_exception_scope() -> None:
+    """Keep the exact legacy storage edge, but alert when a new module hides behind it."""
+    with tempfile.TemporaryDirectory(prefix='arch02-bridge-') as tmp:
+        root = Path(tmp)
+        _write_files(root, {
+            'project.godot': 'config_version=5\n',
+            'pillowfort/storage.gd': 'extends Node\n',
+            'scripts/game_data.gd': (
+                'extends Node\n'
+                'const Store = preload("res://pillowfort/storage.gd")\n'
+            ),
+            'app/bridge.gd': (
+                'extends RefCounted\n'
+                'const Data = preload("res://scripts/game_data.gd")\n'
+            ),
+        })
+        code, out = _run_checker(root)
+        _assert(code == 0 and 'errors=0' in out and 'legacy=1' in out,
+                'legacy_direct_edge_still_recorded', out)
+
+        _write_files(root, {
+            'scripts/town_policy.gd': (
+                'extends RefCounted\n'
+                'const Data = preload("res://scripts/game_data.gd")\n'
+            ),
+            'modules/governance/new_api.gd': (
+                'extends RefCounted\n'
+                'const Policy = preload("res://scripts/town_policy.gd")\n'
+            ),
+        })
+        code2, out2 = _run_checker(root)
+        _assert(
+            code2 != 0
+            and 'DEP-05' in out2
+            and 'modules/governance/new_api.gd:2' in out2
+            and 'scripts/town_policy.gd:2' in out2
+            and 'scripts/game_data.gd:2' in out2
+            and 'pillowfort/storage.gd' in out2,
+            'new_module_behind_legacy_helper_rejected',
+            out2,
+        )
+
+
+def _test_exception_rule_scope() -> None:
+    """A DEP-05 storage exception must not hide a new DEP-01 path to a UI file."""
+    with tempfile.TemporaryDirectory(prefix='arch02-exception-scope-') as tmp:
+        root = Path(tmp)
+        _write_files(root, {
+            'project.godot': 'config_version=5\n',
+            'app/foo.gd': (
+                'extends Node\n'
+                'const Data = preload("res://scripts/game_data.gd")\n'
+            ),
+            'scripts/game_data.gd': (
+                'extends Node\n'
+                'const Store = preload("res://pillowfort/storage.gd")\n'
+            ),
+            'pillowfort/storage.gd': (
+                'extends Node\n'
+                'const Leak = preload("res://presentation/leak.gd")\n'
+            ),
+            'presentation/leak.gd': 'extends Control\n',
+        })
+        code, out = _run_checker(root)
+        _assert(
+            code != 0
+            and 'DEP-01' in out
+            and 'app/foo.gd:2' in out
+            and 'pillowfort/storage.gd:2' in out
+            and 'presentation/leak.gd' in out,
+            'storage_exception_does_not_hide_ui_path',
+            out,
+        )
+
+
+def _test_core_helper_dep02() -> None:
+    """Core reaching gameplay through a shared helper must fail and show every hop line."""
+    with tempfile.TemporaryDirectory(prefix='arch02-core-helper-') as tmp:
+        root = Path(tmp)
+        _write_files(root, {
+            'project.godot': 'config_version=5\n',
+            'core/x.gd': (
+                'extends RefCounted\n'
+                'const Helper = preload("res://scripts/helper.gd")\n'
+            ),
+            'scripts/helper.gd': (
+                'extends RefCounted\n'
+                'const Api = preload("res://modules/b/b_api.gd")\n'
+            ),
+            'modules/b/b_api.gd': 'extends RefCounted\n',
+        })
+        code, out = _run_checker(root)
+        _assert(
+            code != 0
+            and 'DEP-02' in out
+            and 'core/x.gd:2 -> scripts/helper.gd | scripts/helper.gd:2 -> modules/b/b_api.gd' in out,
+            'core_helper_dep02_with_lines',
+            out,
+        )
+
+
 if __name__ == '__main__':
     _test_mini_cases()
     _test_legacy_swap()
+    _test_graph_export_stable()
+    _test_legacy_exception_scope()
+    _test_exception_rule_scope()
+    _test_core_helper_dep02()
     print('ALL_ARCH02_DEP_TESTS_PASSED')

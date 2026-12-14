@@ -391,20 +391,26 @@ def _is_legacy_bridge_edge(src: str, dst: str) -> bool:
     return False
 
 
+def _describe_path(path: list[str], lines: list[int]) -> str:
+    """Render every hop with its own source line, in the graph-checker format."""
+    return ' | '.join(f'{a}:{line} -> {b}' for a, b, line in zip(path, path[1:], lines))
+
+
 def _record_indirect_hit(
     path: list[str],
     nxt: str,
-    step_line: int,
+    lines: list[int],
     is_leg: bool,
-    hits: list[tuple[list[str], int]],
+    hits: list[tuple[list[str], list[int]]],
     legacy_hits: list[str] | None,
     rule: str,
 ) -> None:
     """Record either a real indirect violation or a legacy bridge hit."""
+    full = path + [nxt]
     if not is_leg:
-        hits.append((path + [nxt], step_line))
+        hits.append((full, lines))
     elif legacy_hits is not None:
-        legacy_hits.append(f"{rule} {path[0]}:{step_line} -> {' -> '.join(path[1:] + [nxt])}")
+        legacy_hits.append(f'{rule} {_describe_path(full, lines)}')
 
 
 def _find_indirect_paths(
@@ -413,38 +419,41 @@ def _find_indirect_paths(
     target_pred,
     rule: str,
     legacy_hits: list[str] | None = None,
-) -> list[tuple[list[str], int]]:
-    """BFS for direct/indirect violations, classifying legacy bridge paths separately."""
-    queue: deque[tuple[list[str], int, bool]] = deque([([start], 0, False)])
+    stop_pred=None,
+) -> list[tuple[list[str], list[int]]]:
+    """BFS for direct/indirect violations, keeping every hop's source line."""
+    queue: deque[tuple[list[str], list[int], bool]] = deque([([start], [], False)])
     seen: set[tuple[str, bool]] = {(start, False)}
-    hits: list[tuple[list[str], int]] = []
+    hits: list[tuple[list[str], list[int]]] = []
     while queue:
-        path, first_line, used_legacy = queue.popleft()
+        path, lines, used_legacy = queue.popleft()
         cur = path[-1]
         for nxt, line, ref_type in adj.get(cur, []):
-            step_line = first_line or line
-            is_leg = used_legacy or _is_legacy_exception_edge(rule, cur, nxt)
+            step_lines = lines + [line]
+            is_leg = used_legacy or _is_legacy_exception_edge(rule, start, cur, nxt)
             if target_pred(nxt):
-                _record_indirect_hit(path, nxt, step_line, is_leg, hits, legacy_hits, rule)
+                _record_indirect_hit(path, nxt, step_lines, is_leg, hits, legacy_hits, rule)
+                continue
+            if stop_pred is not None and stop_pred(nxt):
                 continue
             if ref_type == 'runtime_forward' and cur != start:
                 continue
             state = (nxt, is_leg)
             if state not in seen:
                 seen.add(state)
-                queue.append((path + [nxt], step_line, is_leg))
+                queue.append((path + [nxt], step_lines, is_leg))
     return hits
 
 
-def _is_legacy_exception_edge(rule: str, cur: str, nxt: str) -> bool:
-    """Return True if (cur -> nxt) is an inherited pre-migration bridge edge."""
-    if (rule, cur, nxt) in LEGACY_EDGE_EXCEPTIONS:
-        return True
-    if cur == 'scripts/game_data.gd' and nxt in ('scripts/ui_theme.gd', 'pillowfort/storage.gd'):
-        return True
-    if cur == 'scripts/controller/persistence.gd' and nxt == 'infrastructure/persistence/save_pipeline.gd':
-        return True
-    return cur == 'modules/governance/policy_api.gd' and nxt == 'scripts/town_policy.gd'
+_LEGACY_CALLER_ROOTS = ('app/', 'scenes/', 'scripts/')
+
+
+def _is_legacy_exception_edge(rule: str, start: str, cur: str, nxt: str) -> bool:
+    """Allow a legacy caller to use an inherited edge only for the rule it was recorded under."""
+    return (
+        start.startswith(_LEGACY_CALLER_ROOTS)
+        and (rule, cur, nxt) in LEGACY_EDGE_EXCEPTIONS
+    )
 
 
 def _collect_dep06_manual_checks(root: Path, files: list[str]) -> list[dict]:
@@ -461,6 +470,27 @@ def _collect_dep06_manual_checks(root: Path, files: list[str]) -> list[dict]:
     return checks
 
 
+def _is_core_forbidden_target(dst: str) -> bool:
+    """Return True for gameplay, app, intelligence and legacy controller targets."""
+    return dst.startswith(('modules/', LEGACY, 'app/', 'intelligence/'))
+
+
+def _is_module_boundary(dst: str) -> bool:
+    """Return True when a path enters any modules/<name>/ file."""
+    parts = dst.split('/')
+    return len(parts) >= 3 and parts[0] == 'modules'
+
+
+def _is_private_module_target(src: str, dst: str) -> bool:
+    """Return True when dst is a private file of a different module than src."""
+    parts = dst.split('/')
+    if len(parts) < 3 or parts[0] != 'modules':
+        return False
+    same_mod = src.startswith(f'modules/{parts[1]}/')
+    is_public = dst.endswith('_api.gd') or parts[-1] == 'api.gd'
+    return not same_mod and not is_public
+
+
 def _scan_source_violations(
     src: str,
     adj: dict[str, list[tuple[str, int, str]]],
@@ -470,31 +500,52 @@ def _scan_source_violations(
     """Evaluate direct and indirect DEP rules for a single source file."""
     for dst, line, _ in adj[src]:
         rule = violation(src, dst)
-        if not rule:
-            continue
-        if (rule, src, dst) in LEGACY_EDGE_EXCEPTIONS:
-            legacy_hits.append(f'{rule} {src}:{line} -> {dst}')
-        else:
-            errors.append(f'{rule} {src}:{line} -> {dst}')
+        if rule:
+            if (rule, src, dst) in LEGACY_EDGE_EXCEPTIONS:
+                legacy_hits.append(f'{rule} {src}:{line} -> {dst}')
+            else:
+                errors.append(f'{rule} {src}:{line} -> {dst}')
+        if src.startswith(('core/', 'modules/')) and dst == LEGACY + 'scene_state.gd':
+            errors.append(f'DEP-07 {src}:{line} -> {dst}')
 
     if src.startswith(('core/', 'modules/', 'app/', 'intelligence/')):
-        for p, line in _find_indirect_paths(
+        for p, lines in _find_indirect_paths(
             adj, src, lambda x: _is_ui_file(x) or x.startswith(LEGACY), 'DEP-01', legacy_hits
         ):
             if len(p) > 2:
-                errors.append(f"DEP-01 {p[0]}:{line} -> {' -> '.join(p[1:])}")
-        for p, line in _find_indirect_paths(adj, src, _is_storage_file, 'DEP-05', legacy_hits):
+                errors.append(f'DEP-01 {_describe_path(p, lines)}')
+        for p, lines in _find_indirect_paths(adj, src, _is_storage_file, 'DEP-05', legacy_hits):
             if len(p) > 2:
-                errors.append(f"DEP-05 {p[0]}:{line} -> {' -> '.join(p[1:])}")
+                errors.append(f'DEP-05 {_describe_path(p, lines)}')
     elif _is_ui_file(src):
-        for p, line in _find_indirect_paths(adj, src, _is_storage_file, 'DEP-05', legacy_hits):
+        for p, lines in _find_indirect_paths(adj, src, _is_storage_file, 'DEP-05', legacy_hits):
             if len(p) > 2:
-                errors.append(f"DEP-05 {p[0]}:{line} -> {' -> '.join(p[1:])}")
+                errors.append(f'DEP-05 {_describe_path(p, lines)}')
+
+    if src.startswith('core/'):
+        for p, lines in _find_indirect_paths(adj, src, _is_core_forbidden_target, 'DEP-02', legacy_hits):
+            if len(p) > 2:
+                errors.append(f'DEP-02 {_describe_path(p, lines)}')
+
+    if src.startswith('modules/'):
+        for p, lines in _find_indirect_paths(
+            adj, src, lambda x, s=src: _is_private_module_target(s, x), 'DEP-03', legacy_hits,
+            stop_pred=_is_module_boundary,
+        ):
+            if len(p) > 2:
+                errors.append(f'DEP-03 {_describe_path(p, lines)}')
+
+    if src.startswith(('core/', 'modules/')):
+        for p, lines in _find_indirect_paths(
+            adj, src, lambda x: x == LEGACY + 'scene_state.gd', 'DEP-07', legacy_hits
+        ):
+            if len(p) > 2:
+                errors.append(f'DEP-07 {_describe_path(p, lines)}')
 
     if not src.startswith(TEST) and src != 'project.godot':
-        for p, line in _find_indirect_paths(adj, src, lambda x: x.startswith(TEST), 'DEP-08', legacy_hits):
+        for p, lines in _find_indirect_paths(adj, src, lambda x: x.startswith(TEST), 'DEP-08', legacy_hits):
             if len(p) > 2:
-                errors.append(f"DEP-08 {p[0]}:{line} -> {' -> '.join(p[1:])}")
+                errors.append(f'DEP-08 {_describe_path(p, lines)}')
 
 
 def _collect_module_edges(graph: dict, legacy_hits: list[str]) -> dict[tuple[str, str], str]:
@@ -549,7 +600,7 @@ def _check_indirect_and_cycles(
         mod_sorter.prepare()
     except CycleError as exc:
         mcycle = exc.args[1][::-1]
-        errors.extend(f'DEP-04(module) {mod_edges[a, b]}' for a, b in zip(mcycle, mcycle[1:]))
+        errors.extend(f'DEP-04 modules {mod_edges[a, b]}' for a, b in zip(mcycle, mcycle[1:]))
 
 
 def check(root: Path, graph_out: Path | None = None) -> int:
