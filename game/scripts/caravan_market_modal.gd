@@ -328,7 +328,8 @@ func _refresh_caravan_tab() -> void:
 		title_row.add_child(t_lbl)
 
 		var rew_lbl := Label.new()
-		rew_lbl.text = "奖励：+%d 金币  ·  +%d 声望★" % [int(ord["reward_gold"]), int(ord["reward_prestige"])]
+		var eff_gold: int = controller.get_policy_caravan_gold(int(ord["reward_gold"]))
+		rew_lbl.text = "奖励：+%d 金币  ·  +%d 声望★" % [eff_gold, int(ord["reward_prestige"])]
 		rew_lbl.add_theme_font_size_override("font_size", 13)
 		rew_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
 		title_row.add_child(rew_lbl)

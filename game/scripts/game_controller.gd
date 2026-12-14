@@ -5,6 +5,7 @@ const WILDLIFE_SCENE: PackedScene = preload("res://scenes/entities/wildlife.tscn
 const PUSHCART_SCENE: PackedScene = preload("res://scenes/entities/pushcart.tscn")
 const GUARD_SCENE: PackedScene = preload("res://scenes/entities/guard.tscn")
 const HERO_SCENE: PackedScene = preload("res://scenes/entities/hero.tscn")
+const TOWN_ANIMAL_SCENE: PackedScene = preload("res://scenes/entities/town_animal.tscn")
 const WALL_VISUAL_SCRIPT: Script = preload("res://scripts/wall_visual.gd")
 
 # Hero & Guard Garrison Progression State
@@ -121,6 +122,13 @@ var market_supply_shift: Dictionary = {}
 var caravan_node: Node2D = null
 var caravan_label: Label = null
 var caravan_world_pos: Vector2 = Vector2.ZERO
+var loaded_schema_version: int = 8
+var save_extensions: Dictionary = {}
+var event_state: Dictionary = {}
+var people_state: Dictionary = {"next_id": 1, "assignments": []}
+var periodic_event_picker: Callable = Callable()
+const EVENT_PENDING_CAP: int = 3
+const EVENT_HISTORY_CAP: int = 20
 
 # Infinite Procedural Chunk World
 var world_seed: int = 202612
@@ -173,6 +181,12 @@ var _res_atlas_tex: ImageTexture = null
 var _res_atlas_regions: Dictionary = {} # rtype -> AtlasTexture
 var _bld_tex_cache: Dictionary = {}
 var _pending_chunks: Array[Vector2i] = []
+var _neighborhood_cache: Dictionary = {}
+var _neighborhood_dirty_bids: Dictionary = {}
+var _neighborhood_avg_score: float = 0.0
+var _neighborhood_avg_dirty: bool = true
+var _neighborhood_recompute_count: int = 0
+var _bid_cell_cache: Dictionary = {}
 
 const _DEFENSE_BUILDING_SET: Dictionary = {
 	"wall": true,
@@ -209,6 +223,18 @@ var wall_drag_start: Vector2i = Vector2i.ZERO
 var wall_drag_end: Vector2i = Vector2i.ZERO
 var wall_drag_horiz_first: bool = true
 var wall_preview_cells: Array[Vector2i] = []
+var selected_surface_id: String = ""
+var is_dragging_surface: bool = false
+var surface_drag_start: Vector2i = Vector2i.ZERO
+var surface_drag_end: Vector2i = Vector2i.ZERO
+var surface_preview_cells: Array[Vector2i] = []
+var surfaces: Dictionary = {} # Vector2i -> {"type": String, "bridge_id": int}
+var bridges: Dictionary = {} # bridge_id -> {"id": int, "start": Vector2i, "end": Vector2i, "water_cells": Array[Vector2i]}
+var next_bridge_id: int = 1
+var surface_version: int = 1
+var pending_demolish_surface_cell: Vector2i = Vector2i(999999, 999999)
+var surface_confirm_panel: PanelContainer
+var surface_confirm_label: Label
 
 var _unsub_auto_save: Callable
 var _alert_hide_timer: float = 0.0
@@ -248,6 +274,10 @@ var noble_rank_btn: Button
 var _last_noble_btn_style: String = ""
 var caravan_market_btn: Button
 var _last_caravan_btn_style: String = ""
+var inbox_btn: Button
+var _last_inbox_btn_style: String = ""
+var _inbox_flash_timer: float = 0.0
+var _modal_closed_frame: int = -1
 var hero_skill_bar: PanelContainer
 var hero_hud_lv_label: Label
 var hero_hud_hp_bar: ProgressBar
@@ -302,6 +332,16 @@ var insp_crop_header: Label
 var insp_auto_crop_btn: Button
 var insp_crop_buttons: Dictionary = {}
 var insp_target_btn: Button
+var insp_worker_line1: Label
+var insp_worker_line2: Label
+var insp_assign_box: VBoxContainer
+var insp_assign_btn: Button
+var insp_auto_assign_btn: Button
+var insp_assign_picker_vb: VBoxContainer
+var insp_assign_confirm_box: VBoxContainer
+var insp_assign_confirm_lbl: Label
+var _insp_assign_picker_open: bool = false
+var _pending_assign_rid: int = -1
 var insp_repair_btn: Button
 var insp_upgrade_btn: Button
 var insp_action_btn: Button
@@ -313,6 +353,22 @@ var hero_garrison_modal: HeroGarrisonModal
 var pastoral_modal: PastoralModal
 var noble_rank_modal: NobleRankModal
 var caravan_market_modal: CaravanMarketModal
+var event_inbox_modal: EventInboxModal
+var landmark_modal: LandmarkModal
+var pet_modal: PetModal
+var festival_state: Dictionary = {}
+var policy_state: Dictionary = {}
+var town_cats: Array[Node2D] = []
+var town_ducks: Array[Node2D] = []
+var pet_state: Dictionary = {}
+var landmarks_by_id: Dictionary = {} # lm_id -> Dictionary
+var landmark_cell_index: Dictionary = {} # Vector2i -> lm_id
+var chunk_landmark_ids: Dictionary = {} # Vector2i -> Array[String]
+var generated_landmark_chunks: Dictionary = {} # Vector2i -> true
+var first_village_info: Dictionary = {}
+var _suppress_landmark_alerts: bool = false
+var _settlement_ready: bool = false
+var _landmark_tex_cache: Dictionary = {}
 var expedition_modal: Control
 var expedition_list_box: VBoxContainer
 var pause_modal: Control
@@ -717,6 +773,8 @@ func _generate_chunk(cpos: Vector2i, spawn_resources: bool = true) -> void:
 				_spawn_resource_node(str(picked["type"]), cell, int(picked["amount"]))
 
 	chunks[cpos] = arr
+	if spawn_resources:
+		_try_generate_chunk_landmark(cpos)
 
 
 func _ensure_chunks_around(world_pos: Vector2, chunk_radius: int = 2, max_per_call: int = 3) -> void:
@@ -747,6 +805,12 @@ func _process_pending_chunks(max_per_frame: int = 2) -> void:
 func _mark_territory_dirty() -> void:
 	territory_version += 1
 	_unlocked_res_dirty = true
+	if _settlement_ready:
+		_check_landmark_discoveries(not _suppress_landmark_alerts)
+		_sync_visible_resource_chunks(true)
+		_sync_town_animals()
+		if world_renderer != null:
+			world_renderer.queue_redraw()
 
 
 func get_buildings_of_type(btype: String) -> Array:
@@ -760,6 +824,12 @@ func _index_building_add(bid: int, btype: String) -> void:
 	if btype == "sprinkler" or btype == "farm" or btype == "orchard":
 		_irrigation_dirty = true
 	_jobs_dirty = true
+	if buildings.has(bid):
+		var bcell: Vector2i = buildings[bid]["cell"]
+		_bid_cell_cache[bid] = bcell
+		if btype in ["house", "bakery", "warehouse", "smelter"]:
+			_neighborhood_dirty_bids[bid] = true
+			_invalidate_neighborhood_near(bcell, 3)
 
 
 func _index_building_remove(bid: int, btype: String) -> void:
@@ -768,16 +838,50 @@ func _index_building_remove(bid: int, btype: String) -> void:
 	if btype == "sprinkler" or btype == "farm" or btype == "orchard":
 		_irrigation_dirty = true
 	_jobs_dirty = true
+	_neighborhood_cache.erase(bid)
+	_neighborhood_dirty_bids.erase(bid)
+	var has_c: bool = _bid_cell_cache.has(bid)
+	var old_cell: Vector2i = _bid_cell_cache.get(bid, Vector2i.ZERO)
+	_bid_cell_cache.erase(bid)
+	if has_c and btype in ["house", "bakery", "warehouse", "smelter"]:
+		_invalidate_neighborhood_near(old_cell, 3)
+	else:
+		_neighborhood_avg_dirty = true
 
 
 func _sync_villager_jobs() -> void:
 	_jobs_dirty = false
 	var alive: Array[Node2D] = []
+	var by_rid: Dictionary = {}
 	for v in villagers:
 		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead):
 			alive.append(v)
+			if int(v.resident_id) > 0:
+				by_rid[int(v.resident_id)] = v
 	if alive.is_empty():
 		return
+
+	var claimed_bids: Dictionary = {}
+	var claimed_rids: Dictionary = {}
+	var valid_assignments: Array = []
+	var raw_assigns: Array = people_state.get("assignments", [])
+	for entry in raw_assigns:
+		if not (entry is Dictionary):
+			continue
+		var rid: int = int(entry.get("resident_id", 0))
+		var btype: String = str(entry.get("type", ""))
+		var cell := Vector2i(int(entry.get("cx", 0)), int(entry.get("cy", 0)))
+		var bid: int = _find_building_by_cell_and_type(cell, btype)
+		if bid == -1 or not by_rid.has(rid):
+			continue
+		if claimed_bids.has(bid) or claimed_rids.has(rid):
+			continue
+		var av: Node2D = by_rid[rid]
+		claimed_bids[bid] = true
+		claimed_rids[rid] = true
+		av.assign_job(bid, btype)
+		valid_assignments.append({"cx": cell.x, "cy": cell.y, "type": btype, "resident_id": rid})
+	people_state["assignments"] = valid_assignments
 
 	# Build ordered workplace slots: pass 1 covers 1 slot per unique building type for max visual diversity,
 	# pass 2 adds extra duplicate buildings of the same type if we have spare villagers.
@@ -798,31 +902,40 @@ func _sync_villager_jobs() -> void:
 			if buildings.has(bid) and not used_first_bids.has(bid):
 				slots.append({"bid": bid, "type": btype})
 
-	# Keep existing villager assignments if their building is still in the top-N active slots
-	var active_count := mini(alive.size(), slots.size())
-	var active_bid_set: Dictionary = {}
-	for i in range(active_count):
-		active_bid_set[int(slots[i]["bid"])] = str(slots[i]["type"])
-
-	var claimed_bids: Dictionary = {}
 	var unassigned_v: Array[Node2D] = []
 	for v in alive:
-		var cur_bid: int = int(v.job_building_id)
-		if cur_bid != -1 and active_bid_set.has(cur_bid) and not claimed_bids.has(cur_bid):
-			claimed_bids[cur_bid] = true
-			v.assign_job(cur_bid, str(active_bid_set[cur_bid]))
-		else:
+		if not claimed_rids.has(int(v.resident_id)):
 			unassigned_v.append(v)
 
-	# Assign remaining active slots to unassigned villagers
-	var free_slots: Array[Dictionary] = []
-	for i in range(active_count):
-		var sbid := int(slots[i]["bid"])
-		if not claimed_bids.has(sbid):
-			free_slots.append(slots[i])
+	var auto_slots_needed: int = unassigned_v.size()
+	var auto_slots: Array[Dictionary] = []
+	var auto_bid_set: Dictionary = {}
+	for s in slots:
+		var sbid := int(s["bid"])
+		if claimed_bids.has(sbid):
+			continue
+		auto_slots.append(s)
+		auto_bid_set[sbid] = str(s["type"])
+		if auto_slots.size() >= auto_slots_needed:
+			break
 
-	for i in range(unassigned_v.size()):
-		var v: Node2D = unassigned_v[i]
+	var need_assign_v: Array[Node2D] = []
+	for v in unassigned_v:
+		var cur_bid: int = int(v.job_building_id)
+		if cur_bid != -1 and auto_bid_set.has(cur_bid) and not claimed_bids.has(cur_bid):
+			claimed_bids[cur_bid] = true
+			v.assign_job(cur_bid, str(auto_bid_set[cur_bid]))
+		else:
+			need_assign_v.append(v)
+
+	var free_slots: Array[Dictionary] = []
+	for s in auto_slots:
+		var sbid := int(s["bid"])
+		if not claimed_bids.has(sbid):
+			free_slots.append(s)
+
+	for i in range(need_assign_v.size()):
+		var v: Node2D = need_assign_v[i]
 		if i < free_slots.size():
 			v.assign_job(int(free_slots[i]["bid"]), str(free_slots[i]["type"]))
 		else:
@@ -841,6 +954,11 @@ func _get_cached_tex(cache: Dictionary, path: String) -> Texture2D:
 func _start_fresh_settlement() -> void:
 	randomize()
 	_init_noise(randi_range(10000, 999999))
+	_reset_landmarks_state()
+	_reset_pet_state()
+	_reset_neighborhood_cache()
+	_suppress_landmark_alerts = true
+	_settlement_ready = false
 
 	var diff_cfg: Dictionary = GameData.get_difficulty_cfg()
 	var bonus: float = float(diff_cfg["start_bonus"])
@@ -871,6 +989,7 @@ func _start_fresh_settlement() -> void:
 
 	# Guarantee a balanced starter grove (oak + berries) and ore outcrop on dry sectors away from the river
 	_spawn_starter_clusters()
+	_ensure_first_village_if_needed()
 
 	specialty_crops = {
 		"golden_wheat": 4,
@@ -886,12 +1005,32 @@ func _start_fresh_settlement() -> void:
 	_spawn_building("warehouse", Vector2i(-2, -1), true)
 	_spawn_building("notice_board", Vector2i(2, 0), true)
 
+	people_state = {"next_id": 1, "assignments": []}
+	festival_state = Festivals.make_season_state(year, season_index, day_in_season)
+	policy_state = TownPolicy.make_default_state()
+	surfaces.clear()
+	bridges.clear()
+	next_bridge_id = 1
+	surface_version += 1
+	selected_surface_id = ""
+	is_dragging_surface = false
+	surface_preview_cells.clear()
+	pending_demolish_surface_cell = Vector2i(999999, 999999)
+	if surface_confirm_panel != null:
+		surface_confirm_panel.visible = false
+
 	# Spawn 4 starting villagers with distinct personalities
 	for i in range(4):
 		var angle := float(i) * TAU / 4.0
 		var vpos := get_town_center_pos() + Vector2(cos(angle), sin(angle)) * 68.0
 		var tid := str(GameData.VILLAGER_TRAITS[i % GameData.VILLAGER_TRAITS.size()]["id"])
 		_spawn_villager(GameData.VILLAGER_NAMES[i], vpos, tid, 0)
+
+	_check_landmark_discoveries(false)
+	_suppress_landmark_alerts = false
+	_settlement_ready = true
+	_sync_visible_resource_chunks(true)
+	_sync_town_animals()
 
 	# Generate initial 3 rotating villager commissions
 	active_commissions.clear()
@@ -909,6 +1048,9 @@ func _start_fresh_settlement() -> void:
 	caravan_visit_count = 0
 	caravan_orders.clear()
 	_sync_caravan_visual()
+	loaded_schema_version = 8
+	save_extensions.clear()
+	event_state = _make_default_event_state(total_days_survived, false)
 
 	# Spawn Frontier Captain Hero
 	_spawn_hero(get_town_center_pos())
@@ -917,11 +1059,18 @@ func _start_fresh_settlement() -> void:
 	show_alert("欢迎来到无尽边境！【%s】模式：种植四季作物、完成流浪商队订单积累声望晋升爵位 [R]，与队长「%s」共建繁荣小镇！" % [str(diff_cfg["name"]), GameData.HERO_NAME], Color(0.42, 0.92, 0.62), 8.0)
 
 
-func _spawn_villager(vname: String, pos: Vector2, trait_id: String = "", init_affinity: int = 0) -> Node2D:
+func _spawn_villager(vname: String, pos: Vector2, trait_id: String = "", init_affinity: int = 0, p_resident_id: int = 0, p_talent_id: String = "", p_job_xp: Dictionary = {}) -> Node2D:
+	var rid: int = p_resident_id
+	if rid <= 0:
+		rid = int(people_state.get("next_id", 1))
+		people_state["next_id"] = rid + 1
+	else:
+		people_state["next_id"] = maxi(int(people_state.get("next_id", 1)), rid + 1)
+	var chosen_talent: String = p_talent_id if ProfessionRules.TALENTS.has(p_talent_id) else ProfessionRules.roll_talent(world_seed, rid)
 	var v: Node2D = VILLAGER_SCENE.instantiate()
 	v.appearance_variant = villagers.size()
 	entities_root.add_child(v)
-	v.setup(self, vname, pos, trait_id, init_affinity)
+	v.setup(self, vname, pos, trait_id, init_affinity, rid, chosen_talent, p_job_xp)
 	villagers.append(v)
 	_jobs_dirty = true
 	return v
@@ -1184,6 +1333,8 @@ func _toggle_hero_garrison_modal() -> void:
 			caravan_market_modal.close()
 		if noble_rank_modal != null and noble_rank_modal.is_open():
 			noble_rank_modal.close()
+		if event_inbox_modal != null and event_inbox_modal.is_open():
+			event_inbox_modal.close()
 		expedition_modal.visible = false
 		hero_garrison_modal.open()
 
@@ -1371,12 +1522,21 @@ func _sync_visible_resource_chunks(force: bool = false) -> void:
 	for cy in range(min_cy, max_cy + 1):
 		for cx in range(min_cx, max_cx + 1):
 			var cpos := Vector2i(cx, cy)
-			if not chunk_resource_ids.has(cpos):
+			if not chunk_resource_ids.has(cpos) and not chunk_landmark_ids.has(cpos):
 				continue
 			_active_res_chunks[cpos] = true
-			for rid in chunk_resource_ids[cpos]:
-				if resource_nodes.has(rid):
-					_mount_resource_node_visual(resource_nodes[rid])
+			if chunk_resource_ids.has(cpos):
+				for rid in chunk_resource_ids[cpos]:
+					if resource_nodes.has(rid):
+						_mount_resource_node_visual(resource_nodes[rid])
+			if chunk_landmark_ids.has(cpos):
+				for lmid in chunk_landmark_ids[cpos]:
+					if landmarks_by_id.has(lmid):
+						var lm: Dictionary = landmarks_by_id[lmid]
+						if is_cell_unlocked(lm["cell"]):
+							_mount_landmark_visual(lm)
+						else:
+							_unmount_landmark_visual(lm)
 
 	# Unmount chunks outside visible rect + 2 hysteresis margin
 	var to_remove: Array[Vector2i] = []
@@ -1390,10 +1550,16 @@ func _sync_visible_resource_chunks(force: bool = false) -> void:
 			for rid in chunk_resource_ids[cp]:
 				if resource_nodes.has(rid):
 					_unmount_resource_node_visual(resource_nodes[rid])
+		if chunk_landmark_ids.has(cp):
+			for lmid in chunk_landmark_ids[cp]:
+				if landmarks_by_id.has(lmid):
+					_unmount_landmark_visual(landmarks_by_id[lmid])
+	if _settlement_ready:
+		_sync_town_animals()
 
 
 func _spawn_resource_node(rtype: String, cell: Vector2i, amount: int) -> int:
-	if occupancy.has(cell) or get_terrain_at(cell) == 1:
+	if occupancy.has(cell) or landmark_cell_index.has(cell) or get_terrain_at(cell) == 1 or not surface_at(cell).is_empty():
 		return -1
 
 	var id := next_entity_id
@@ -1453,21 +1619,7 @@ func _spawn_building(btype: String, cell: Vector2i, free_placement: bool = false
 		wall_vis.set_script(WALL_VISUAL_SCRIPT)
 		root.add_child(wall_vis)
 	else:
-		var tex: Texture2D = _get_cached_tex(_bld_tex_cache, str(bdef["sprite"]))
-		spr.texture = tex
-		if tex != null:
-			var target_h := 56.0
-			if btype in ["watchtower", "beacon", "ballista", "frost_tower", "radiant_tower", "repair_pylon", "windmill", "church"]:
-				target_h = 66.0
-			elif btype == "academy":
-				target_h = 62.0
-			elif btype in ["farm", "sheep_farm", "orchard"]:
-				target_h = 48.0
-			elif btype in ["sprinkler", "notice_board"]:
-				target_h = 52.0
-			var s := target_h / maxf(1.0, float(tex.get_height()))
-			spr.scale = Vector2(s, s)
-			spr.offset = Vector2(0, -tex.get_height() * 0.14)
+		BuildingVisuals.apply_sprite_to_node(spr, btype, init_level, _bld_tex_cache)
 	root.add_child(spr)
 
 	# Tiny crisp crop badge on farms so player sees planted specialty crop at a glance
@@ -1620,6 +1772,9 @@ func _spawn_building(btype: String, cell: Vector2i, free_placement: bool = false
 	elif btype == "church" and not free_placement:
 		show_alert("圣钟教堂落成！悠扬钟声满足镇民【祈祷/信仰】需求，全镇幸福度稳步攀升！", Color(1.0, 0.95, 0.68), 5.0)
 
+	if btype == "house" and _settlement_ready:
+		_ensure_cat_near_house(id, cell)
+
 	if not batch_mode:
 		_recalc_caps()
 		_check_milestones()
@@ -1685,7 +1840,9 @@ func can_place_building_terrain_only(btype: String, cell: Vector2i) -> bool:
 		return false
 	if get_terrain_at(cell) == 1:
 		return false
-	if occupancy.has(cell):
+	if occupancy.has(cell) or landmark_cell_index.has(cell):
+		return false
+	if not surface_at(cell).is_empty():
 		return false
 	return GameData.BUILDINGS.has(btype)
 
@@ -1963,6 +2120,8 @@ func _process(delta: float) -> void:
 		_alert_hide_timer -= delta
 		if _alert_hide_timer <= 0.0 and alert_panel != null:
 			alert_panel.visible = false
+	if _inbox_flash_timer > 0.0:
+		_inbox_flash_timer = maxf(0.0, _inbox_flash_timer - delta)
 
 	var sim_dt := delta * time_scale
 	if sim_dt > 0.0:
@@ -1978,6 +2137,7 @@ func _process(delta: float) -> void:
 		_tick_caravan(sim_dt)
 		_tick_events(sim_dt)
 		_tick_weather(sim_dt)
+		_tick_town_animals(sim_dt)
 
 	if caravan_active and caravan_node != null and is_instance_valid(caravan_node):
 		caravan_node.position = caravan_world_pos + Vector2(0.0, sin(Time.get_ticks_msec() * 0.005) * 2.5)
@@ -2022,6 +2182,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				if is_dragging_wall:
 					_cancel_wall_drag()
+				elif is_dragging_surface:
+					_cancel_surface_drag()
+				elif event_inbox_modal != null and event_inbox_modal.is_open():
+					event_inbox_modal.close()
+				elif landmark_modal != null and landmark_modal.is_open():
+					landmark_modal.close()
+				elif pet_modal != null and pet_modal.is_open():
+					pet_modal.close()
 				elif noble_rank_modal != null and noble_rank_modal.is_open():
 					noble_rank_modal.close()
 				elif caravan_market_modal != null and caravan_market_modal.is_open():
@@ -2038,7 +2206,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					quick_menu_popover.visible = false
 				elif _build_drawer_open:
 					_set_build_drawer_open(false)
-				elif not selected_build_id.is_empty() or demolish_mode:
+				elif not selected_build_id.is_empty() or not selected_surface_id.is_empty() or demolish_mode:
 					_clear_build_selection()
 				elif selected_building_id != -1:
 					_close_inspector()
@@ -2073,7 +2241,18 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	elif event is InputEventMouseMotion:
 		var wpos := get_global_mouse_position()
+		var prev_hc := hover_cell
 		hover_cell = _world_to_cell(wpos)
+		if hover_cell != prev_hc and (not selected_build_id.is_empty() or not selected_surface_id.is_empty()):
+			var active_id: String = selected_build_id if not selected_build_id.is_empty() else selected_surface_id
+			_update_tooltip(active_id)
+			if world_renderer != null:
+				world_renderer.queue_redraw()
+		if is_dragging_surface:
+			if hover_cell != surface_drag_end:
+				surface_drag_end = hover_cell
+				_refresh_surface_preview_cells()
+				_update_surface_drag_tooltip()
 		if is_dragging_wall:
 			if hover_cell != wall_drag_end:
 				if wall_drag_end == wall_drag_start:
@@ -2087,6 +2266,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			last_drag_pos = event.position
 
 	elif event is InputEventMouseButton:
+		if _is_any_blocking_modal_open() or Engine.get_process_frames() == _modal_closed_frame:
+			is_dragging_cam = false
+			return
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
 			var z := clampf(camera.zoom.x * 1.12, 0.50, 1.65)
 			camera.zoom = Vector2(z, z)
@@ -2097,7 +2279,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.pressed:
 				if event.button_index == MOUSE_BUTTON_RIGHT and is_dragging_wall:
 					_cancel_wall_drag()
-				elif event.button_index == MOUSE_BUTTON_RIGHT and (not selected_build_id.is_empty() or demolish_mode):
+				elif event.button_index == MOUSE_BUTTON_RIGHT and is_dragging_surface:
+					_cancel_surface_drag()
+				elif event.button_index == MOUSE_BUTTON_RIGHT and (not selected_build_id.is_empty() or not selected_surface_id.is_empty() or demolish_mode):
 					_clear_build_selection()
 				else:
 					is_dragging_cam = true
@@ -2115,6 +2299,13 @@ func _unhandled_input(event: InputEvent) -> void:
 					wall_drag_horiz_first = true
 					wall_preview_cells = [scell]
 					_update_wall_drag_tooltip()
+				elif not selected_surface_id.is_empty() and not demolish_mode:
+					var scell := _world_to_cell(wpos)
+					is_dragging_surface = true
+					surface_drag_start = scell
+					surface_drag_end = scell
+					_refresh_surface_preview_cells()
+					_update_surface_drag_tooltip()
 				else:
 					_handle_world_click(wpos)
 			elif is_dragging_wall:
@@ -2124,8 +2315,22 @@ func _unhandled_input(event: InputEvent) -> void:
 				_commit_wall_batch(cells_to_build)
 				if not selected_build_id.is_empty():
 					_update_tooltip(selected_build_id)
+			elif is_dragging_surface:
+				var s_start := surface_drag_start
+				var s_end := surface_drag_end
+				var s_id := selected_surface_id
+				is_dragging_surface = false
+				surface_preview_cells.clear()
+				if not s_id.is_empty():
+					var sres: Dictionary = place_surface_line(s_id, s_start, s_end)
+					if not bool(sres.get("ok", false)):
+						show_alert(str(sres.get("reason", "无法铺设地表")), Color(0.95, 0.45, 0.35), 2.8)
+					_update_tooltip(s_id)
 
 	elif event is InputEventScreenTouch:
+		if _is_any_blocking_modal_open() or Engine.get_process_frames() == _modal_closed_frame:
+			is_dragging_cam = false
+			return
 		if event.pressed:
 			if selected_build_id == "wall" and not demolish_mode:
 				var wpos: Vector2 = get_canvas_transform().affine_inverse() * event.position
@@ -2175,6 +2380,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _handle_world_click(wpos: Vector2) -> void:
+	if _is_any_blocking_modal_open() or Engine.get_process_frames() == _modal_closed_frame:
+		return
 	var cell := _world_to_cell(wpos)
 
 	# 1. Demolish mode
@@ -2182,9 +2389,13 @@ func _handle_world_click(wpos: Vector2) -> void:
 		var occ: int = int(occupancy.get(cell, 0))
 		if occ > 0 and buildings.has(occ):
 			_demolish_building(occ)
+		elif not surface_at(cell).is_empty():
+			request_remove_surface_at(cell)
+		elif landmark_cell_index.has(cell) and is_cell_unlocked(cell):
+			show_alert("野外地标无法拆除。", Color(0.95, 0.65, 0.35), 2.5)
 		return
 
-	# 2. Build placement mode
+	# 2. Build / surface placement mode
 	if not selected_build_id.is_empty():
 		if can_place_building(selected_build_id, cell):
 			_spawn_building(selected_build_id, cell, false)
@@ -2194,11 +2405,24 @@ func _handle_world_click(wpos: Vector2) -> void:
 			SfxManager.play_sfx("click", 0.05, -2.0)
 			if not is_cell_unlocked(cell):
 				show_alert("该区域尚在边境迷雾中！建造【拓荒界碑】即可向无尽地图扩张领地。", Color(0.95, 0.65, 0.35), 3.0)
+			elif landmark_cell_index.has(cell):
+				show_alert("该格为野外地标，无法在此建造！", Color(0.95, 0.45, 0.35), 2.5)
 			else:
 				show_alert("此处无法建造或资源不足！", Color(0.95, 0.4, 0.35), 2.5)
 		return
+	if not selected_surface_id.is_empty():
+		if landmark_cell_index.has(cell) and is_cell_unlocked(cell):
+			SfxManager.play_sfx("click", 0.05, -2.0)
+			show_alert("该格为野外地标，无法铺设地表！", Color(0.95, 0.45, 0.35), 2.5)
+		return
 
-	# 3. Direct interaction with Hero, Caravan, Villager, existing building, or resource node
+	# 3. Direct interaction with Pet Cat (prioritized over nearby building), Caravan, Hero, Villager, building, or resource node
+	for cnode in town_cats:
+		if is_instance_valid(cnode) and not cnode.is_queued_for_deletion() and cnode.has_method("contains_world_point") and cnode.contains_world_point(wpos):
+			_close_inspector()
+			open_pet_modal()
+			return
+
 	if caravan_active and wpos.distance_to(caravan_world_pos) <= 46.0:
 		_close_inspector()
 		_open_caravan_market_modal(0)
@@ -2242,9 +2466,15 @@ func _handle_world_click(wpos: Vector2) -> void:
 			return
 	else:
 		_close_inspector()
+		if landmark_cell_index.has(cell) and is_cell_unlocked(cell):
+			open_landmark_modal(str(landmark_cell_index[cell]))
+			return
 
 
 func _select_building(bid: int) -> void:
+	if selected_building_id != bid:
+		_insp_assign_picker_open = false
+		_pending_assign_rid = -1
 	selected_building_id = bid
 	SfxManager.play_sfx("click", 0.04, -3.0)
 	_refresh_inspector()
@@ -2252,6 +2482,8 @@ func _select_building(bid: int) -> void:
 
 func _close_inspector() -> void:
 	selected_building_id = -1
+	_insp_assign_picker_open = false
+	_pending_assign_rid = -1
 	if inspector_panel != null:
 		inspector_panel.visible = false
 
@@ -2276,6 +2508,8 @@ func _upgrade_selected_building() -> void:
 	b["hp"] = float(b["max_hp"])
 	(b["lv_label"] as Label).text = "Lv.%d" % new_lv
 	_update_building_hp_visual(b)
+	if str(b["type"]) != "wall":
+		BuildingVisuals.apply_sprite_to_node(b["sprite"] as Sprite2D, str(b["type"]), new_lv, _bld_tex_cache)
 
 	# Upgrade special effects
 	if b["type"] == "wall":
@@ -2355,6 +2589,9 @@ func _demolish_building(bid: int) -> void:
 	var btype_rm := str(b["type"])
 	buildings.erase(bid)
 	_index_building_remove(bid, btype_rm)
+	_clear_assignment_for_building(cell, btype_rm)
+	if bool(pet_state.get("exists", false)) and int(pet_state.get("home_bid", -1)) == bid:
+		_redirect_pet_home_to_campfire()
 	if was_wall:
 		_refresh_wall_connections_around(cell)
 	if selected_building_id == bid:
@@ -2407,6 +2644,7 @@ func _tick_happiness(dt: float) -> void:
 		target_hap -= 12.0
 	if celebration_buff_timer > 0.0:
 		target_hap += 12.0
+	target_hap += get_average_house_neighborhood_score()
 	target_hap = clampf(target_hap, 5.0, 100.0)
 	morale = move_toward(morale, target_hap, dt * 3.0)
 
@@ -2525,7 +2763,8 @@ func _tick_time_and_seasons(dt: float) -> void:
 		_on_new_day_pastoral()
 		_refresh_market_prices(true)
 
-		if day_in_season > DAYS_PER_SEASON:
+		var season_changed: bool = day_in_season > DAYS_PER_SEASON
+		if season_changed:
 			day_in_season = 1
 			season_index = (season_index + 1) % 4
 			weather_fade_alpha = 0.05
@@ -2543,9 +2782,12 @@ func _tick_time_and_seasons(dt: float) -> void:
 			_respawn_wild_resources(10)
 			if enemies.is_empty() and active_spawn_queue.is_empty() and raid_warning_timer <= 0.0:
 				_prepare_upcoming_wave_preview()
-			_save_checkpoint()
 		elif day_in_season == 4 and enemies.is_empty() and active_spawn_queue.is_empty() and raid_warning_timer <= 0.0:
 			_prepare_upcoming_wave_preview()
+
+		var events_dirty: bool = _on_new_day_settled()
+		if season_changed or events_dirty:
+			_save_checkpoint()
 
 	# Smooth day/night + seasonal tint
 	var target_s_tint: Color = GameData.SEASONS[season_index]["tint"]
@@ -2802,12 +3044,13 @@ func _tick_buildings(dt: float) -> void:
 				else:
 					b["status_note"] = "种植【%s】%s" % [str(cdef["name"]), irr_tag]
 
-			b["prod_timer"] = float(b["prod_timer"]) + dt * morale_mult * prod_speed_tech * extra_speed
+			b["prod_timer"] = float(b["prod_timer"]) + dt * morale_mult * prod_speed_tech * extra_speed * float(get_building_production_speed_info(bid).get("mult", 1.0))
 			var p_int := float(bdef.get("produce_interval", 6.0))
 			if float(b["prod_timer"]) >= p_int:
 				b["prod_timer"] = 0.0
 				var ptype: String = str(bdef["produce_type"])
 				var amt: float = float(bdef.get("produce_amount", 4)) * lv_mult
+				var spd_snap: Dictionary = get_building_production_speed_info(bid)
 
 				# Special fallback for Bakery: prefers Flour (high yield), falls back to raw Wheat (low yield)
 				if btype == "bakery":
@@ -2909,7 +3152,14 @@ func _tick_buildings(dt: float) -> void:
 					if mterr == 2 or mterr == 4 or mterr == 5:
 						amt *= 1.5
 						add_resource("gold", 3 * lv, (b["world_pos"] as Vector2) + Vector2(14, -14))
+				var before_main: int = int(resources.get(ptype, 0))
 				add_resource(ptype, maxi(1, int(round(amt))), b["world_pos"])
+				var after_main: int = int(resources.get(ptype, 0))
+				if after_main - before_main > 0 and ProfessionRules.is_tracked_job(btype):
+					var wnode: Variant = spd_snap.get("worker", null)
+					if wnode is Node2D and is_instance_valid(wnode) and bool(spd_snap.get("on_duty", false)):
+						var cur_xp: int = int((wnode as Node2D).job_xp.get(btype, 0))
+						(wnode as Node2D).job_xp[btype] = cur_xp + 1
 				if ptype == "iron" or ptype == "tools" or ptype == "flour" or ptype == "clothes" or ptype == "ale":
 					_check_milestones()
 
@@ -3273,6 +3523,8 @@ func _open_pastoral_modal(tab_idx: int = 0, focus_villager: Node2D = null) -> vo
 		caravan_market_modal.close()
 	if noble_rank_modal != null and noble_rank_modal.is_open():
 		noble_rank_modal.close()
+	if event_inbox_modal != null and event_inbox_modal.is_open():
+		event_inbox_modal.close()
 	pastoral_modal.open(tab_idx, focus_villager)
 
 
@@ -3844,6 +4096,10 @@ func on_enemy_defeated(enemy: Node2D) -> void:
 
 
 func on_villager_died(v: Node2D, cause: String) -> void:
+	_clear_assignment_for_resident(int(v.resident_id))
+	if bool(pet_state.get("exists", false)) and int(pet_state.get("companion_rid", 0)) == int(v.resident_id):
+		pet_state["companion_rid"] = 0
+		_sync_cat_node_from_state()
 	villagers.erase(v)
 	villagers_lost += 1
 	_jobs_dirty = true
@@ -3888,6 +4144,9 @@ func damage_building(bid: int, dmg: float) -> void:
 		var btype_dead := str(b["type"])
 		buildings.erase(bid)
 		_index_building_remove(bid, btype_dead)
+		_clear_assignment_for_building(cell, btype_dead)
+		if bool(pet_state.get("exists", false)) and int(pet_state.get("home_bid", -1)) == bid:
+			_redirect_pet_home_to_campfire()
 		if was_wall:
 			_refresh_wall_connections_around(cell)
 		if selected_building_id == bid:
@@ -4209,13 +4468,15 @@ func _rebuild_unlocked_res_ids() -> void:
 			_unlocked_res_ids.append(int(rid))
 
 
-func find_best_resource_node_id(from_pos: Vector2, pref_type: String = "") -> int:
+func find_best_resource_node_id(from_pos: Vector2, pref_type: String = "", exclude_ids: Dictionary = {}) -> int:
 	if _unlocked_res_dirty:
 		_rebuild_unlocked_res_ids()
 	var best_id := -1
 	var best_score := INF
 	var has_stale := false
 	for rid in _unlocked_res_ids:
+		if exclude_ids.has(rid):
+			continue
 		if not resource_nodes.has(rid):
 			has_stale = true
 			continue
@@ -4232,6 +4493,41 @@ func find_best_resource_node_id(from_pos: Vector2, pref_type: String = "") -> in
 	if has_stale:
 		_unlocked_res_ids = _unlocked_res_ids.filter(func(x: int) -> bool: return resource_nodes.has(x))
 	return best_id
+
+
+func find_best_reachable_resource_node_id(score_origin: Vector2, pref_type: String = "", exclude_ids: Dictionary = {}, path_origin: Vector2 = Vector2.INF) -> int:
+	if _unlocked_res_dirty:
+		_rebuild_unlocked_res_ids()
+	var start_pos: Vector2 = score_origin if path_origin == Vector2.INF else path_origin
+	var start_cell: Vector2i = _world_to_cell(start_pos)
+	var candidates: Array[Dictionary] = []
+	var has_stale := false
+	for rid in _unlocked_res_ids:
+		if exclude_ids.has(rid):
+			continue
+		if not resource_nodes.has(rid):
+			has_stale = true
+			continue
+		var rn: Dictionary = resource_nodes[rid]
+		var d_sq := score_origin.distance_squared_to(rn["world_pos"])
+		var score := d_sq - (1960000.0 if bool(rn["priority"]) else 0.0)
+		if not pref_type.is_empty():
+			var rtype := str(rn["type"])
+			if rtype == pref_type or (pref_type == "ore" and (rtype == "gold_ore" or rtype == "crystal")):
+				score -= 360000.0
+		candidates.append({"id": rid, "score": score, "cell": rn["cell"]})
+	if has_stale:
+		_unlocked_res_ids = _unlocked_res_ids.filter(func(x: int) -> bool: return resource_nodes.has(x))
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["score"]) < float(b["score"]))
+	var checked: int = 0
+	for c in candidates:
+		if checked >= 2:
+			break
+		checked += 1
+		var gcell: Vector2i = c["cell"]
+		if not HaulRoute.find_route(self, start_cell, gcell, 600).is_empty():
+			return int(c["id"])
+	return -1
 
 
 func get_nearest_dropoff_pos(from_pos: Vector2) -> Vector2:
@@ -4451,7 +4747,7 @@ func get_research_speed_mult() -> float:
 	var total_lv := get_academy_total_levels()
 	if total_lv <= 0:
 		return 0.0
-	return 1.0 + float(total_lv - 1) * 0.35
+	return (1.0 + float(total_lv - 1) * 0.35) * get_policy_scholarship_mult()
 
 
 func can_start_research(tech_id: String) -> Dictionary:
@@ -4590,6 +4886,8 @@ func _toggle_tech_tree_modal(focus_tech_id: String = "") -> void:
 	if tech_tree_modal.is_open() and focus_tech_id.is_empty():
 		tech_tree_modal.close()
 	else:
+		if event_inbox_modal != null and event_inbox_modal.is_open():
+			event_inbox_modal.close()
 		tech_tree_modal.open(focus_tech_id)
 
 
@@ -4702,6 +5000,8 @@ func _toggle_noble_rank_modal() -> void:
 			tech_tree_modal.close()
 		if hero_garrison_modal != null and hero_garrison_modal.is_open():
 			hero_garrison_modal.close()
+		if event_inbox_modal != null and event_inbox_modal.is_open():
+			event_inbox_modal.close()
 		noble_rank_modal.open()
 
 
@@ -4887,6 +5187,9 @@ func _depart_caravan_visit() -> void:
 	caravan_timer = CARAVAN_INTERVAL
 	caravan_orders.clear()
 	_sync_caravan_visual()
+	loaded_schema_version = 8
+	save_extensions.clear()
+	event_state = _make_default_event_state(total_days_survived, false)
 	show_alert("流浪商队已启程离开边境小镇，下一批商队预计 %d 秒后再度来访。" % int(CARAVAN_INTERVAL), Color(0.75, 0.88, 0.98), 4.0)
 
 
@@ -4924,7 +5227,7 @@ func complete_caravan_order(order_id: int) -> bool:
 			show_alert("库存不足，无法交付该商队订单！", Color(1.0, 0.45, 0.32), 2.5)
 			return false
 		ord["completed"] = true
-		var r_gold: int = int(ord.get("reward_gold", 100))
+		var r_gold: int = get_policy_caravan_gold(int(ord.get("reward_gold", 100)))
 		var r_prest: int = int(ord.get("reward_prestige", 20))
 		add_resource("gold", r_gold, caravan_world_pos + Vector2(-12, -16))
 		earned_prestige += r_prest
@@ -4963,6 +5266,8 @@ func _open_caravan_market_modal(tab_idx: int = -1) -> void:
 			tech_tree_modal.close()
 		if hero_garrison_modal != null and hero_garrison_modal.is_open():
 			hero_garrison_modal.close()
+		if event_inbox_modal != null and event_inbox_modal.is_open():
+			event_inbox_modal.close()
 		caravan_market_modal.open(tab_idx if tab_idx >= 0 else (0 if caravan_active else 1))
 
 
@@ -5251,11 +5556,17 @@ func _build_save_dict() -> Dictionary:
 	var v_list: Array = []
 	for v in villagers:
 		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead):
+			var xp_copy: Dictionary = {}
+			for jk in v.job_xp.keys():
+				xp_copy[str(jk)] = int(v.job_xp[jk])
 			v_list.append({
+				"resident_id": int(v.resident_id),
 				"name": str(v.villager_name),
 				"trait_id": str(v.trait_id),
+				"talent_id": str(v.talent_id),
 				"affinity": int(v.affinity),
 				"gifts_today": int(v.gifts_today),
+				"job_xp": xp_copy,
 			})
 
 	var c_list: Array = []
@@ -5267,7 +5578,7 @@ func _build_save_dict() -> Dictionary:
 		co_list.append(co.duplicate(true))
 
 	return {
-		"schemaVersion": 7,
+		"schemaVersion": maxi(8, loaded_schema_version),
 		"world_seed": world_seed,
 		"difficulty": GameData.selected_difficulty,
 		"resources": resources.duplicate(),
@@ -5307,6 +5618,7 @@ func _build_save_dict() -> Dictionary:
 		"garrison_xp": garrison_xp,
 		"guard_gear_tier": guard_gear_tier,
 		"buildings": b_list,
+		"extensions": _build_extensions_save_dict(),
 	}
 
 
@@ -5325,7 +5637,13 @@ func _save_checkpoint() -> void:
 
 
 func _hydrate_from_save(data: Dictionary) -> void:
+	loaded_schema_version = maxi(7, int(data.get("schemaVersion", 7)))
 	_init_noise(int(data.get("world_seed", 202612)))
+	_reset_landmarks_state()
+	_reset_pet_state()
+	_reset_neighborhood_cache()
+	_suppress_landmark_alerts = true
+	_settlement_ready = false
 	GameData.selected_difficulty = clampi(int(data.get("difficulty", 1)), 0, 2)
 	territory_zones = [{"pos": get_town_center_pos(), "radius": 385.0, "bid": -1}]
 	_mark_territory_dirty()
@@ -5391,12 +5709,23 @@ func _hydrate_from_save(data: Dictionary) -> void:
 						_update_farm_crop_badge(buildings[bid])
 					_update_building_hp_visual(buildings[bid])
 	_refresh_all_wall_connections()
+	_hydrate_surfaces_from_data(data)
+	_invalidate_all_neighborhood()
+	_ensure_neighborhood_cache_ready()
+	var had_lm_save: bool = _hydrate_landmarks_from_data(data)
 
 	_ensure_chunks_around(get_town_center_pos(), 2, 30)
+	_hydrate_people_state_from_data(data)
 
 	if data.get("villagers_data") is Array and not (data["villagers_data"] as Array).is_empty():
 		var vdata: Array = data["villagers_data"]
 		var vlen := vdata.size()
+		var max_existing_rid: int = 0
+		for vd_scan in vdata:
+			if vd_scan is Dictionary:
+				max_existing_rid = maxi(max_existing_rid, int(vd_scan.get("resident_id", 0)))
+		var next_alloc: int = maxi(int(people_state.get("next_id", 1)), max_existing_rid + 1)
+		var seen_rids: Dictionary = {}
 		for i in range(vlen):
 			var vd: Variant = vdata[i]
 			if vd is Dictionary:
@@ -5405,8 +5734,17 @@ func _hydrate_from_save(data: Dictionary) -> void:
 				var vn := str(vd.get("name", GameData.VILLAGER_NAMES[i % GameData.VILLAGER_NAMES.size()]))
 				var vt := str(vd.get("trait_id", ""))
 				var va := int(vd.get("affinity", 0))
-				var vnode := _spawn_villager(vn, vpos, vt, va)
+				var raw_rid: int = int(vd.get("resident_id", 0))
+				var rid: int = raw_rid
+				if rid <= 0 or seen_rids.has(rid):
+					rid = next_alloc
+					next_alloc += 1
+				seen_rids[rid] = true
+				var vtalent := str(vd.get("talent_id", ""))
+				var vxp: Dictionary = vd.get("job_xp", {}) if vd.get("job_xp") is Dictionary else {}
+				var vnode := _spawn_villager(vn, vpos, vt, va, rid, vtalent, vxp)
 				vnode.gifts_today = clampi(int(vd.get("gifts_today", 0)), 0, 2)
+		people_state["next_id"] = maxi(int(people_state.get("next_id", 1)), next_alloc)
 	else:
 		var vcount := clampi(int(data.get("villager_count", 4)), 1, 30)
 		for i in range(vcount):
@@ -5463,6 +5801,17 @@ func _hydrate_from_save(data: Dictionary) -> void:
 	if caravan_active and caravan_orders.is_empty():
 		caravan_orders = _generate_caravan_orders()
 	_sync_caravan_visual()
+	_hydrate_extensions(data)
+	_sync_villager_jobs()
+	_hydrate_pet_from_data(data)
+	if not had_lm_save:
+		_ensure_first_village_if_needed()
+	_check_landmark_discoveries(false)
+	_suppress_landmark_alerts = false
+	_settlement_ready = true
+	_sync_visible_resource_chunks(true)
+	_sync_town_animals()
+	_sync_town_animals()
 
 	var hero_pos := get_nearest_building_pos("barracks", get_town_center_pos()) if has_building_type("barracks") else get_town_center_pos()
 	_spawn_hero(hero_pos)
@@ -5517,7 +5866,7 @@ func _set_build_drawer_open(is_open: bool) -> void:
 		UITheme.style_button(build_toggle_btn, "hud_btn_primary" if is_open else "hud_btn")
 	if tooltip_panel != null:
 		tooltip_panel.offset_bottom = -176 if is_open else -96
-		if not is_open and selected_build_id.is_empty():
+		if not is_open and selected_build_id.is_empty() and selected_surface_id.is_empty():
 			tooltip_panel.visible = false
 	_update_build_active_chip()
 
@@ -5529,8 +5878,13 @@ func _update_build_active_chip() -> void:
 		build_active_chip.visible = false
 		return
 	if demolish_mode:
-		build_active_label.text = "拆除模式 · 左键拆建筑(退50%) · 右键/Esc退出"
+		build_active_label.text = "拆除模式 · 左键拆建筑(退50%)或地表(需确认且不退料) · 右键/Esc退出"
 		build_active_label.add_theme_color_override("font_color", Color(1.0, 0.56, 0.48))
+		build_active_chip.visible = true
+	elif not selected_surface_id.is_empty() and SurfaceRules.is_valid_surface(selected_surface_id):
+		var sname := str(SurfaceRules.SURFACES[selected_surface_id]["name"])
+		build_active_label.text = "铺设中：【%s】 · 拖拽拉线(最多20格) · 右键/Esc取消" % sname
+		build_active_label.add_theme_color_override("font_color", Color(0.68, 0.98, 0.72))
 		build_active_chip.visible = true
 	elif not selected_build_id.is_empty() and GameData.BUILDINGS.has(selected_build_id):
 		var bname := str(GameData.BUILDINGS[selected_build_id]["name"])
@@ -6132,6 +6486,95 @@ func _build_hud() -> void:
 	insp_target_btn.pressed.connect(_cycle_selected_turret_target)
 	ivb.add_child(insp_target_btn)
 
+	insp_assign_box = VBoxContainer.new()
+	insp_assign_box.visible = false
+	insp_assign_box.add_theme_constant_override("separation", 4)
+	var worker_pill := PanelContainer.new()
+	UITheme.style_panel(worker_pill, "hud_chip")
+	var worker_vb := VBoxContainer.new()
+	worker_vb.add_theme_constant_override("separation", 2)
+	insp_worker_line1 = Label.new()
+	insp_worker_line1.custom_minimum_size = Vector2(232, 0)
+	insp_worker_line1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	insp_worker_line1.add_theme_font_size_override("font_size", 11)
+	insp_worker_line1.add_theme_color_override("font_color", Color(0.95, 0.92, 0.80))
+	insp_worker_line2 = Label.new()
+	insp_worker_line2.custom_minimum_size = Vector2(232, 0)
+	insp_worker_line2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	insp_worker_line2.add_theme_font_size_override("font_size", 11)
+	insp_worker_line2.add_theme_color_override("font_color", Color(0.62, 0.96, 0.76))
+	worker_vb.add_child(insp_worker_line1)
+	worker_vb.add_child(insp_worker_line2)
+	worker_pill.add_child(worker_vb)
+	insp_assign_box.add_child(worker_pill)
+
+	var assign_btn_row := HBoxContainer.new()
+	assign_btn_row.add_theme_constant_override("separation", 4)
+	insp_assign_btn = Button.new()
+	insp_assign_btn.text = "指定镇民"
+	insp_assign_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	insp_assign_btn.focus_mode = Control.FOCUS_NONE
+	insp_assign_btn.add_theme_font_size_override("font_size", 11)
+	UITheme.style_button(insp_assign_btn, "hud_btn")
+	insp_assign_btn.pressed.connect(_on_toggle_assign_picker)
+	insp_auto_assign_btn = Button.new()
+	insp_auto_assign_btn.text = "恢复自动"
+	insp_auto_assign_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	insp_auto_assign_btn.focus_mode = Control.FOCUS_NONE
+	insp_auto_assign_btn.add_theme_font_size_override("font_size", 11)
+	UITheme.style_button(insp_auto_assign_btn, "hud_btn")
+	insp_auto_assign_btn.pressed.connect(func() -> void:
+		if selected_building_id != -1:
+			clear_building_assignment(selected_building_id)
+	)
+	assign_btn_row.add_child(insp_assign_btn)
+	assign_btn_row.add_child(insp_auto_assign_btn)
+	insp_assign_box.add_child(assign_btn_row)
+
+	insp_assign_picker_vb = VBoxContainer.new()
+	insp_assign_picker_vb.visible = false
+	insp_assign_picker_vb.add_theme_constant_override("separation", 3)
+	insp_assign_box.add_child(insp_assign_picker_vb)
+
+	insp_assign_confirm_box = VBoxContainer.new()
+	insp_assign_confirm_box.visible = false
+	insp_assign_confirm_box.add_theme_constant_override("separation", 3)
+	insp_assign_confirm_lbl = Label.new()
+	insp_assign_confirm_lbl.custom_minimum_size = Vector2(232, 0)
+	insp_assign_confirm_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	insp_assign_confirm_lbl.add_theme_font_size_override("font_size", 11)
+	insp_assign_confirm_lbl.add_theme_color_override("font_color", Color(1.0, 0.78, 0.42))
+	insp_assign_confirm_box.add_child(insp_assign_confirm_lbl)
+	var conf_row := HBoxContainer.new()
+	conf_row.add_theme_constant_override("separation", 4)
+	var conf_ok := Button.new()
+	conf_ok.text = "确认替换"
+	conf_ok.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	conf_ok.focus_mode = Control.FOCUS_NONE
+	conf_ok.add_theme_font_size_override("font_size", 11)
+	UITheme.style_button(conf_ok, "hud_btn_primary")
+	conf_ok.pressed.connect(func() -> void:
+		if selected_building_id != -1 and _pending_assign_rid > 0:
+			assign_villager_to_building(_pending_assign_rid, selected_building_id, true)
+	)
+	var conf_cancel := Button.new()
+	conf_cancel.text = "取消"
+	conf_cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	conf_cancel.focus_mode = Control.FOCUS_NONE
+	conf_cancel.add_theme_font_size_override("font_size", 11)
+	UITheme.style_button(conf_cancel, "hud_btn")
+	conf_cancel.pressed.connect(func() -> void:
+		_pending_assign_rid = -1
+		if insp_assign_confirm_box != null:
+			insp_assign_confirm_box.visible = false
+	)
+	conf_row.add_child(conf_ok)
+	conf_row.add_child(conf_cancel)
+	insp_assign_confirm_box.add_child(conf_row)
+	insp_assign_box.add_child(insp_assign_confirm_box)
+
+	ivb.add_child(insp_assign_box)
+
 	insp_upgrade_btn = Button.new()
 	insp_upgrade_btn.focus_mode = Control.FOCUS_NONE
 	UITheme.style_button(insp_upgrade_btn, "hud_btn_primary")
@@ -6226,6 +6669,50 @@ func _build_hud() -> void:
 	build_active_label.add_theme_font_size_override("font_size", 12)
 	build_active_chip.add_child(build_active_label)
 	root.add_child(build_active_chip)
+
+	surface_confirm_panel = PanelContainer.new()
+	surface_confirm_panel.visible = false
+	surface_confirm_panel.anchor_left = 0.5
+	surface_confirm_panel.anchor_right = 0.5
+	surface_confirm_panel.anchor_top = 1.0
+	surface_confirm_panel.anchor_bottom = 1.0
+	surface_confirm_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	surface_confirm_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	surface_confirm_panel.offset_bottom = -96
+	surface_confirm_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	UITheme.style_panel(surface_confirm_panel, "hud_drawer")
+	var sc_hb := HBoxContainer.new()
+	sc_hb.add_theme_constant_override("separation", 8)
+	surface_confirm_label = Label.new()
+	surface_confirm_label.text = "确认拆除该地表？（不退还材料）"
+	surface_confirm_label.add_theme_font_size_override("font_size", 12)
+	surface_confirm_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.52))
+	sc_hb.add_child(surface_confirm_label)
+	var sc_ok := Button.new()
+	sc_ok.text = "确认拆除"
+	sc_ok.focus_mode = Control.FOCUS_NONE
+	sc_ok.add_theme_font_size_override("font_size", 11)
+	UITheme.style_button(sc_ok, "hud_btn_danger")
+	sc_ok.pressed.connect(func() -> void:
+		if pending_demolish_surface_cell.x < 900000:
+			var r: Dictionary = remove_surface_at(pending_demolish_surface_cell, true)
+			if not bool(r.get("ok", false)) and not str(r.get("reason", "")).is_empty():
+				show_alert(str(r["reason"]), Color(1.0, 0.52, 0.38), 3.0)
+	)
+	var sc_cancel := Button.new()
+	sc_cancel.text = "取消"
+	sc_cancel.focus_mode = Control.FOCUS_NONE
+	sc_cancel.add_theme_font_size_override("font_size", 11)
+	UITheme.style_button(sc_cancel, "hud_btn")
+	sc_cancel.pressed.connect(func() -> void:
+		pending_demolish_surface_cell = Vector2i(999999, 999999)
+		if surface_confirm_panel != null:
+			surface_confirm_panel.visible = false
+	)
+	sc_hb.add_child(sc_ok)
+	sc_hb.add_child(sc_cancel)
+	surface_confirm_panel.add_child(sc_hb)
+	root.add_child(surface_confirm_panel)
 
 	# --- 6A. POP-UP BUILD DRAWER (Hidden by default; toggles via Build button or [B]) ---
 	build_drawer = PanelContainer.new()
@@ -6389,6 +6876,16 @@ func _build_hud() -> void:
 	commissions_btn.pressed.connect(func() -> void: _open_pastoral_modal(1))
 	dock_hb.add_child(commissions_btn)
 
+	inbox_btn = Button.new()
+	inbox_btn.text = "信箱"
+	inbox_btn.tooltip_text = "查看镇长信箱与来信历史"
+	inbox_btn.custom_minimum_size = Vector2(74, 32)
+	inbox_btn.focus_mode = Control.FOCUS_NONE
+	inbox_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(inbox_btn, "hud_btn")
+	inbox_btn.pressed.connect(func() -> void: _open_event_inbox_modal(0))
+	dock_hb.add_child(inbox_btn)
+
 	# --- 6C. BOTTOM-LEFT COMPACT MILESTONE CHIP + MINI HERO SKILL POD ---
 	var bl_col := VBoxContainer.new()
 	bl_col.anchor_left = 0.0
@@ -6541,6 +7038,12 @@ func _build_hud() -> void:
 	noble_rank_modal.build(self, modal_layer, ui_theme)
 	caravan_market_modal = CaravanMarketModal.new()
 	caravan_market_modal.build(self, modal_layer, ui_theme)
+	event_inbox_modal = EventInboxModal.new()
+	event_inbox_modal.build(self, modal_layer, ui_theme)
+	landmark_modal = LandmarkModal.new()
+	landmark_modal.build(self, modal_layer, ui_theme)
+	pet_modal = PetModal.new()
+	pet_modal.build(self, modal_layer, ui_theme)
 	_build_expedition_modal(ui_theme)
 	_build_pause_modal(ui_theme)
 	_build_help_modal(ui_theme)
@@ -6575,6 +7078,16 @@ func _refresh_inspector() -> void:
 		insp_hp_bar.max_value = maxf(1.0, float(b["max_hp"]))
 		insp_hp_bar.value = float(b["hp"])
 	insp_stats.text = "耐久：%d/%d  ·  %s" % [int(b["hp"]), int(b["max_hp"]), str(b.get("status_note", "运转正常"))]
+	var nb_info: Dictionary = get_building_neighborhood_info(selected_building_id)
+	var nb_srcs: Array = nb_info.get("sources", [])
+	if not nb_srcs.is_empty():
+		var nb_parts: Array[String] = []
+		for src in nb_srcs:
+			var sc: Vector2i = src["cell"]
+			nb_parts.append("%s(%d,%d 距%d格): %s" % [str(src["label"]), sc.x, sc.y, int(src["dist"]), str(src["effect"])])
+		insp_stats.text += "\n邻近：" + "；".join(nb_parts)
+	elif btype == "house":
+		insp_stats.text += "\n邻近：暂无加成/减益（住宅分 0）"
 	insp_desc.text = str(bdef["desc"])
 
 	# Farm seasonal crop selector & irrigation status
@@ -6607,6 +7120,8 @@ func _refresh_inspector() -> void:
 		insp_target_btn.text = "集火策略：%s" % tnames[clampi(tmode, 0, 2)]
 	else:
 		insp_target_btn.visible = false
+
+	_refresh_inspector_worker_section(selected_building_id, btype)
 
 	# Contextual action button
 	insp_action_btn.visible = true
@@ -7003,9 +7518,15 @@ func _set_time_scale(val: float) -> void:
 
 func _clear_build_selection() -> void:
 	selected_build_id = ""
+	selected_surface_id = ""
 	demolish_mode = false
 	is_dragging_wall = false
 	wall_preview_cells.clear()
+	is_dragging_surface = false
+	surface_preview_cells.clear()
+	pending_demolish_surface_cell = Vector2i(999999, 999999)
+	if surface_confirm_panel != null:
+		surface_confirm_panel.visible = false
 	if tooltip_panel != null:
 		tooltip_panel.visible = false
 	_refresh_build_bar()
@@ -7025,6 +7546,10 @@ func _refresh_build_bar() -> void:
 
 	if demolish_btn != null:
 		UITheme.style_button(demolish_btn, "hud_btn_danger" if demolish_mode else "hud_btn")
+
+	if selected_category == "surface":
+		_populate_surface_build_bar()
+		return
 
 	for bid in GameData.BUILDINGS.keys():
 		var bdef: Dictionary = GameData.BUILDINGS[bid]
@@ -7107,6 +7632,7 @@ func _refresh_build_bar() -> void:
 				return
 			demolish_mode = false
 			_close_inspector()
+			selected_surface_id = ""
 			selected_build_id = "" if selected_build_id == captured_id else captured_id
 			if not selected_build_id.is_empty():
 				_set_build_drawer_open(false)
@@ -7116,10 +7642,10 @@ func _refresh_build_bar() -> void:
 		)
 		btn.mouse_entered.connect(func() -> void: _update_tooltip(captured_id))
 		btn.mouse_exited.connect(func() -> void:
-			if selected_build_id.is_empty():
+			if selected_build_id.is_empty() and selected_surface_id.is_empty():
 				tooltip_panel.visible = false
 			else:
-				_update_tooltip(selected_build_id)
+				_update_tooltip(selected_build_id if not selected_build_id.is_empty() else selected_surface_id)
 		)
 
 		build_grid.add_child(btn)
@@ -7141,6 +7667,20 @@ func _format_cost_full(cost: Dictionary) -> String:
 
 
 func _update_tooltip(bid: String) -> void:
+	if SurfaceRules.is_valid_surface(bid):
+		var sdef: Dictionary = SurfaceRules.get_surface_def(bid)
+		if tooltip_icon != null:
+			tooltip_icon.texture = load(str(sdef["icon"]))
+		tooltip_title.text = str(sdef["name"])
+		tooltip_cost.text = _format_cost_full(sdef["cost"]) + " / 格"
+		tooltip_cost.add_theme_color_override("font_color", Color(0.68, 0.95, 1.0))
+		tooltip_desc.text = str(sdef["desc"])
+		if bid == "flowerbed":
+			var fprev: Dictionary = get_neighborhood_preview_at("flowerbed", hover_cell)
+			if not str(fprev.get("summary", "")).is_empty():
+				tooltip_desc.text += "\n邻近预览：" + str(fprev["summary"])
+		tooltip_panel.visible = true
+		return
 	if bid.is_empty() or not GameData.BUILDINGS.has(bid):
 		tooltip_panel.visible = false
 		return
@@ -7159,6 +7699,10 @@ func _update_tooltip(bid: String) -> void:
 		tooltip_cost.text = "需先在【研究院】研发科技【%s】 · %s" % [rtname, _format_cost_full(bdef["cost"])]
 		tooltip_cost.add_theme_color_override("font_color", Color(1.0, 0.72, 0.42))
 	tooltip_desc.text = str(bdef["desc"])
+	if is_unlocked and bid in ["house", "bakery", "warehouse", "smelter"]:
+		var bprev: Dictionary = get_neighborhood_preview_at(bid, hover_cell)
+		if not str(bprev.get("summary", "")).is_empty():
+			tooltip_desc.text += "\n邻近预览：" + str(bprev["summary"])
 	tooltip_panel.visible = true
 
 
@@ -7176,7 +7720,9 @@ func _refresh_happiness_panel() -> void:
 		var tax_pct := int(round((get_happiness_tax_mult() - 1.0) * 100.0))
 		var w_sign := "+" if work_pct >= 0 else ""
 		var t_sign := "+" if tax_pct >= 0 else ""
-		hap_effect_label.text = "当前加成：工作效率 %s%d%% · 税收 %s%d%%" % [w_sign, work_pct, t_sign, tax_pct]
+		hap_effect_label.text = "当前加成：工作效率 %s%d%% · 税收 %s%d%% · 住宅邻近 %+.1f" % [
+			w_sign, work_pct, t_sign, tax_pct, get_average_house_neighborhood_score()
+		]
 
 	var lowest_key := "food_water"
 	var lowest_val := 999.0
@@ -7352,6 +7898,24 @@ func _refresh_hud() -> void:
 		if desired_cm_style != _last_caravan_btn_style:
 			_last_caravan_btn_style = desired_cm_style
 			UITheme.style_button(caravan_market_btn, desired_cm_style)
+	if inbox_btn != null:
+		var icounts: Dictionary = get_inbox_counts()
+		var p_cnt: int = int(icounts.get("pending", 0))
+		var u_cnt: int = int(icounts.get("unread", 0))
+		if u_cnt > 0:
+			inbox_btn.text = "信箱(%d)" % u_cnt
+		elif p_cnt > 0:
+			inbox_btn.text = "信箱[%d]" % p_cnt
+		else:
+			inbox_btn.text = "信箱"
+		var desired_in_style := "hud_btn"
+		if _inbox_flash_timer > 0.0:
+			desired_in_style = "hud_btn_active" if (int(Time.get_ticks_msec() / 250) % 2 == 0) else "hud_btn"
+		elif u_cnt > 0:
+			desired_in_style = "hud_btn_active"
+		if desired_in_style != _last_inbox_btn_style:
+			_last_inbox_btn_style = desired_in_style
+			UITheme.style_button(inbox_btn, desired_in_style)
 
 	if not is_equal_approx(_last_speed_scale, time_scale):
 		_last_speed_scale = time_scale
@@ -7367,3 +7931,2412 @@ func show_alert(msg: String, col: Color = Color(1.0, 0.92, 0.65), duration: floa
 	alert_label.add_theme_color_override("font_color", col)
 	alert_panel.visible = true
 	_alert_hide_timer = duration
+
+
+# --- Town Events & Save Extensions (01-B+) ---
+
+func _make_default_event_state(current_day: int, is_legacy_save: bool) -> Dictionary:
+	var next_p_day: int = 5
+	if is_legacy_save and current_day >= 2:
+		next_p_day = ((current_day - 2) / 3 + 1) * 3 + 2
+	return {
+		"last_day": current_day,
+		"next_seq": 1,
+		"next_periodic_day": next_p_day,
+		"pending": [],
+		"scheduled": [],
+		"history": [],
+		"pending_rewards": {},
+	}
+
+
+func _build_extensions_save_dict() -> Dictionary:
+	var out: Dictionary = save_extensions.duplicate(true)
+	if event_state.is_empty():
+		event_state = _make_default_event_state(total_days_survived, false)
+	out["events"] = event_state.duplicate(true)
+	out["people"] = people_state.duplicate(true)
+	out["surfaces"] = _build_surfaces_save_dict()
+	out["landmarks"] = _build_landmarks_save_dict()
+	out["festivals"] = _build_festivals_save_dict()
+	out["pet"] = _build_pet_save_dict()
+	out["policy"] = policy_state.duplicate(true)
+	return out
+
+
+func _hydrate_people_state_from_data(data: Dictionary) -> void:
+	people_state = {"next_id": 1, "assignments": []}
+	festival_state = Festivals.make_season_state(year, season_index, day_in_season)
+	policy_state = TownPolicy.make_default_state()
+	if not (data.get("extensions") is Dictionary):
+		return
+	var exts: Dictionary = data["extensions"]
+	if not (exts.get("people") is Dictionary):
+		return
+	var raw_p: Dictionary = exts["people"]
+	var clean_assigns: Array = []
+	if raw_p.get("assignments") is Array:
+		for item in raw_p["assignments"]:
+			if item is Dictionary:
+				var rid: int = int(item.get("resident_id", 0))
+				var btype: String = str(item.get("type", ""))
+				if rid > 0 and not btype.is_empty():
+					clean_assigns.append({
+						"cx": int(item.get("cx", 0)),
+						"cy": int(item.get("cy", 0)),
+						"type": btype,
+						"resident_id": rid,
+					})
+	people_state = {
+		"next_id": maxi(1, int(raw_p.get("next_id", 1))),
+		"assignments": clean_assigns,
+	}
+
+
+func _hydrate_extensions(data: Dictionary) -> void:
+	save_extensions.clear()
+	if data.get("extensions") is Dictionary:
+		save_extensions = (data["extensions"] as Dictionary).duplicate(true)
+
+	if save_extensions.get("events") is Dictionary:
+		event_state = _sanitize_event_state(save_extensions["events"] as Dictionary)
+	else:
+		event_state = _make_default_event_state(total_days_survived, true)
+
+	_hydrate_festivals_from_data(data)
+	_hydrate_policy_from_data(data)
+
+
+func _sanitize_event_state(raw: Dictionary) -> Dictionary:
+	var clean_pending: Array = []
+	if raw.get("pending") is Array:
+		for item in raw["pending"]:
+			if item is Dictionary and TownEvents.EVENTS.has(str(item.get("event_id", ""))):
+				clean_pending.append({
+					"instance_id": int(item.get("instance_id", 0)),
+					"event_id": str(item.get("event_id", "")),
+					"created_day": int(item.get("created_day", 1)),
+					"due_day": int(item.get("due_day", 0)),
+					"source_key": str(item.get("source_key", "")),
+					"reservation_id": str(item.get("reservation_id", "")),
+					"is_followup": bool(item.get("is_followup", false)),
+					"unread": bool(item.get("unread", true)),
+					"payload": (item["payload"] as Dictionary).duplicate(true) if item.get("payload") is Dictionary else {},
+				})
+
+	var clean_scheduled: Array = []
+	if raw.get("scheduled") is Array:
+		for item in raw["scheduled"]:
+			if item is Dictionary and TownEvents.EVENTS.has(str(item.get("event_id", ""))):
+				clean_scheduled.append({
+					"reservation_id": str(item.get("reservation_id", "")),
+					"event_id": str(item.get("event_id", "")),
+					"due_day": int(item.get("due_day", 1)),
+					"source_instance_id": int(item.get("source_instance_id", 0)),
+					"source_key": str(item.get("source_key", "")),
+					"payload": (item["payload"] as Dictionary).duplicate(true) if item.get("payload") is Dictionary else {},
+				})
+
+	var clean_history: Array = []
+	if raw.get("history") is Array:
+		for item in raw["history"]:
+			if item is Dictionary:
+				var h_deltas: Dictionary = {}
+				if item.get("deltas") is Dictionary:
+					for dk in (item["deltas"] as Dictionary).keys():
+						h_deltas[str(dk)] = int((item["deltas"] as Dictionary)[dk])
+				var h_pending_rewards: Dictionary = {}
+				if item.get("pending_rewards") is Dictionary:
+					for pk in (item["pending_rewards"] as Dictionary).keys():
+						h_pending_rewards[str(pk)] = int((item["pending_rewards"] as Dictionary)[pk])
+				clean_history.append({
+					"instance_id": int(item.get("instance_id", 0)),
+					"event_id": str(item.get("event_id", "")),
+					"title": str(item.get("title", "")),
+					"option_id": str(item.get("option_id", "")),
+					"option_label": str(item.get("option_label", "")),
+					"day": int(item.get("day", 1)),
+					"source_key": str(item.get("source_key", "")),
+					"deltas": h_deltas,
+					"morale_delta": float(item.get("morale_delta", 0.0)),
+					"pending_rewards": h_pending_rewards,
+				})
+	while clean_history.size() > EVENT_HISTORY_CAP:
+		clean_history.remove_at(0)
+
+	var clean_rewards: Dictionary = {}
+	if raw.get("pending_rewards") is Dictionary:
+		for rk in (raw["pending_rewards"] as Dictionary).keys():
+			var amt: int = int((raw["pending_rewards"] as Dictionary)[rk])
+			if amt > 0:
+				clean_rewards[str(rk)] = amt
+
+	return {
+		"last_day": maxi(1, int(raw.get("last_day", total_days_survived))),
+		"next_seq": maxi(1, int(raw.get("next_seq", 1))),
+		"next_periodic_day": maxi(5, int(raw.get("next_periodic_day", 5))),
+		"pending": clean_pending,
+		"scheduled": clean_scheduled,
+		"history": clean_history,
+		"pending_rewards": clean_rewards,
+	}
+
+
+func _on_new_day_settled() -> bool:
+	if event_state.is_empty():
+		event_state = _make_default_event_state(total_days_survived, false)
+	var cur_day: int = total_days_survived
+	if cur_day <= int(event_state.get("last_day", 0)):
+		return false
+	event_state["last_day"] = cur_day
+
+	# Order per workorder spec: 1) population & deliveries, 2) festivals, 3) due follow-ups, 4) periodic event
+	_flush_pending_event_rewards()
+	var fest_dirty: bool = _settle_daily_festival()
+	var added_followup: bool = _deliver_due_followup_events(cur_day)
+	var added_periodic: bool = _deliver_periodic_town_event(cur_day)
+	if added_followup or added_periodic:
+		_inbox_flash_timer = 5.0
+		_refresh_hud()
+		if event_inbox_modal != null and event_inbox_modal.is_open():
+			event_inbox_modal.refresh()
+	if fest_dirty:
+		_refresh_hud()
+		if pastoral_modal != null and pastoral_modal.is_open():
+			pastoral_modal.refresh()
+	return fest_dirty or added_followup or added_periodic
+
+
+func _flush_pending_event_rewards() -> void:
+	if event_state.is_empty():
+		return
+	var pending_r: Dictionary = event_state.get("pending_rewards", {})
+	for rtype in pending_r.keys().duplicate():
+		var amt: int = int(pending_r[rtype])
+		if amt <= 0:
+			pending_r.erase(rtype)
+			continue
+		if rtype == "gold" or rtype == "blueprint":
+			add_resource(str(rtype), amt, get_town_center_pos())
+			pending_r.erase(rtype)
+			continue
+		var cur: int = int(resources.get(rtype, 0))
+		var space: int = maxi(0, resource_cap - cur)
+		if space > 0:
+			var give: int = mini(amt, space)
+			add_resource(str(rtype), give, get_town_center_pos())
+			if amt - give > 0:
+				pending_r[rtype] = amt - give
+			else:
+				pending_r.erase(rtype)
+
+	for lmid in landmarks_by_id.keys():
+		claim_landmark_rewards(str(lmid))
+
+
+func _deliver_due_followup_events(cur_day: int) -> bool:
+	var scheduled: Array = event_state.get("scheduled", [])
+	if scheduled.is_empty():
+		return false
+	var changed: bool = false
+	var remaining: Array = []
+	var delivered_any: bool = false
+	for item in scheduled:
+		if not (item is Dictionary):
+			continue
+		var due_day: int = int(item.get("due_day", 0))
+		if due_day > cur_day:
+			remaining.append(item)
+			continue
+		var res_id: String = str(item.get("reservation_id", ""))
+		if not res_id.is_empty() and _has_pending_reservation(res_id):
+			changed = true
+			continue
+		var pending: Array = event_state.get("pending", [])
+		if pending.size() >= EVENT_PENDING_CAP:
+			item["due_day"] = cur_day + 1
+			remaining.append(item)
+			changed = true
+			continue
+		var ev_id: String = str(item.get("event_id", ""))
+		var src_key: String = str(item.get("source_key", ""))
+		var payload: Dictionary = (item["payload"] as Dictionary).duplicate(true) if item.get("payload") is Dictionary else {}
+		_append_pending_event(ev_id, cur_day, due_day, src_key, true, payload, res_id)
+		delivered_any = true
+		changed = true
+	if changed:
+		event_state["scheduled"] = remaining
+	return delivered_any
+
+
+func _deliver_periodic_town_event(cur_day: int) -> bool:
+	var pending: Array = event_state.get("pending", [])
+	if cur_day == 2:
+		var day2_key: String = "daily:2:travelers"
+		if _has_event_source_key(day2_key):
+			return false
+		if pending.size() >= EVENT_PENDING_CAP:
+			return false
+		_append_pending_event("travelers", cur_day, cur_day, day2_key, false, {})
+		return true
+
+	var next_p_day: int = int(event_state.get("next_periodic_day", 5))
+	if cur_day < next_p_day:
+		return false
+	event_state["next_periodic_day"] = cur_day + 3
+	if pending.size() >= EVENT_PENDING_CAP:
+		return false
+	var ev_id: String = _pick_periodic_event_id(cur_day)
+	if ev_id.is_empty():
+		return false
+	var skey: String = "daily:%d:%s" % [cur_day, ev_id]
+	if _has_event_source_key(skey):
+		return false
+	_append_pending_event(ev_id, cur_day, cur_day, skey, false, {})
+	return true
+
+
+func _pick_periodic_event_id(day: int) -> String:
+	if periodic_event_picker.is_valid():
+		return str(periodic_event_picker.call(day))
+	return TownEvents.pick_random_event_id(world_seed, day)
+
+
+func _append_pending_event(event_id: String, created_day: int, due_day: int, source_key: String, is_followup: bool, payload: Dictionary, reservation_id: String = "") -> int:
+	if not TownEvents.EVENTS.has(event_id):
+		return -1
+	var seq: int = int(event_state.get("next_seq", 1))
+	event_state["next_seq"] = seq + 1
+	var entry: Dictionary = {
+		"instance_id": seq,
+		"event_id": event_id,
+		"created_day": created_day,
+		"due_day": due_day,
+		"source_key": source_key,
+		"reservation_id": reservation_id,
+		"is_followup": is_followup,
+		"unread": true,
+		"payload": payload.duplicate(true),
+	}
+	var pending: Array = event_state.get("pending", [])
+	pending.append(entry)
+	event_state["pending"] = pending
+	return seq
+
+
+func _has_pending_reservation(reservation_id: String) -> bool:
+	if reservation_id.is_empty():
+		return false
+	for item in event_state.get("pending", []):
+		if item is Dictionary and str(item.get("reservation_id", "")) == reservation_id:
+			return true
+	return false
+
+
+func _has_event_source_key(source_key: String) -> bool:
+	if source_key.is_empty():
+		return false
+	for item in event_state.get("pending", []):
+		if item is Dictionary and str(item.get("source_key", "")) == source_key:
+			return true
+	for item in event_state.get("scheduled", []):
+		if item is Dictionary and str(item.get("source_key", "")) == source_key:
+			return true
+	for item in event_state.get("history", []):
+		if item is Dictionary and str(item.get("source_key", "")) == source_key:
+			return true
+	return false
+
+
+func enqueue_event(source_key: String, event_id: String, payload: Dictionary = {}) -> int:
+	if event_state.is_empty():
+		event_state = _make_default_event_state(total_days_survived, false)
+	if not TownEvents.EVENTS.has(event_id):
+		return -1
+	if not source_key.is_empty() and _has_event_source_key(source_key):
+		return -1
+	var due_day: int = int(payload.get("due_day", total_days_survived))
+	var is_followup: bool = bool(payload.get("is_followup", false))
+	var seq: int = _append_pending_event(event_id, total_days_survived, due_day, source_key, is_followup, payload)
+	if seq != -1:
+		_inbox_flash_timer = 5.0
+		_refresh_hud()
+		if event_inbox_modal != null and event_inbox_modal.is_open():
+			event_inbox_modal.refresh()
+	return seq
+
+
+func resolve_event(instance_id: int, option_id: String) -> Dictionary:
+	if event_state.is_empty():
+		return {"ok": false, "reason": "事件状态尚未初始化"}
+	var pending: Array = event_state.get("pending", [])
+	var pending_idx: int = -1
+	for i in range(pending.size()):
+		var item: Variant = pending[i]
+		if item is Dictionary and int(item.get("instance_id", -1)) == instance_id:
+			pending_idx = i
+			break
+	if pending_idx == -1:
+		return {"ok": false, "reason": "信件不存在或已处理"}
+
+	var entry: Dictionary = pending[pending_idx]
+	var event_id: String = str(entry.get("event_id", ""))
+	var snap: Dictionary = {"resources": resources.duplicate(), "day": total_days_survived}
+	var prev: Dictionary = TownEvents.preview(event_id, option_id, snap)
+	if not bool(prev.get("ok", false)):
+		return {"ok": false, "reason": str(prev.get("reason", "无法执行该选择"))}
+
+	var ev_def: Dictionary = TownEvents.get_event(event_id)
+	var opt_def: Dictionary = TownEvents.get_option(event_id, option_id)
+	var cost: Dictionary = opt_def.get("cost", {})
+	var reward: Dictionary = opt_def.get("reward", {})
+	if not cost.is_empty() and not _consume_resources(cost):
+		return {"ok": false, "reason": "库存不足，无法扣除所需物资"}
+
+	var actual_deltas: Dictionary = {}
+	for ck in cost.keys():
+		var ckey: String = str(ck)
+		actual_deltas[ckey] = int(actual_deltas.get(ckey, 0)) - int(cost[ck])
+
+	var overflow_map: Dictionary = {}
+	for rk in reward.keys():
+		var rkey: String = str(rk)
+		var amt: int = int(reward[rk])
+		if amt <= 0:
+			continue
+		if rkey == "gold" or rkey == "blueprint":
+			add_resource(rkey, amt, get_town_center_pos())
+			actual_deltas[rkey] = int(actual_deltas.get(rkey, 0)) + amt
+		else:
+			var cur: int = int(resources.get(rkey, 0))
+			var space: int = maxi(0, resource_cap - cur)
+			var give: int = mini(amt, space)
+			var overflow: int = amt - give
+			if give > 0:
+				add_resource(rkey, give, get_town_center_pos())
+				actual_deltas[rkey] = int(actual_deltas.get(rkey, 0)) + give
+			if overflow > 0:
+				var pr: Dictionary = event_state.get("pending_rewards", {})
+				pr[rkey] = int(pr.get(rkey, 0)) + overflow
+				event_state["pending_rewards"] = pr
+				overflow_map[rkey] = overflow
+
+	var morale_delta: float = float(opt_def.get("morale_delta", 0.0))
+	if not is_zero_approx(morale_delta):
+		adjust_morale(morale_delta)
+
+	var followup_id: String = str(prev.get("followup_event_id", ""))
+	var due_day: int = int(prev.get("due_day", 0))
+	if not followup_id.is_empty():
+		var res_id: String = "followup_%d" % instance_id
+		if not _has_scheduled_reservation(res_id):
+			var scheduled: Array = event_state.get("scheduled", [])
+			scheduled.append({
+				"reservation_id": res_id,
+				"event_id": followup_id,
+				"due_day": due_day,
+				"source_instance_id": instance_id,
+				"source_key": "followup:%d:%s" % [instance_id, followup_id],
+				"payload": {},
+			})
+			event_state["scheduled"] = scheduled
+
+	pending.remove_at(pending_idx)
+	event_state["pending"] = pending
+
+	var history: Array = event_state.get("history", [])
+	history.append({
+		"instance_id": instance_id,
+		"event_id": event_id,
+		"title": str(ev_def.get("title", event_id)),
+		"option_id": option_id,
+		"option_label": str(opt_def.get("label", option_id)),
+		"day": total_days_survived,
+		"source_key": str(entry.get("source_key", "")),
+		"deltas": actual_deltas,
+		"morale_delta": morale_delta,
+		"pending_rewards": overflow_map,
+	})
+	while history.size() > EVENT_HISTORY_CAP:
+		history.remove_at(0)
+	event_state["history"] = history
+
+	_refresh_hud()
+	_save_checkpoint()
+	if event_inbox_modal != null and event_inbox_modal.is_open():
+		event_inbox_modal.refresh()
+	return {
+		"ok": true,
+		"reason": "",
+		"deltas": actual_deltas,
+		"morale_delta": morale_delta,
+		"pending_rewards": overflow_map,
+		"followup_event_id": followup_id,
+		"due_day": due_day,
+	}
+
+
+func _has_scheduled_reservation(reservation_id: String) -> bool:
+	if reservation_id.is_empty():
+		return false
+	for item in event_state.get("scheduled", []):
+		if item is Dictionary and str(item.get("reservation_id", "")) == reservation_id:
+			return true
+	return false
+
+
+func get_inbox_counts() -> Dictionary:
+	var pending: Array = event_state.get("pending", [])
+	var unread_cnt: int = 0
+	for item in pending:
+		if item is Dictionary and bool(item.get("unread", false)):
+			unread_cnt += 1
+	return {
+		"pending": pending.size(),
+		"unread": unread_cnt,
+	}
+
+
+func mark_all_events_read() -> void:
+	for item in event_state.get("pending", []):
+		if item is Dictionary:
+			item["unread"] = false
+	_inbox_flash_timer = 0.0
+	_refresh_hud()
+
+
+func _open_event_inbox_modal(tab_idx: int = 0) -> void:
+	if event_inbox_modal == null:
+		return
+	SfxManager.play_sfx("click", 0.04, -3.0)
+	if event_inbox_modal.is_open():
+		event_inbox_modal.close()
+		return
+	if tech_tree_modal != null and tech_tree_modal.is_open():
+		tech_tree_modal.close()
+	if hero_garrison_modal != null and hero_garrison_modal.is_open():
+		hero_garrison_modal.close()
+	if pastoral_modal != null and pastoral_modal.is_open():
+		pastoral_modal.close()
+	if noble_rank_modal != null and noble_rank_modal.is_open():
+		noble_rank_modal.close()
+	if caravan_market_modal != null and caravan_market_modal.is_open():
+		caravan_market_modal.close()
+	if expedition_modal != null:
+		expedition_modal.visible = false
+	_inbox_flash_timer = 0.0
+	event_inbox_modal.open(tab_idx)
+	_refresh_hud()
+
+
+func _on_modal_closed() -> void:
+	_modal_closed_frame = Engine.get_process_frames()
+	_refresh_hud()
+
+
+func _is_any_blocking_modal_open() -> bool:
+	return (
+		(event_inbox_modal != null and event_inbox_modal.is_open())
+		or (landmark_modal != null and landmark_modal.is_open())
+		or (pet_modal != null and pet_modal.is_open())
+		or (pastoral_modal != null and pastoral_modal.is_open())
+		or (noble_rank_modal != null and noble_rank_modal.is_open())
+		or (caravan_market_modal != null and caravan_market_modal.is_open())
+		or (hero_garrison_modal != null and hero_garrison_modal.is_open())
+		or (tech_tree_modal != null and tech_tree_modal.is_open())
+		or (expedition_modal != null and expedition_modal.visible)
+		or (pause_modal != null and pause_modal.visible)
+		or (help_modal != null and help_modal.visible)
+	)
+
+
+# --- Villager Profession, Assignment & Mastery Helpers (02-A..02-E) ---
+
+func _find_building_by_cell_and_type(cell: Vector2i, btype: String) -> int:
+	var occ: int = int(occupancy.get(cell, 0))
+	if occ > 0 and buildings.has(occ):
+		if str(buildings[occ]["type"]) == btype:
+			return occ
+	for bid in buildings.keys():
+		var b: Dictionary = buildings[bid]
+		if (b["cell"] as Vector2i) == cell and str(b["type"]) == btype:
+			return int(bid)
+	return -1
+
+
+func _clear_assignment_for_building(cell: Vector2i, btype: String) -> void:
+	var assigns: Array = people_state.get("assignments", [])
+	var kept: Array = []
+	var changed: bool = false
+	for item in assigns:
+		if item is Dictionary and int(item.get("cx", 0)) == cell.x and int(item.get("cy", 0)) == cell.y and str(item.get("type", "")) == btype:
+			changed = true
+			continue
+		kept.append(item)
+	if changed:
+		people_state["assignments"] = kept
+		_jobs_dirty = true
+
+
+func _clear_assignment_for_resident(rid: int) -> void:
+	if rid <= 0:
+		return
+	var assigns: Array = people_state.get("assignments", [])
+	var kept: Array = []
+	var changed: bool = false
+	for item in assigns:
+		if item is Dictionary and int(item.get("resident_id", 0)) == rid:
+			changed = true
+			continue
+		kept.append(item)
+	if changed:
+		people_state["assignments"] = kept
+		_jobs_dirty = true
+
+
+func get_villager_by_resident_id(rid: int) -> Node2D:
+	if rid <= 0:
+		return null
+	for v in villagers:
+		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead) and int(v.resident_id) == rid:
+			return v
+	return null
+
+
+func get_building_assignment_resident_id(bid: int) -> int:
+	if not buildings.has(bid):
+		return 0
+	var b: Dictionary = buildings[bid]
+	var cell: Vector2i = b["cell"]
+	var btype: String = str(b["type"])
+	for item in people_state.get("assignments", []):
+		if item is Dictionary and int(item.get("cx", 0)) == cell.x and int(item.get("cy", 0)) == cell.y and str(item.get("type", "")) == btype:
+			return int(item.get("resident_id", 0))
+	return 0
+
+
+func get_resident_assignment_building_id(rid: int) -> int:
+	if rid <= 0:
+		return -1
+	for item in people_state.get("assignments", []):
+		if item is Dictionary and int(item.get("resident_id", 0)) == rid:
+			return _find_building_by_cell_and_type(Vector2i(int(item.get("cx", 0)), int(item.get("cy", 0))), str(item.get("type", "")))
+	return -1
+
+
+func get_building_worker(bid: int) -> Node2D:
+	if not buildings.has(bid):
+		return null
+	for v in villagers:
+		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead) and int(v.job_building_id) == bid:
+			return v
+	return null
+
+
+func get_worker_duty_status(v: Node2D) -> Dictionary:
+	if v == null or not is_instance_valid(v):
+		return {"on_duty": false, "reason": "空岗"}
+	if bool(v.is_dead):
+		return {"on_duty": false, "reason": "已阵亡"}
+	if int(v.state) == int(v.State.ON_EXPEDITION):
+		return {"on_duty": false, "reason": "外出探险中"}
+	if bool(v.is_hiding) or int(v.state) == int(v.State.HIDING):
+		return {"on_duty": false, "reason": "避难躲藏中"}
+	if int(v.state) == int(v.State.FLEEING):
+		return {"on_duty": false, "reason": "躲避敌袭中"}
+	if int(v.state) == int(v.State.STRIKING):
+		return {"on_duty": false, "reason": "罢工中"}
+	return {"on_duty": true, "reason": "在岗"}
+
+
+func get_building_production_speed_info(bid: int) -> Dictionary:
+	if not buildings.has(bid):
+		return {"mult": 1.0, "worker": null, "on_duty": false, "reason": "空岗", "talent_name": "", "talent_bonus": 0.0, "mastery_title": "", "mastery_bonus": 0.0, "batches": 0, "is_manual": false, "neighborhood_mult": 1.0, "policy_mult": 1.0}
+	var b: Dictionary = buildings[bid]
+	var btype: String = str(b["type"])
+	var nb_info: Dictionary = get_building_neighborhood_info(bid)
+	var nb_mult: float = float(nb_info.get("prod_mult", 1.0))
+	var pol_mult: float = get_policy_prod_mult(btype)
+	var is_manual: bool = get_building_assignment_resident_id(bid) > 0
+	var worker: Node2D = get_building_worker(bid)
+	if worker == null:
+		return {"mult": nb_mult * pol_mult, "worker": null, "on_duty": false, "reason": "空岗", "talent_name": "", "talent_bonus": 0.0, "mastery_title": "", "mastery_bonus": 0.0, "batches": 0, "is_manual": is_manual, "neighborhood_mult": nb_mult, "policy_mult": pol_mult}
+
+	var duty: Dictionary = get_worker_duty_status(worker)
+	var on_duty: bool = bool(duty["on_duty"])
+	var tid: String = str(worker.talent_id)
+	var tdef: Dictionary = ProfessionRules.get_talent_def(tid)
+	var tname: String = str(tdef.get("name", "无"))
+	var tbonus: float = ProfessionRules.get_talent_bonus(tid, btype)
+	var batches: int = int(worker.job_xp.get(btype, 0))
+	var minfo: Dictionary = ProfessionRules.get_mastery_info(batches)
+	var worker_mult: float = ProfessionRules.compute_worker_speed_mult(tid, btype, batches) if on_duty else 1.0
+	var mult: float = worker_mult * nb_mult * pol_mult
+	return {
+		"mult": mult,
+		"worker": worker,
+		"on_duty": on_duty,
+		"reason": str(duty["reason"]),
+		"talent_name": tname,
+		"talent_bonus": tbonus,
+		"mastery_title": str(minfo["title"]),
+		"mastery_bonus": float(minfo["bonus"]),
+		"batches": batches,
+		"is_manual": is_manual,
+		"neighborhood_mult": nb_mult,
+		"policy_mult": pol_mult,
+	}
+
+
+func assign_villager_to_building(rid: int, bid: int, confirm_replace: bool = false) -> Dictionary:
+	if not buildings.has(bid):
+		return {"ok": false, "needs_confirm": false, "reason": "目标建筑不存在"}
+	var b: Dictionary = buildings[bid]
+	var btype: String = str(b["type"])
+	if not ProfessionRules.is_tracked_job(btype):
+		return {"ok": false, "needs_confirm": false, "reason": "该建筑不支持指定岗位"}
+	var v: Node2D = get_villager_by_resident_id(rid)
+	if v == null:
+		return {"ok": false, "needs_confirm": false, "reason": "镇民不存在"}
+
+	var current_holder_rid: int = get_building_assignment_resident_id(bid)
+	var current_worker: Node2D = get_building_worker(bid)
+	var prev_bid: int = get_resident_assignment_building_id(rid)
+	if current_holder_rid == rid:
+		return {"ok": true, "needs_confirm": false, "reason": ""}
+
+	if not confirm_replace:
+		var conflicts: Array[String] = []
+		if current_holder_rid > 0:
+			var holder_v: Node2D = get_villager_by_resident_id(current_holder_rid)
+			var hname: String = str(holder_v.villager_name) if holder_v != null else "#%d" % current_holder_rid
+			conflicts.append("原任：#%d %s" % [current_holder_rid, hname])
+		elif current_worker != null and int(current_worker.resident_id) != rid:
+			conflicts.append("当前在岗：#%d %s" % [int(current_worker.resident_id), str(current_worker.villager_name)])
+		if prev_bid != -1 and prev_bid != bid and buildings.has(prev_bid):
+			var pbtype: String = str(buildings[prev_bid]["type"])
+			conflicts.append("#%d %s 将离开原指定【%s】" % [rid, str(v.villager_name), ProfessionRules.get_job_display_name(pbtype)])
+		if not conflicts.is_empty():
+			_pending_assign_rid = rid
+			if insp_assign_confirm_box != null and insp_assign_confirm_lbl != null:
+				insp_assign_confirm_lbl.text = "%s，确认替换？" % "；".join(conflicts)
+				insp_assign_confirm_box.visible = true
+			return {"ok": false, "needs_confirm": true, "reason": "；".join(conflicts)}
+
+	_clear_assignment_for_resident(rid)
+	_clear_assignment_for_building(b["cell"], btype)
+	var assigns: Array = people_state.get("assignments", [])
+	assigns.append({
+		"cx": (b["cell"] as Vector2i).x,
+		"cy": (b["cell"] as Vector2i).y,
+		"type": btype,
+		"resident_id": rid,
+	})
+	people_state["assignments"] = assigns
+	_pending_assign_rid = -1
+	_insp_assign_picker_open = false
+	if insp_assign_confirm_box != null:
+		insp_assign_confirm_box.visible = false
+	if insp_assign_picker_vb != null:
+		insp_assign_picker_vb.visible = false
+	_sync_villager_jobs()
+	_refresh_inspector()
+	_save_checkpoint()
+	return {"ok": true, "needs_confirm": false, "reason": ""}
+
+
+func clear_building_assignment(bid: int) -> void:
+	if not buildings.has(bid):
+		return
+	var b: Dictionary = buildings[bid]
+	_clear_assignment_for_building(b["cell"], str(b["type"]))
+	_pending_assign_rid = -1
+	_insp_assign_picker_open = false
+	if insp_assign_confirm_box != null:
+		insp_assign_confirm_box.visible = false
+	if insp_assign_picker_vb != null:
+		insp_assign_picker_vb.visible = false
+	_sync_villager_jobs()
+	_refresh_inspector()
+	_save_checkpoint()
+
+
+func _on_toggle_assign_picker() -> void:
+	_insp_assign_picker_open = not _insp_assign_picker_open
+	_pending_assign_rid = -1
+	if insp_assign_confirm_box != null:
+		insp_assign_confirm_box.visible = false
+	if insp_assign_picker_vb != null:
+		insp_assign_picker_vb.visible = _insp_assign_picker_open
+		if _insp_assign_picker_open:
+			_rebuild_assign_picker(selected_building_id)
+
+
+func _rebuild_assign_picker(bid: int) -> void:
+	if insp_assign_picker_vb == null or not buildings.has(bid):
+		return
+	for child in insp_assign_picker_vb.get_children():
+		child.queue_free()
+	var btype: String = str(buildings[bid]["type"])
+	for v in villagers:
+		if not is_instance_valid(v) or v.is_queued_for_deletion() or bool(v.is_dead):
+			continue
+		var rid: int = int(v.resident_id)
+		var tdef: Dictionary = ProfessionRules.get_talent_def(str(v.talent_id))
+		var t_match: String = "★" if str(tdef.get("job", "")) == btype else ""
+		var minfo: Dictionary = ProfessionRules.get_mastery_info(int(v.job_xp.get(btype, 0)))
+		var cur_tag: String = v.get_job_title()
+		var btn := Button.new()
+		btn.text = "#%d %s %s%s · %s (%s)" % [rid, str(v.villager_name), t_match, str(tdef.get("name", "")), str(minfo["title"]), cur_tag]
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.add_theme_font_size_override("font_size", 11)
+		UITheme.style_button(btn, "hud_btn")
+		btn.pressed.connect(func() -> void:
+			assign_villager_to_building(rid, bid, false)
+		)
+		insp_assign_picker_vb.add_child(btn)
+
+
+func _refresh_inspector_worker_section(bid: int, btype: String) -> void:
+	if insp_assign_box == null:
+		return
+	if not ProfessionRules.is_tracked_job(btype):
+		insp_assign_box.visible = false
+		return
+	insp_assign_box.visible = true
+	var info: Dictionary = get_building_production_speed_info(bid)
+	var worker: Variant = info.get("worker", null)
+	var is_manual: bool = bool(info.get("is_manual", false))
+	var tag_mode: String = "指定" if is_manual else "自动"
+	if worker is Node2D and is_instance_valid(worker):
+		var wn: Node2D = worker as Node2D
+		var duty_str: String = str(info.get("reason", "在岗"))
+		insp_worker_line1.text = "当班[%s]：#%d %s（%s）" % [tag_mode, int(wn.resident_id), str(wn.villager_name), duty_str]
+		var tname: String = str(info.get("talent_name", "无"))
+		var t_pct: int = int(round(float(info.get("talent_bonus", 0.0)) * 100.0))
+		var m_title: String = str(info.get("mastery_title", "学徒"))
+		var m_pct: int = int(round(float(info.get("mastery_bonus", 0.0)) * 100.0))
+		var batches: int = int(info.get("batches", 0))
+		var m_desc: String = "大师(已满级+%d%%)" % m_pct if m_title == "大师" else "%s(+%d%%,%d批)" % [m_title, m_pct, batches]
+		insp_worker_line2.text = "天赋：%s(+%d%%) · %s · 产速×%.2f" % [tname, t_pct, m_desc, float(info.get("mult", 1.0))]
+	else:
+		insp_worker_line1.text = "当班[空岗]：无人值守（保留原产速）"
+		insp_worker_line2.text = "天赋：无 · 熟练度：无 · 产速×1.00"
+	if insp_auto_assign_btn != null:
+		insp_auto_assign_btn.disabled = not is_manual
+
+
+# --- Roads, Bridges & Flowerbed Surfaces (03-A..03-F) ---
+
+func surface_at(cell: Vector2i) -> String:
+	if surfaces.has(cell):
+		return str(surfaces[cell].get("type", ""))
+	return ""
+
+
+func get_flowerbeds_near(center_cell: Vector2i, radius_cells: int = 2) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for cell_v in surfaces.keys():
+		var c: Vector2i = cell_v
+		if str(surfaces[c].get("type", "")) == "flowerbed":
+			if maxi(absi(c.x - center_cell.x), absi(c.y - center_cell.y)) <= radius_cells:
+				out.append(c)
+	return out
+
+
+func _populate_surface_build_bar() -> void:
+	for sid in SurfaceRules.SURFACE_ORDER:
+		var sdef: Dictionary = SurfaceRules.get_surface_def(sid)
+		var captured_id := sid
+		var is_sel := (selected_surface_id == captured_id)
+		var can_afford := has_enough_resources(sdef.get("cost", {}))
+
+		var btn := Button.new()
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.custom_minimum_size = Vector2(148, 52)
+		UITheme.style_button(btn, "hud_card_selected" if is_sel else "hud_card")
+
+		var hb := HBoxContainer.new()
+		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		hb.add_theme_constant_override("separation", 6)
+
+		var icon_slot := PanelContainer.new()
+		icon_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon_slot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		UITheme.style_panel(icon_slot, "hud_chip")
+		var ic := TextureRect.new()
+		ic.texture = _get_cached_tex(_bld_tex_cache, str(sdef["icon"]))
+		ic.custom_minimum_size = Vector2(28, 28)
+		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon_slot.add_child(ic)
+		hb.add_child(icon_slot)
+
+		var tvb := VBoxContainer.new()
+		tvb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tvb.alignment = BoxContainer.ALIGNMENT_CENTER
+		tvb.add_theme_constant_override("separation", 2)
+		var nl := Label.new()
+		nl.text = str(sdef["name"])
+		nl.add_theme_font_size_override("font_size", 12)
+		nl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.78) if is_sel else Color(0.98, 0.95, 0.88))
+		nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var cl := Label.new()
+		cl.text = _format_cost_short(sdef["cost"])
+		cl.add_theme_color_override("font_color", Color(0.76, 0.95, 0.72) if can_afford else Color(1.0, 0.52, 0.45))
+		cl.add_theme_font_size_override("font_size", 11)
+		cl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tvb.add_child(nl)
+		tvb.add_child(cl)
+		hb.add_child(tvb)
+
+		var margin := MarginContainer.new()
+		margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		margin.add_theme_constant_override("margin_left", 6)
+		margin.add_theme_constant_override("margin_right", 6)
+		margin.add_theme_constant_override("margin_top", 3)
+		margin.add_theme_constant_override("margin_bottom", 3)
+		margin.add_child(hb)
+		btn.add_child(margin)
+
+		btn.pressed.connect(func() -> void:
+			SfxManager.play_sfx("click")
+			demolish_mode = false
+			_close_inspector()
+			selected_build_id = ""
+			selected_surface_id = "" if selected_surface_id == captured_id else captured_id
+			if not selected_surface_id.is_empty():
+				_set_build_drawer_open(false)
+			_update_tooltip(selected_surface_id)
+			_refresh_build_bar()
+			_update_build_active_chip()
+		)
+		btn.mouse_entered.connect(func() -> void: _update_tooltip(captured_id))
+		btn.mouse_exited.connect(func() -> void:
+			if selected_build_id.is_empty() and selected_surface_id.is_empty():
+				tooltip_panel.visible = false
+			else:
+				_update_tooltip(selected_build_id if not selected_build_id.is_empty() else selected_surface_id)
+		)
+
+		build_grid.add_child(btn)
+		build_buttons[captured_id] = btn
+
+
+func _cancel_surface_drag() -> void:
+	is_dragging_surface = false
+	surface_preview_cells.clear()
+	if not selected_surface_id.is_empty():
+		_update_tooltip(selected_surface_id)
+
+
+func _refresh_surface_preview_cells() -> void:
+	if selected_surface_id == "bridge":
+		var span: Dictionary = validate_bridge_span(surface_drag_start, surface_drag_end)
+		if bool(span["ok"]):
+			surface_preview_cells = span["all_cells"]
+		else:
+			surface_preview_cells = _raw_bridge_preview_cells(surface_drag_start, surface_drag_end)
+	else:
+		surface_preview_cells = SurfaceRules.compute_axis_line(surface_drag_start, surface_drag_end, SurfaceRules.MAX_DRAG_CELLS)
+
+
+func _raw_bridge_preview_cells(start_cell: Vector2i, end_cell: Vector2i) -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	if start_cell == end_cell:
+		return [start_cell]
+	if start_cell.x != end_cell.x and start_cell.y != end_cell.y:
+		return [start_cell, end_cell]
+	var step := Vector2i(signi(end_cell.x - start_cell.x), signi(end_cell.y - start_cell.y))
+	var cur := start_cell
+	var limit: int = 0
+	while limit < 12:
+		cells.append(cur)
+		if cur == end_cell:
+			break
+		cur += step
+		limit += 1
+	return cells
+
+
+func validate_bridge_span(start_cell: Vector2i, end_cell: Vector2i) -> Dictionary:
+	if start_cell == end_cell:
+		return {"ok": false, "reason": "桥必须横跨到对岸，不能只点单岸", "water_cells": [], "all_cells": [start_cell], "cost": {}}
+	if start_cell.x != end_cell.x and start_cell.y != end_cell.y:
+		return {"ok": false, "reason": "木桥只能沿横向或纵向拉直，不能斜建", "water_cells": [], "all_cells": [], "cost": {}}
+	for endp in [start_cell, end_cell]:
+		if not is_cell_unlocked(endp):
+			return {"ok": false, "reason": "桥头两岸必须在已解锁领地内", "water_cells": [], "all_cells": [], "cost": {}}
+		if get_terrain_at(endp) == SurfaceRules.TERRAIN_WATER:
+			return {"ok": false, "reason": "桥头两端必须落在陆地岸边（不能悬在水中）", "water_cells": [], "all_cells": [], "cost": {}}
+		if occupancy.has(endp) or landmark_cell_index.has(endp):
+			return {"ok": false, "reason": "桥头岸格已有建筑或资源占用", "water_cells": [], "all_cells": [], "cost": {}}
+		var esurf: String = surface_at(endp)
+		if not esurf.is_empty() and esurf != "dirt_road" and esurf != "stone_road":
+			return {"ok": false, "reason": "桥头只能接空陆格或道路格", "water_cells": [], "all_cells": [], "cost": {}}
+
+	var step := Vector2i(signi(end_cell.x - start_cell.x), signi(end_cell.y - start_cell.y))
+	var water_cells: Array[Vector2i] = []
+	var cur: Vector2i = start_cell + step
+	while cur != end_cell:
+		if not is_cell_unlocked(cur):
+			return {"ok": false, "reason": "桥面水域必须在已解锁领地内", "water_cells": [], "all_cells": [], "cost": {}}
+		if get_terrain_at(cur) != SurfaceRules.TERRAIN_WATER:
+			return {"ok": false, "reason": "桥梁中间不能夹杂陆地格", "water_cells": [], "all_cells": [], "cost": {}}
+		if occupancy.has(cur) or landmark_cell_index.has(cur) or not surface_at(cur).is_empty():
+			return {"ok": false, "reason": "桥面与已有地表或占用重叠", "water_cells": [], "all_cells": [], "cost": {}}
+		water_cells.append(cur)
+		if water_cells.size() > SurfaceRules.MAX_BRIDGE_WATER_CELLS:
+			return {"ok": false, "reason": "木桥跨水最多 5 格，当前过长", "water_cells": [], "all_cells": [], "cost": {}}
+		cur += step
+
+	if water_cells.size() < SurfaceRules.MIN_BRIDGE_WATER_CELLS:
+		return {"ok": false, "reason": "两端之间没有连续水面", "water_cells": [], "all_cells": [], "cost": {}}
+
+	var all_cells: Array[Vector2i] = [start_cell]
+	all_cells.append_array(water_cells)
+	all_cells.append(end_cell)
+	var cost: Dictionary = SurfaceRules.quote_cells("bridge", water_cells.size())
+	return {"ok": true, "reason": "", "water_cells": water_cells, "all_cells": all_cells, "cost": cost}
+
+
+func get_surface_batch_preview_info(surface_id: String, start_cell: Vector2i, end_cell: Vector2i) -> Dictionary:
+	if surface_id == "bridge":
+		var span: Dictionary = validate_bridge_span(start_cell, end_cell)
+		var ok_span: bool = bool(span["ok"])
+		var cost_b: Dictionary = span["cost"]
+		var affordable_b: bool = ok_span and has_enough_resources(cost_b)
+		return {
+			"ok": ok_span and affordable_b,
+			"valid_geometry": ok_span,
+			"affordable": affordable_b,
+			"reason": str(span["reason"]) if not ok_span else ("" if affordable_b else "资源不足"),
+			"cells": span["all_cells"] if ok_span else _raw_bridge_preview_cells(start_cell, end_cell),
+			"charge_count": (span["water_cells"] as Array).size() if ok_span else 0,
+			"cost": cost_b,
+		}
+	var cells: Array[Vector2i] = SurfaceRules.compute_axis_line(start_cell, end_cell, SurfaceRules.MAX_DRAG_CELLS)
+	var all_ok: bool = not cells.is_empty()
+	var fail_reason: String = ""
+	for c in cells:
+		var chk: Dictionary = SurfaceRules.validate_place(surface_id, get_terrain_at(c), is_cell_unlocked(c), occupancy.has(c) or landmark_cell_index.has(c), surface_at(c))
+		if not bool(chk["ok"]):
+			all_ok = false
+			fail_reason = str(chk["reason"])
+			break
+	var total_cost: Dictionary = SurfaceRules.quote_cells(surface_id, cells.size())
+	var affordable: bool = all_ok and has_enough_resources(total_cost)
+	if all_ok and not affordable:
+		fail_reason = "资源不足"
+	return {
+		"ok": all_ok and affordable,
+		"valid_geometry": all_ok,
+		"affordable": affordable,
+		"reason": fail_reason,
+		"cells": cells,
+		"charge_count": cells.size(),
+		"cost": total_cost,
+	}
+
+
+func _update_surface_drag_tooltip() -> void:
+	if not is_dragging_surface or selected_surface_id.is_empty() or tooltip_panel == null:
+		return
+	var info: Dictionary = get_surface_batch_preview_info(selected_surface_id, surface_drag_start, surface_drag_end)
+	var sdef: Dictionary = SurfaceRules.get_surface_def(selected_surface_id)
+	tooltip_panel.visible = true
+	tooltip_title.text = "%s ×%d" % [str(sdef["name"]), int(info["charge_count"])]
+	if bool(info["ok"]):
+		tooltip_cost.text = _format_cost_full(info["cost"])
+		tooltip_cost.add_theme_color_override("font_color", Color(0.55, 0.98, 0.68))
+	else:
+		tooltip_cost.text = "%s（%s）" % [str(info["reason"]), _format_cost_full(info["cost"])] if not (info["cost"] as Dictionary).is_empty() else str(info["reason"])
+		tooltip_cost.add_theme_color_override("font_color", Color(1.0, 0.48, 0.42))
+	tooltip_desc.text = str(sdef["desc"])
+
+
+func place_surface_line(surface_id: String, start_cell: Vector2i, end_cell: Vector2i) -> Dictionary:
+	if not SurfaceRules.is_valid_surface(surface_id):
+		return {"ok": false, "reason": "未知地表类型"}
+	if surface_id == "bridge":
+		var span: Dictionary = validate_bridge_span(start_cell, end_cell)
+		if not bool(span["ok"]):
+			return {"ok": false, "reason": str(span["reason"])}
+		var bcost: Dictionary = span["cost"]
+		if not has_enough_resources(bcost):
+			return {"ok": false, "reason": "木材不足，无法建桥"}
+		if not _consume_resources(bcost):
+			return {"ok": false, "reason": "木材扣除失败"}
+		var bid: int = next_bridge_id
+		next_bridge_id += 1
+		var wcells: Array[Vector2i] = []
+		for wc in span["water_cells"]:
+			wcells.append(wc)
+			surfaces[wc] = {"type": "bridge", "bridge_id": bid}
+		bridges[bid] = {"id": bid, "start": start_cell, "end": end_cell, "water_cells": wcells}
+		surface_version += 1
+		_sync_town_animals()
+		SfxManager.play_sfx("build", 0.05, -2.0)
+		_refresh_hud()
+		_refresh_build_bar()
+		_save_checkpoint()
+		return {"ok": true, "bridge_id": bid, "cells": wcells, "cost": bcost}
+
+	var cells: Array[Vector2i] = SurfaceRules.compute_axis_line(start_cell, end_cell, SurfaceRules.MAX_DRAG_CELLS)
+	for c in cells:
+		var chk: Dictionary = SurfaceRules.validate_place(surface_id, get_terrain_at(c), is_cell_unlocked(c), occupancy.has(c) or landmark_cell_index.has(c), surface_at(c))
+		if not bool(chk["ok"]):
+			return {"ok": false, "reason": str(chk["reason"])}
+	var total_cost: Dictionary = SurfaceRules.quote_cells(surface_id, cells.size())
+	if not has_enough_resources(total_cost):
+		return {"ok": false, "reason": "资源不足，整段未扣除"}
+	if not _consume_resources(total_cost):
+		return {"ok": false, "reason": "资源扣除失败"}
+	for c in cells:
+		surfaces[c] = {"type": surface_id, "bridge_id": 0}
+	surface_version += 1
+	if surface_id == "flowerbed":
+		for c in cells:
+			_invalidate_neighborhood_near(c, 3)
+	SfxManager.play_sfx("build", 0.05, -2.0)
+	_refresh_hud()
+	_refresh_build_bar()
+	_save_checkpoint()
+	return {"ok": true, "cells": cells, "cost": total_cost}
+
+
+func request_remove_surface_at(cell: Vector2i) -> Dictionary:
+	return remove_surface_at(cell, false)
+
+
+func remove_surface_at(cell: Vector2i, confirm: bool = false) -> Dictionary:
+	var stype: String = surface_at(cell)
+	if stype.is_empty():
+		return {"ok": false, "needs_confirm": false, "reason": "此处没有地表可拆"}
+	if not confirm:
+		pending_demolish_surface_cell = cell
+		if surface_confirm_panel != null and surface_confirm_label != null:
+			var sname: String = str(SurfaceRules.SURFACES.get(stype, {}).get("name", stype))
+			surface_confirm_label.text = "确认拆除【%s】？（不退还材料）" % sname
+			surface_confirm_panel.visible = true
+		return {"ok": false, "needs_confirm": true, "reason": "请确认是否拆除（不退还材料）"}
+
+	var sdata: Dictionary = surfaces[cell]
+	var bid: int = int(sdata.get("bridge_id", 0))
+	if stype == "bridge" and bid > 0 and bridges.has(bid):
+		var br: Dictionary = bridges[bid]
+		var wcells: Array = br.get("water_cells", [])
+		for v in villagers:
+			if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead) and int(v.state) != int(v.State.ON_EXPEDITION):
+				var vcell: Vector2i = _world_to_cell(v.position)
+				if wcells.has(vcell):
+					show_alert("有镇民正在桥上，请稍后再拆！", Color(1.0, 0.56, 0.36), 3.0)
+					return {"ok": false, "needs_confirm": false, "reason": "有镇民正在桥上，请稍后再拆"}
+		for wc in wcells:
+			surfaces.erase(wc)
+		bridges.erase(bid)
+	else:
+		surfaces.erase(cell)
+		if stype == "flowerbed":
+			_invalidate_neighborhood_near(cell, 3)
+
+	pending_demolish_surface_cell = Vector2i(999999, 999999)
+	if surface_confirm_panel != null:
+		surface_confirm_panel.visible = false
+	surface_version += 1
+	SfxManager.play_sfx("demolish", 0.05, -3.0)
+	_refresh_hud()
+	_save_checkpoint()
+	return {"ok": true, "needs_confirm": false, "reason": ""}
+
+
+func _build_surfaces_save_dict() -> Dictionary:
+	var items_arr: Array = []
+	for cell_v in surfaces.keys():
+		var c: Vector2i = cell_v
+		var sinfo: Dictionary = surfaces[c]
+		var stype: String = str(sinfo.get("type", ""))
+		if stype == "bridge" or stype.is_empty():
+			continue
+		items_arr.append({"cx": c.x, "cy": c.y, "type": stype})
+
+	var bridges_arr: Array = []
+	for bid in bridges.keys():
+		var br: Dictionary = bridges[bid]
+		var s: Vector2i = br["start"]
+		var e: Vector2i = br["end"]
+		var warr: Array = []
+		for wc in br.get("water_cells", []):
+			var wcv: Vector2i = wc
+			warr.append([wcv.x, wcv.y])
+		bridges_arr.append({
+			"id": int(bid),
+			"ax": s.x,
+			"ay": s.y,
+			"bx": e.x,
+			"by": e.y,
+			"cells": warr,
+		})
+	return {
+		"next_bridge_id": next_bridge_id,
+		"items": items_arr,
+		"bridges": bridges_arr,
+	}
+
+
+func _hydrate_surfaces_from_data(data: Dictionary) -> void:
+	surfaces.clear()
+	bridges.clear()
+	next_bridge_id = 1
+	var had_conflict: bool = false
+	if data.get("extensions") is Dictionary:
+		var exts: Dictionary = data["extensions"]
+		if exts.get("surfaces") is Dictionary:
+			var raw_s: Dictionary = exts["surfaces"]
+			next_bridge_id = maxi(1, int(raw_s.get("next_bridge_id", 1)))
+			if raw_s.get("items") is Array:
+				for item in raw_s["items"]:
+					if not (item is Dictionary):
+						continue
+					var stype: String = str(item.get("type", ""))
+					if not SurfaceRules.is_valid_surface(stype) or stype == "bridge":
+						continue
+					var c := Vector2i(int(item.get("cx", 0)), int(item.get("cy", 0)))
+					if int(occupancy.get(c, 0)) > 0:
+						had_conflict = true
+						continue
+					surfaces[c] = {"type": stype, "bridge_id": 0}
+			if raw_s.get("bridges") is Array:
+				for br in raw_s["bridges"]:
+					if not (br is Dictionary):
+						continue
+					var bid: int = int(br.get("id", 0))
+					if bid <= 0:
+						bid = next_bridge_id
+						next_bridge_id += 1
+					next_bridge_id = maxi(next_bridge_id, bid + 1)
+					var s := Vector2i(int(br.get("ax", 0)), int(br.get("ay", 0)))
+					var e := Vector2i(int(br.get("bx", 0)), int(br.get("by", 0)))
+					var wcells: Array[Vector2i] = []
+					var conflict_br: bool = false
+					if br.get("cells") is Array:
+						for wc in br["cells"]:
+							if wc is Array and (wc as Array).size() == 2:
+								var wcv := Vector2i(int(wc[0]), int(wc[1]))
+								if int(occupancy.get(wcv, 0)) > 0:
+									conflict_br = true
+								else:
+									wcells.append(wcv)
+					if conflict_br:
+						had_conflict = true
+					if not wcells.is_empty():
+						bridges[bid] = {"id": bid, "start": s, "end": e, "water_cells": wcells}
+						for wcv in wcells:
+							surfaces[wcv] = {"type": "bridge", "bridge_id": bid}
+	surface_version += 1
+	if had_conflict:
+		push_warning("PixelTown: 读档发现地表与建筑格冲突，已保留建筑并跳过冲突地表格。")
+		show_alert("读档发现地表与建筑位置冲突，已保留建筑。", Color(1.0, 0.78, 0.36), 4.0)
+
+
+# --- Landmarks & Frontier Ruins (05-A..05-E) ---
+
+func _reset_landmarks_state() -> void:
+	for lm in landmarks_by_id.values():
+		_unmount_landmark_visual(lm)
+	landmarks_by_id.clear()
+	landmark_cell_index.clear()
+	chunk_landmark_ids.clear()
+	generated_landmark_chunks.clear()
+	first_village_info = {}
+
+
+func _is_landmark_cell_legal(cell: Vector2i) -> bool:
+	var bt: int = get_terrain_at(cell)
+	if bt == 1 or bt == 3:
+		return false
+	if Landmarks.is_plaza_cell(cell):
+		return false
+	if occupancy.has(cell) or landmark_cell_index.has(cell):
+		return false
+	if not surface_at(cell).is_empty():
+		return false
+	return true
+
+
+func _try_generate_chunk_landmark(cpos: Vector2i) -> void:
+	if generated_landmark_chunks.has(cpos):
+		return
+	generated_landmark_chunks[cpos] = true
+	if cpos == Vector2i.ZERO:
+		return
+	var cand: Dictionary = Landmarks.get_chunk_candidate_slots(world_seed, cpos, GameData.CHUNK_SIZE)
+	if cand.is_empty():
+		return
+	var ltype: String = str(cand["type"])
+	var cells: Array = cand["cells"]
+	for cell_v in cells:
+		var cell: Vector2i = cell_v
+		if _is_landmark_cell_legal(cell):
+			var lm_id: String = Landmarks.make_landmark_id(cpos, cell)
+			_register_landmark({
+				"id": lm_id,
+				"type": ltype,
+				"cell": cell,
+				"chunk": cpos,
+				"discovered": is_cell_unlocked(cell) and not _suppress_landmark_alerts,
+				"outcome": "",
+				"surveyed": false,
+				"pending_rewards": {},
+				"is_first_village": false,
+			})
+			return
+
+
+func _ensure_first_village_if_needed() -> void:
+	if not first_village_info.is_empty():
+		var fid: String = str(first_village_info.get("id", ""))
+		if landmarks_by_id.has(fid):
+			return
+	for lm_id in landmarks_by_id.keys():
+		var lm: Dictionary = landmarks_by_id[lm_id]
+		if bool(lm.get("is_first_village", false)):
+			first_village_info = {"id": str(lm_id), "cx": (lm["cell"] as Vector2i).x, "cy": (lm["cell"] as Vector2i).y}
+			return
+	var cands: Array[Vector2i] = Landmarks.get_first_village_candidate_cells(world_seed)
+	for cell in cands:
+		var cpos: Vector2i = _cell_to_chunk(cell)
+		if not chunks.has(cpos):
+			_generate_chunk(cpos, true)
+		if _is_landmark_cell_legal(cell):
+			var lm_id: String = Landmarks.make_landmark_id(cpos, cell)
+			_register_landmark({
+				"id": lm_id,
+				"type": "old_village",
+				"cell": cell,
+				"chunk": cpos,
+				"discovered": false,
+				"outcome": "",
+				"surveyed": false,
+				"pending_rewards": {},
+				"is_first_village": true,
+			})
+			first_village_info = {"id": lm_id, "cx": cell.x, "cy": cell.y}
+			return
+
+
+func _register_landmark(raw: Dictionary) -> void:
+	var lm_id: String = str(raw.get("id", ""))
+	var ltype: String = str(raw.get("type", ""))
+	if lm_id.is_empty() or not Landmarks.is_valid_type(ltype):
+		return
+	var cell: Vector2i = raw["cell"]
+	if landmark_cell_index.has(cell):
+		return
+	var cpos: Vector2i = raw.get("chunk", _cell_to_chunk(cell))
+	var entry: Dictionary = {
+		"id": lm_id,
+		"type": ltype,
+		"cell": cell,
+		"chunk": cpos,
+		"world_pos": _cell_to_world(cell),
+		"discovered": bool(raw.get("discovered", false)),
+		"outcome": str(raw.get("outcome", "")),
+		"surveyed": bool(raw.get("surveyed", false)),
+		"pending_rewards": (raw.get("pending_rewards", {}) as Dictionary).duplicate(),
+		"is_first_village": bool(raw.get("is_first_village", false)),
+		"node": null,
+		"sprite": null,
+		"label": null,
+	}
+	landmarks_by_id[lm_id] = entry
+	landmark_cell_index[cell] = lm_id
+	if not chunk_landmark_ids.has(cpos):
+		chunk_landmark_ids[cpos] = []
+	var arr: Array = chunk_landmark_ids[cpos]
+	if not arr.has(lm_id):
+		arr.append(lm_id)
+
+
+func _check_landmark_discoveries(emit_alerts: bool) -> void:
+	for lm_id in landmarks_by_id.keys():
+		var lm: Dictionary = landmarks_by_id[lm_id]
+		if bool(lm.get("discovered", false)):
+			continue
+		var cell: Vector2i = lm["cell"]
+		if is_cell_unlocked(cell):
+			lm["discovered"] = true
+			if emit_alerts:
+				var title: String = Landmarks.get_display_name(str(lm["type"]), str(lm.get("outcome", "")))
+				show_alert("拨开迷雾发现【%s】！点击该地标即可进行调查。" % title, Color(1.0, 0.86, 0.36), 4.0)
+				_spawn_floating_text("发现：%s" % title, (lm["world_pos"] as Vector2) + Vector2(0, -34), Color(1.0, 0.90, 0.42))
+
+
+func _mount_landmark_visual(lm: Dictionary) -> void:
+	var existing: Variant = lm.get("node")
+	if existing != null and is_instance_valid(existing):
+		_apply_landmark_visual_style(lm)
+		return
+	if entities_root == null:
+		return
+
+	var root := Node2D.new()
+	root.position = lm["world_pos"]
+	root.z_as_relative = false
+	root.z_index = 2
+
+	var spr := Sprite2D.new()
+	spr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	root.add_child(spr)
+
+	var lbl := Label.new()
+	lbl.position = Vector2(-42.0, -48.0)
+	lbl.custom_minimum_size = Vector2(84.0, 0.0)
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.add_theme_constant_override("outline_size", 3)
+	lbl.add_theme_color_override("font_outline_color", Color(0.06, 0.04, 0.02, 0.95))
+	lbl.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	root.add_child(lbl)
+
+	entities_root.add_child(root)
+	lm["node"] = root
+	lm["sprite"] = spr
+	lm["label"] = lbl
+	_apply_landmark_visual_style(lm)
+
+
+func _apply_landmark_visual_style(lm: Dictionary) -> void:
+	var spr: Sprite2D = lm.get("sprite") as Sprite2D
+	var lbl: Label = lm.get("label") as Label
+	if spr == null or lbl == null:
+		return
+	var ltype: String = str(lm.get("type", ""))
+	var outcome: String = str(lm.get("outcome", ""))
+	var def: Dictionary = Landmarks.CATALOG.get(ltype, {})
+	var spath: String = str(def.get("sprite", "res://assets/sprites/bld_house.png"))
+	if outcome == "outpost" and ResourceLoader.exists("res://assets/sprites/bld_expedition.png"):
+		spath = "res://assets/sprites/bld_expedition.png"
+	var tex: Texture2D = null
+	if _landmark_tex_cache.has(spath):
+		tex = _landmark_tex_cache[spath]
+	else:
+		tex = load(spath)
+		_landmark_tex_cache[spath] = tex
+	spr.texture = tex
+	if tex != null:
+		var th: float = 46.0
+		var h: float = maxf(1.0, float(tex.get_height()))
+		var s: float = th / h
+		spr.scale = Vector2(s, s)
+		spr.offset = Vector2(0.0, -h * 0.14)
+
+	if outcome.is_empty():
+		spr.modulate = Color(0.86, 0.82, 0.72, 1.0)
+		lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.44))
+	elif outcome == "ruins":
+		spr.modulate = Color(0.56, 0.54, 0.56, 0.90)
+		lbl.add_theme_color_override("font_color", Color(0.76, 0.78, 0.84))
+	elif outcome == "outpost":
+		spr.modulate = Color(1.0, 0.98, 0.92, 1.0)
+		lbl.add_theme_color_override("font_color", Color(0.56, 0.96, 0.78))
+	else:
+		spr.modulate = Color(0.76, 0.84, 0.86, 0.95)
+		lbl.add_theme_color_override("font_color", Color(0.68, 0.92, 0.96))
+
+	lbl.text = Landmarks.get_display_name(ltype, outcome)
+
+
+func _unmount_landmark_visual(lm: Dictionary) -> void:
+	var n: Variant = lm.get("node")
+	if n != null and is_instance_valid(n):
+		(n as Node).queue_free()
+	lm["node"] = null
+	lm["sprite"] = null
+	lm["label"] = null
+
+
+## Opens the investigation modal for a discovered landmark ID.
+func open_landmark_modal(landmark_id: String) -> void:
+	if landmark_modal == null or not landmarks_by_id.has(landmark_id):
+		return
+	var lm: Dictionary = landmarks_by_id[landmark_id]
+	if not is_cell_unlocked(lm["cell"]):
+		return
+	if tech_tree_modal != null and tech_tree_modal.is_open():
+		tech_tree_modal.close()
+	if hero_garrison_modal != null and hero_garrison_modal.is_open():
+		hero_garrison_modal.close()
+	if pastoral_modal != null and pastoral_modal.is_open():
+		pastoral_modal.close()
+	if noble_rank_modal != null and noble_rank_modal.is_open():
+		noble_rank_modal.close()
+	if caravan_market_modal != null and caravan_market_modal.is_open():
+		caravan_market_modal.close()
+	if event_inbox_modal != null and event_inbox_modal.is_open():
+		event_inbox_modal.close()
+	SfxManager.play_sfx("click", 0.04, -3.0)
+	landmark_modal.open(landmark_id)
+
+
+## Resolves one mutually exclusive or one-time action on a frontier landmark.
+func resolve_landmark_action(landmark_id: String, action_id: String) -> Dictionary:
+	if not landmarks_by_id.has(landmark_id):
+		return {"ok": false, "reason": "未找到该地标"}
+	var lm: Dictionary = landmarks_by_id[landmark_id]
+	if not is_cell_unlocked(lm["cell"]):
+		return {"ok": false, "reason": "地标尚在迷雾之中"}
+	if not str(lm.get("outcome", "")).is_empty():
+		return {"ok": false, "reason": "该地标已完成抉择"}
+
+	var acts: Array[Dictionary] = Landmarks.build_action_states(lm, resources)
+	var chosen: Dictionary = {}
+	for act in acts:
+		if str(act["id"]) == action_id:
+			chosen = act
+			break
+	if chosen.is_empty():
+		return {"ok": false, "reason": "未知地标指令"}
+	if not bool(chosen.get("enabled", false)):
+		return {"ok": false, "reason": str(chosen.get("reason", "资源不足"))}
+
+	var cost: Dictionary = chosen.get("cost", {})
+	if not cost.is_empty() and not _consume_resources(cost):
+		return {"ok": false, "reason": "资源不足，未能扣款"}
+
+	var new_outcome: String = str(chosen.get("outcome", ""))
+	lm["outcome"] = new_outcome
+	if new_outcome == "surveyed":
+		lm["surveyed"] = true
+	lm["discovered"] = true
+
+	var reward: Dictionary = chosen.get("reward", {})
+	var pending_r: Dictionary = lm.get("pending_rewards", {})
+	var granted: Dictionary = {}
+	var overflowed: Dictionary = {}
+	var wpos: Vector2 = lm["world_pos"]
+	for rk in reward.keys():
+		var rkey: String = str(rk)
+		var amt: int = int(reward[rk])
+		if amt <= 0:
+			continue
+		if rkey == "gold" or rkey == "blueprint":
+			add_resource(rkey, amt, wpos)
+			granted[rkey] = amt
+		else:
+			var cur: int = int(resources.get(rkey, 0))
+			var space: int = maxi(0, resource_cap - cur)
+			var give: int = mini(amt, space)
+			var rem: int = amt - give
+			if give > 0:
+				add_resource(rkey, give, wpos)
+				granted[rkey] = give
+			if rem > 0:
+				pending_r[rkey] = int(pending_r.get(rkey, 0)) + rem
+				overflowed[rkey] = rem
+	lm["pending_rewards"] = pending_r
+
+	var followup_ev: String = str(chosen.get("followup_event", ""))
+	if not followup_ev.is_empty():
+		var src_key: String = "%s:repair" % landmark_id
+		schedule_followup_event(src_key, followup_ev, total_days_survived + 1, {"landmark_id": landmark_id})
+
+	_apply_landmark_visual_style(lm)
+	if world_renderer != null:
+		world_renderer.queue_redraw()
+	_refresh_hud()
+	_save_checkpoint()
+
+	var msg: String = "已决定：%s" % Landmarks.get_display_name(str(lm["type"]), new_outcome)
+	if not overflowed.is_empty():
+		msg += "（部分物资因仓库已满，暂存于地标待领）"
+	return {
+		"ok": true,
+		"outcome": new_outcome,
+		"granted": granted,
+		"pending_rewards": overflowed,
+		"message": msg,
+	}
+
+
+## Transfers stored landmark overflow rewards into settlement stock up to resource_cap.
+func claim_landmark_rewards(landmark_id: String) -> Dictionary:
+	if not landmarks_by_id.has(landmark_id):
+		return {}
+	var lm: Dictionary = landmarks_by_id[landmark_id]
+	var pending_r: Dictionary = lm.get("pending_rewards", {})
+	if not (pending_r is Dictionary) or pending_r.is_empty():
+		return {}
+	var claimed: Dictionary = {}
+	for rk in pending_r.keys().duplicate():
+		var rkey: String = str(rk)
+		var amt: int = int(pending_r[rk])
+		if amt <= 0:
+			pending_r.erase(rk)
+			continue
+		if rkey == "gold" or rkey == "blueprint":
+			add_resource(rkey, amt, lm["world_pos"])
+			claimed[rkey] = amt
+			pending_r.erase(rk)
+		else:
+			var cur: int = int(resources.get(rkey, 0))
+			var space: int = maxi(0, resource_cap - cur)
+			if space > 0:
+				var give: int = mini(amt, space)
+				add_resource(rkey, give, lm["world_pos"])
+				claimed[rkey] = give
+				if amt - give > 0:
+					pending_r[rkey] = amt - give
+				else:
+					pending_r.erase(rk)
+	lm["pending_rewards"] = pending_r
+	if not claimed.is_empty():
+		_refresh_hud()
+		_save_checkpoint()
+	return claimed
+
+
+## Schedules a deduplicated follow-up letter in Card 01's event queue by source_key.
+func schedule_followup_event(source_key: String, event_id: String, due_day: int, payload: Dictionary = {}) -> bool:
+	if event_state.is_empty():
+		event_state = _make_default_event_state(total_days_survived, false)
+	if not TownEvents.EVENTS.has(event_id):
+		return false
+	if not source_key.is_empty() and _has_event_source_key(source_key):
+		return false
+	var res_id: String = "lm_%s" % source_key
+	if _has_scheduled_reservation(res_id) or _has_pending_reservation(res_id):
+		return false
+	var scheduled: Array = event_state.get("scheduled", [])
+	scheduled.append({
+		"reservation_id": res_id,
+		"event_id": event_id,
+		"due_day": maxi(total_days_survived + 1, due_day),
+		"source_instance_id": 0,
+		"source_key": source_key,
+		"payload": payload.duplicate(true),
+	})
+	event_state["scheduled"] = scheduled
+	return true
+
+
+## Read-only summary list of all active landmarks for downstream cards (11, 13, 14).
+func get_landmark_records() -> Array[Dictionary]:
+	var keys: Array = landmarks_by_id.keys()
+	keys.sort()
+	var out: Array[Dictionary] = []
+	for k in keys:
+		out.append(get_landmark_info(str(k)))
+	return out
+
+
+## Read-only deep-copy query for one landmark ID.
+func get_landmark_info(landmark_id: String) -> Dictionary:
+	if not landmarks_by_id.has(landmark_id):
+		return {}
+	var lm: Dictionary = landmarks_by_id[landmark_id]
+	var c: Vector2i = lm["cell"]
+	var out_str: String = str(lm.get("outcome", ""))
+	return {
+		"id": str(lm["id"]),
+		"type": str(lm["type"]),
+		"cell": c,
+		"discovered": bool(lm.get("discovered", false)),
+		"outcome": out_str,
+		"surveyed": bool(lm.get("surveyed", false)),
+		"resolved": not out_str.is_empty(),
+		"pending_rewards": (lm.get("pending_rewards", {}) as Dictionary).duplicate(),
+		"is_first_village": bool(lm.get("is_first_village", false)),
+	}
+
+
+func _build_landmarks_save_dict() -> Dictionary:
+	var rec_arr: Array = []
+	var keys: Array = landmarks_by_id.keys()
+	keys.sort()
+	for lm_id in keys:
+		var lm: Dictionary = landmarks_by_id[lm_id]
+		var pr: Dictionary = lm.get("pending_rewards", {})
+		var is_first: bool = bool(lm.get("is_first_village", false))
+		var disc: bool = bool(lm.get("discovered", false))
+		var out_str: String = str(lm.get("outcome", ""))
+		if not is_first and not disc and out_str.is_empty() and pr.is_empty():
+			continue
+		var c: Vector2i = lm["cell"]
+		var cp: Vector2i = lm["chunk"]
+		var item: Dictionary = {
+			"id": str(lm["id"]),
+			"type": str(lm["type"]),
+			"cx": c.x,
+			"cy": c.y,
+			"chunk_x": cp.x,
+			"chunk_y": cp.y,
+			"discovered": disc,
+			"outcome": out_str,
+			"surveyed": bool(lm.get("surveyed", false)),
+		}
+		if not pr.is_empty():
+			item["pending_rewards"] = pr.duplicate()
+		if is_first:
+			item["is_first_village"] = true
+		rec_arr.append(item)
+
+	return {
+		"first_village": first_village_info.duplicate(),
+		"records": rec_arr,
+	}
+
+
+func _hydrate_landmarks_from_data(data: Dictionary) -> bool:
+	if not (data.get("extensions") is Dictionary):
+		return false
+	var exts: Dictionary = data["extensions"]
+	if not (exts.get("landmarks") is Dictionary):
+		return false
+	var raw: Dictionary = exts["landmarks"]
+	if raw.get("first_village") is Dictionary and not (raw["first_village"] as Dictionary).is_empty():
+		var fv: Dictionary = raw["first_village"]
+		first_village_info = {"id": str(fv.get("id", "")), "cx": int(fv.get("cx", 0)), "cy": int(fv.get("cy", 0))}
+
+	if raw.get("records") is Array:
+		for item in raw["records"]:
+			if not (item is Dictionary):
+				continue
+			var lm_id: String = str(item.get("id", ""))
+			var ltype: String = str(item.get("type", ""))
+			if lm_id.is_empty() or not Landmarks.is_valid_type(ltype):
+				continue
+			var cell := Vector2i(int(item.get("cx", 0)), int(item.get("cy", 0)))
+			var cpos := Vector2i(int(item.get("chunk_x", _cell_to_chunk(cell).x)), int(item.get("chunk_y", _cell_to_chunk(cell).y)))
+			# Existing buildings in save take precedence over a conflicting landmark coordinate
+			if int(occupancy.get(cell, 0)) > 0:
+				continue
+			var is_first: bool = bool(item.get("is_first_village", false))
+			if not is_first and cpos != Vector2i.ZERO:
+				generated_landmark_chunks[cpos] = true
+			var pr_clean: Dictionary = {}
+			if item.get("pending_rewards") is Dictionary:
+				for rk in (item["pending_rewards"] as Dictionary).keys():
+					var amt: int = int((item["pending_rewards"] as Dictionary)[rk])
+					if amt > 0:
+						pr_clean[str(rk)] = amt
+			_register_landmark({
+				"id": lm_id,
+				"type": ltype,
+				"cell": cell,
+				"chunk": cpos,
+				"discovered": bool(item.get("discovered", false)),
+				"outcome": str(item.get("outcome", "")),
+				"surveyed": bool(item.get("surveyed", false)),
+				"pending_rewards": pr_clean,
+				"is_first_village": is_first,
+			})
+	return true
+
+
+# --- Seasonal Festivals (06-A..06-D) ---
+
+## Returns the world anchor for plaza decorations: first alive campfire, or town center if none.
+func get_festival_plaza_center() -> Vector2:
+	for bid in get_buildings_of_type("campfire"):
+		if buildings.has(bid):
+			return buildings[bid]["world_pos"]
+	return get_town_center_pos()
+
+
+## Ensures festival_state matches the active year & season without altering existing prep/settlement data.
+func _sync_festival_season_state() -> bool:
+	var cur_key: String = Festivals.make_instance_key(year, season_index)
+	if festival_state.is_empty() or str(festival_state.get("season_key", "")) != cur_key:
+		var prev_settled: String = str(festival_state.get("last_settled_key", ""))
+		festival_state = Festivals.make_season_state(year, season_index, day_in_season, prev_settled)
+		return true
+	return false
+
+
+## Returns read-only festival calendar snapshot for PastoralModal tab 3.
+func get_festival_calendar_snapshot() -> Dictionary:
+	_sync_festival_season_state()
+	return {
+		"year": year,
+		"season_index": season_index,
+		"day_in_season": day_in_season,
+		"state": festival_state.duplicate(true),
+	}
+
+
+## Consumes the current season's full preparation batch (days 1-2 only, non-refundable).
+func prepare_current_festival() -> Dictionary:
+	_sync_festival_season_state()
+	var chk: Dictionary = Festivals.get_prep_check(season_index, day_in_season, festival_state, resources)
+	if not bool(chk.get("ok", false)):
+		return {"ok": false, "reason": str(chk.get("reason", "当前不可筹备"))}
+
+	var fdef: Dictionary = Festivals.get_festival(season_index)
+	var cost: Dictionary = fdef.get("cost", {})
+	if not _consume_resources(cost):
+		return {"ok": false, "reason": "库存扣除失败"}
+
+	festival_state["prepared"] = true
+	SfxManager.play_sfx("build", 0.05, -2.0)
+	_refresh_hud()
+	if pastoral_modal != null and pastoral_modal.is_open():
+		pastoral_modal.refresh()
+	_save_checkpoint()
+	return {"ok": true, "reason": "", "season_key": str(festival_state["season_key"])}
+
+
+func _settle_daily_festival() -> bool:
+	var dirty: bool = _sync_festival_season_state()
+	var cur_key: String = Festivals.make_instance_key(year, season_index)
+	var fdef: Dictionary = Festivals.get_festival(season_index)
+
+	if day_in_season == Festivals.CELEBRATION_DAY:
+		if str(festival_state.get("last_settled_key", "")) == cur_key:
+			return dirty
+		festival_state["last_settled_key"] = cur_key
+		var is_prep: bool = bool(festival_state.get("prepared", false))
+		var reward: Dictionary = (fdef.get("reward", {}) as Dictionary).duplicate() if is_prep else {}
+		var deltas: Dictionary = {}
+		var morale_delta: float = 0.0
+
+		if is_prep:
+			var center_pos: Vector2 = get_festival_plaza_center()
+			for rk in reward.keys():
+				var rkey: String = str(rk)
+				var amt: int = int(reward[rk])
+				if amt <= 0:
+					continue
+				if rkey == "morale":
+					adjust_morale(float(amt))
+					morale_delta += float(amt)
+				else:
+					add_resource(rkey, amt, center_pos)
+					deltas[rkey] = amt
+			festival_state["result"] = "rewarded"
+			show_alert("【%s】开幕！筹备充分，全镇同庆（%s）！" % [str(fdef["name"]), str(fdef["reward_text"])], Color(1.0, 0.88, 0.42), 4.5)
+		else:
+			festival_state["result"] = "skipped"
+			show_alert("【%s】今日举行，未提前筹备，全镇照常过节。" % str(fdef["name"]), Color(0.86, 0.88, 0.94), 3.5)
+
+		_record_festival_history(cur_key, fdef, is_prep, deltas, morale_delta)
+		if fx_root != null:
+			fx_root.queue_redraw()
+		return true
+
+	if day_in_season >= Festivals.ENDED_START_DAY and str(festival_state.get("result", "")).is_empty():
+		festival_state["result"] = "missed"
+		festival_state["last_settled_key"] = cur_key
+		dirty = true
+
+	if fx_root != null:
+		fx_root.queue_redraw()
+	return dirty
+
+
+func _record_festival_history(cur_key: String, fdef: Dictionary, is_prep: bool, deltas: Dictionary, morale_delta: float) -> void:
+	if event_state.is_empty():
+		event_state = _make_default_event_state(total_days_survived, false)
+	var src_key: String = "festival:%s" % cur_key
+	var history: Array = event_state.get("history", [])
+	for item in history:
+		if item is Dictionary and str(item.get("source_key", "")) == src_key:
+			return
+	var seq: int = int(event_state.get("next_seq", 1))
+	event_state["next_seq"] = seq + 1
+	history.append({
+		"instance_id": seq,
+		"event_id": "festival_%s" % str(fdef["id"]),
+		"title": "节日：%s" % str(fdef["name"]),
+		"option_id": "celebrated" if is_prep else "skipped",
+		"option_label": "如期筹备过节" if is_prep else "未筹备平淡过节",
+		"day": total_days_survived,
+		"source_key": src_key,
+		"deltas": deltas,
+		"morale_delta": morale_delta,
+		"pending_rewards": {},
+	})
+	while history.size() > EVENT_HISTORY_CAP:
+		history.remove_at(0)
+	event_state["history"] = history
+
+
+func _build_festivals_save_dict() -> Dictionary:
+	_sync_festival_season_state()
+	return {
+		"season_key": str(festival_state.get("season_key", Festivals.make_instance_key(year, season_index))),
+		"prepared": bool(festival_state.get("prepared", false)),
+		"result": str(festival_state.get("result", "")),
+		"last_settled_key": str(festival_state.get("last_settled_key", "")),
+	}
+
+
+func _hydrate_festivals_from_data(data: Dictionary) -> void:
+	var cur_key: String = Festivals.make_instance_key(year, season_index)
+	if not (data.get("extensions") is Dictionary):
+		festival_state = Festivals.make_season_state(year, season_index, day_in_season)
+		return
+	var exts: Dictionary = data["extensions"]
+	if not (exts.get("festivals") is Dictionary):
+		festival_state = Festivals.make_season_state(year, season_index, day_in_season)
+		return
+	var raw: Dictionary = exts["festivals"]
+	var saved_key: String = str(raw.get("season_key", ""))
+	var last_settled: String = str(raw.get("last_settled_key", ""))
+	if saved_key != cur_key:
+		festival_state = Festivals.make_season_state(year, season_index, day_in_season, last_settled)
+		return
+	festival_state = {
+		"season_key": cur_key,
+		"prepared": bool(raw.get("prepared", false)),
+		"result": str(raw.get("result", "")),
+		"last_settled_key": last_settled,
+		"reward_summary": {},
+	}
+
+
+# --- Peaceful Town Animals & Cat Adoption (07-A..07-D) ---
+
+func _make_default_pet_state() -> Dictionary:
+	return {
+		"exists": false,
+		"name": "",
+		"feed_count": 0,
+		"last_fed_day": 0,
+		"adopted": false,
+		"companion_rid": 0,
+		"home_cx": 0,
+		"home_cy": 0,
+		"home_house_cx": 0,
+		"home_house_cy": 0,
+		"home_is_campfire": false,
+		"home_bid": -1,
+	}
+
+
+func _reset_pet_state() -> void:
+	for cnode in town_cats:
+		if is_instance_valid(cnode):
+			cnode.queue_free()
+	town_cats.clear()
+	for dnode in town_ducks:
+		if is_instance_valid(dnode):
+			dnode.queue_free()
+	town_ducks.clear()
+	pet_state = _make_default_pet_state()
+
+
+func _ensure_cat_near_house(house_bid: int, house_cell: Vector2i) -> void:
+	if town_cats.size() >= 1:
+		return
+	if bool(pet_state.get("exists", false)):
+		return
+	var spawn_cell := _find_cat_spawn_cell(house_cell)
+	if spawn_cell == Vector2i(999999, 999999):
+		return
+	pet_state = {
+		"exists": true,
+		"name": "",
+		"feed_count": 0,
+		"last_fed_day": 0,
+		"adopted": false,
+		"companion_rid": 0,
+		"home_cx": spawn_cell.x,
+		"home_cy": spawn_cell.y,
+		"home_house_cx": house_cell.x,
+		"home_house_cy": house_cell.y,
+		"home_is_campfire": false,
+		"home_bid": house_bid,
+	}
+	_spawn_pet_cat_node(spawn_cell)
+
+
+func _find_cat_spawn_cell(center: Vector2i) -> Vector2i:
+	for r in range(1, 4):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var c := center + Vector2i(dx, dy)
+				if int(get_terrain_at(c)) == SurfaceRules.TERRAIN_WATER:
+					continue
+				if occupancy.has(c) or landmark_cell_index.has(c):
+					continue
+				return c
+	if int(get_terrain_at(center)) != SurfaceRules.TERRAIN_WATER:
+		return center
+	return Vector2i(999999, 999999)
+
+
+func _spawn_pet_cat_node(start_cell: Vector2i) -> void:
+	if town_cats.size() >= 1 or entities_root == null:
+		return
+	var node: Node2D = TOWN_ANIMAL_SCENE.instantiate()
+	entities_root.add_child(node)
+	var home_c := Vector2i(int(pet_state.get("home_cx", start_cell.x)), int(pet_state.get("home_cy", start_cell.y)))
+	node.setup(self, "cat", start_cell, home_c)
+	town_cats.append(node)
+	_sync_cat_node_from_state()
+
+
+func _sync_cat_node_from_state() -> void:
+	if town_cats.is_empty():
+		return
+	var cnode: Node2D = town_cats[0]
+	if not is_instance_valid(cnode):
+		return
+	cnode.pet_name = str(pet_state.get("name", ""))
+	cnode.adopted = bool(pet_state.get("adopted", false))
+	cnode.companion_rid = int(pet_state.get("companion_rid", 0))
+	cnode.home_cell = Vector2i(int(pet_state.get("home_cx", 0)), int(pet_state.get("home_cy", 0)))
+	cnode.refresh_label()
+
+
+func _redirect_pet_home_to_campfire() -> void:
+	if not bool(pet_state.get("exists", false)):
+		return
+	var cf_ids: Array = get_buildings_of_type("campfire")
+	var cf_bid: int = int(cf_ids[0]) if not cf_ids.is_empty() else -1
+	var target_cell: Vector2i = Vector2i.ZERO
+	if cf_bid != -1 and buildings.has(cf_bid):
+		target_cell = buildings[cf_bid]["cell"]
+	var home_land: Vector2i = _find_cat_spawn_cell(target_cell)
+	if home_land == Vector2i(999999, 999999):
+		home_land = target_cell
+	pet_state["home_bid"] = cf_bid
+	pet_state["home_house_cx"] = target_cell.x
+	pet_state["home_house_cy"] = target_cell.y
+	pet_state["home_is_campfire"] = true
+	pet_state["home_cx"] = home_land.x
+	pet_state["home_cy"] = home_land.y
+	_sync_cat_node_from_state()
+
+
+func _tick_town_animals(sim_dt: float) -> void:
+	for cnode in town_cats:
+		if is_instance_valid(cnode):
+			cnode.tick_animal(sim_dt)
+	for dnode in town_ducks:
+		if is_instance_valid(dnode):
+			dnode.tick_animal(sim_dt)
+
+
+func _sync_town_animals() -> void:
+	if entities_root == null or camera == null:
+		return
+	# Clean invalid cat refs & ensure at most 1 cat when at least 1 house exists
+	for i in range(town_cats.size() - 1, -1, -1):
+		if not is_instance_valid(town_cats[i]):
+			town_cats.remove_at(i)
+	while town_cats.size() > 1:
+		var extra: Node2D = town_cats.pop_back()
+		if is_instance_valid(extra):
+			extra.queue_free()
+
+	if town_cats.is_empty():
+		if bool(pet_state.get("exists", false)):
+			var hcell := Vector2i(int(pet_state.get("home_cx", 0)), int(pet_state.get("home_cy", 0)))
+			_spawn_pet_cat_node(hcell)
+		elif has_building_type("house"):
+			var hids: Array = get_buildings_of_type("house")
+			if not hids.is_empty() and buildings.has(int(hids[0])):
+				var hb: Dictionary = buildings[int(hids[0])]
+				_ensure_cat_near_house(int(hids[0]), hb["cell"])
+
+	# Prune off-screen or bridge-overlapped ducks (transient, <= 3 on visible unlocked pure water)
+	var ts := float(GameData.TILE_SIZE)
+	var vp := get_viewport_rect().size
+	var half_w := (vp.x * 0.5) / maxf(0.25, camera.zoom.x) + ts * 4.0
+	var half_h := (vp.y * 0.5) / maxf(0.25, camera.zoom.y) + ts * 4.0
+	var cam_p := camera.position
+
+	for i in range(town_ducks.size() - 1, -1, -1):
+		var dnode: Node2D = town_ducks[i]
+		if not is_instance_valid(dnode):
+			town_ducks.remove_at(i)
+			continue
+		var dcell: Vector2i = _world_to_cell(dnode.position)
+		var offscreen: bool = absf(dnode.position.x - cam_p.x) > half_w or absf(dnode.position.y - cam_p.y) > half_h
+		var bad_water: bool = (int(get_terrain_at(dcell)) != SurfaceRules.TERRAIN_WATER) or (not surface_at(dcell).is_empty()) or (not is_cell_unlocked(dcell))
+		if offscreen or bad_water:
+			dnode.queue_free()
+			town_ducks.remove_at(i)
+
+	if town_ducks.size() >= 3:
+		return
+
+	var min_c := int(floor((cam_p.x - half_w + ts * 2.0) / ts))
+	var max_c := int(ceil((cam_p.x + half_w - ts * 2.0) / ts))
+	var min_r := int(floor((cam_p.y - half_h + ts * 2.0) / ts))
+	var max_r := int(ceil((cam_p.y + half_h - ts * 2.0) / ts))
+	var water_cands: Array[Vector2i] = []
+	for r in range(min_r, max_r + 1):
+		for c in range(min_c, max_c + 1):
+			var cell := Vector2i(c, r)
+			if int(get_terrain_at(cell)) == SurfaceRules.TERRAIN_WATER and surface_at(cell).is_empty() and is_cell_unlocked(cell):
+				water_cands.append(cell)
+
+	if water_cands.is_empty():
+		return
+
+	var stride: int = maxi(1, int(water_cands.size() / 4))
+	var idx: int = 0
+	while town_ducks.size() < 3 and idx < water_cands.size():
+		var chosen: Vector2i = water_cands[idx]
+		var too_close: bool = false
+		for d in town_ducks:
+			if d.position.distance_to(_cell_to_world(chosen)) < ts * 2.0:
+				too_close = true
+				break
+		if not too_close:
+			var dnode: Node2D = TOWN_ANIMAL_SCENE.instantiate()
+			entities_root.add_child(dnode)
+			dnode.setup(self, "duck", chosen, chosen)
+			town_ducks.append(dnode)
+		idx += stride
+
+
+## Opens the cat feeding/adoption modal if a town cat exists.
+func open_pet_modal() -> void:
+	if pet_modal == null or not bool(pet_state.get("exists", false)):
+		return
+	if tech_tree_modal != null and tech_tree_modal.is_open():
+		tech_tree_modal.close()
+	if hero_garrison_modal != null and hero_garrison_modal.is_open():
+		hero_garrison_modal.close()
+	if pastoral_modal != null and pastoral_modal.is_open():
+		pastoral_modal.close()
+	if noble_rank_modal != null and noble_rank_modal.is_open():
+		noble_rank_modal.close()
+	if caravan_market_modal != null and caravan_market_modal.is_open():
+		caravan_market_modal.close()
+	if event_inbox_modal != null and event_inbox_modal.is_open():
+		event_inbox_modal.close()
+	if landmark_modal != null and landmark_modal.is_open():
+		landmark_modal.close()
+	SfxManager.play_sfx("click", 0.04, -3.0)
+	pet_modal.open()
+
+
+## Feeds the town cat 1 bread (max once per settled day); 3 feeds unlock adoption.
+func feed_pet_bread() -> Dictionary:
+	if not bool(pet_state.get("exists", false)):
+		return {"ok": false, "reason": "镇里还没有猫咪"}
+	if int(pet_state.get("last_fed_day", 0)) >= total_days_survived:
+		return {"ok": false, "reason": "今天已经喂过面包了，明天再来吧！"}
+	if int(resources.get("ration", 0)) < 1:
+		return {"ok": false, "reason": "面包不足（需要 1 个面包）"}
+	resources["ration"] = int(resources["ration"]) - 1
+	pet_state["last_fed_day"] = total_days_survived
+	var new_cnt: int = int(pet_state.get("feed_count", 0)) + 1
+	pet_state["feed_count"] = new_cnt
+	if new_cnt >= 3:
+		pet_state["adopted"] = true
+	_refresh_hud()
+	_save_checkpoint()
+	var msg: String = "喂食成功！第 %d 次投喂，已解锁领养与取名！" % new_cnt if new_cnt >= 3 else "喂食成功！累计 %d / 3 次。" % new_cnt
+	return {"ok": true, "feed_count": new_cnt, "adopted": bool(pet_state["adopted"]), "message": msg}
+
+
+## Confirms cat name (trimmed 1..8 chars, pure text) and in-town companion resident_id.
+func confirm_pet_adoption(raw_name: String, comp_rid: int) -> Dictionary:
+	if not bool(pet_state.get("exists", false)) or not bool(pet_state.get("adopted", false)):
+		return {"ok": false, "reason": "需要先累计喂食 3 天面包才能领养"}
+	var trimmed: String = raw_name.strip_edges()
+	if trimmed.is_empty():
+		return {"ok": false, "reason": "宠物名字不能为空，请输入 1~8 个字符"}
+	if trimmed.length() > 8:
+		return {"ok": false, "reason": "宠物名字过长，最多 8 个字符"}
+
+	if comp_rid > 0:
+		var comp_v: Node2D = get_villager_by_resident_id(comp_rid)
+		if comp_v == null or not is_instance_valid(comp_v) or bool(comp_v.is_dead):
+			return {"ok": false, "reason": "选中的镇民已不在镇上，请重新选择"}
+		if int(comp_v.state) == int(comp_v.State.ON_EXPEDITION):
+			return {"ok": false, "reason": "镇民【%s】正在离镇远征中，不能指定为当前陪伴对象！" % str(comp_v.villager_name)}
+
+	pet_state["name"] = trimmed
+	pet_state["companion_rid"] = maxi(0, comp_rid)
+	_sync_cat_node_from_state()
+	_save_checkpoint()
+	return {"ok": true, "name": trimmed, "companion_rid": int(pet_state["companion_rid"]), "message": "已命名【%s】并更新陪伴对象！" % trimmed}
+
+
+func _build_pet_save_dict() -> Dictionary:
+	if not bool(pet_state.get("exists", false)):
+		return {}
+	return {
+		"exists": true,
+		"name": str(pet_state.get("name", "")),
+		"feed_count": int(pet_state.get("feed_count", 0)),
+		"last_fed_day": int(pet_state.get("last_fed_day", 0)),
+		"adopted": bool(pet_state.get("adopted", false)),
+		"companion_rid": int(pet_state.get("companion_rid", 0)),
+		"home_cx": int(pet_state.get("home_cx", 0)),
+		"home_cy": int(pet_state.get("home_cy", 0)),
+		"home_house_cx": int(pet_state.get("home_house_cx", 0)),
+		"home_house_cy": int(pet_state.get("home_house_cy", 0)),
+		"home_is_campfire": bool(pet_state.get("home_is_campfire", false)),
+	}
+
+
+func _hydrate_pet_from_data(data: Dictionary) -> void:
+	pet_state = _make_default_pet_state()
+	var loaded_pet: bool = false
+	if data.get("extensions") is Dictionary:
+		var exts: Dictionary = data["extensions"]
+		if exts.get("pet") is Dictionary and bool((exts["pet"] as Dictionary).get("exists", false)):
+			var raw: Dictionary = exts["pet"]
+			var hcell := Vector2i(int(raw.get("home_cx", 0)), int(raw.get("home_cy", 0)))
+			var hhcell := Vector2i(int(raw.get("home_house_cx", hcell.x)), int(raw.get("home_house_cy", hcell.y)))
+			var is_cf: bool = bool(raw.get("home_is_campfire", false))
+			var crid: int = maxi(0, int(raw.get("companion_rid", 0)))
+			if crid > 0:
+				var cv: Node2D = get_villager_by_resident_id(crid)
+				if cv == null or not is_instance_valid(cv) or bool(cv.is_dead):
+					crid = 0
+			var resolved_bid: int = -1
+			if is_cf:
+				var cf_ids: Array = get_buildings_of_type("campfire")
+				resolved_bid = int(cf_ids[0]) if not cf_ids.is_empty() else -1
+			else:
+				resolved_bid = _find_building_by_cell_and_type(hhcell, "house")
+			pet_state = {
+				"exists": true,
+				"name": str(raw.get("name", "")).strip_edges().left(8),
+				"feed_count": maxi(0, int(raw.get("feed_count", 0))),
+				"last_fed_day": maxi(0, int(raw.get("last_fed_day", 0))),
+				"adopted": bool(raw.get("adopted", false)),
+				"companion_rid": crid,
+				"home_cx": hcell.x,
+				"home_cy": hcell.y,
+				"home_house_cx": hhcell.x,
+				"home_house_cy": hhcell.y,
+				"home_is_campfire": is_cf,
+				"home_bid": resolved_bid,
+			}
+			loaded_pet = true
+			if not is_cf and resolved_bid == -1:
+				_redirect_pet_home_to_campfire()
+			_spawn_pet_cat_node(Vector2i(int(pet_state["home_cx"]), int(pet_state["home_cy"])))
+
+	if not loaded_pet and has_building_type("house"):
+		var hids: Array = get_buildings_of_type("house")
+		if not hids.is_empty() and buildings.has(int(hids[0])):
+			var hb: Dictionary = buildings[int(hids[0])]
+			_ensure_cat_near_house(int(hids[0]), hb["cell"])
+
+
+# --- Neighborhood Synergy & Dirty Cache (08-A..08-D) ---
+
+func _reset_neighborhood_cache() -> void:
+	_neighborhood_cache.clear()
+	_neighborhood_dirty_bids.clear()
+	_bid_cell_cache.clear()
+	_neighborhood_avg_score = 0.0
+	_neighborhood_avg_dirty = true
+	_neighborhood_recompute_count = 0
+
+
+func _invalidate_neighborhood_near(center_cell: Vector2i, radius: int = 3) -> void:
+	for btype in ["house", "bakery"]:
+		for bid in get_buildings_of_type(btype):
+			if buildings.has(bid):
+				var bc: Vector2i = buildings[bid]["cell"]
+				if Neighborhood.manhattan_dist(bc, center_cell) <= radius:
+					_neighborhood_dirty_bids[bid] = true
+	_neighborhood_avg_dirty = true
+
+
+func _invalidate_all_neighborhood() -> void:
+	_neighborhood_cache.clear()
+	_neighborhood_dirty_bids.clear()
+	for btype in ["house", "bakery"]:
+		for bid in get_buildings_of_type(btype):
+			_neighborhood_dirty_bids[bid] = true
+	_neighborhood_avg_dirty = true
+
+
+func _collect_neighborhood_sources() -> Dictionary:
+	var wh: Array[Vector2i] = []
+	for bid in get_buildings_of_type("warehouse"):
+		if buildings.has(bid):
+			wh.append(buildings[bid]["cell"])
+	var sm: Array[Vector2i] = []
+	for bid in get_buildings_of_type("smelter"):
+		if buildings.has(bid):
+			sm.append(buildings[bid]["cell"])
+	var fb: Array[Vector2i] = []
+	for c_v in surfaces.keys():
+		if str((surfaces[c_v] as Dictionary).get("type", "")) == "flowerbed":
+			fb.append(c_v as Vector2i)
+	return {"wh": wh, "sm": sm, "fb": fb}
+
+
+func _ensure_neighborhood_cache_ready() -> void:
+	if not _neighborhood_dirty_bids.is_empty():
+		var srcs: Dictionary = _collect_neighborhood_sources()
+		var wh: Array[Vector2i] = srcs["wh"]
+		var sm: Array[Vector2i] = srcs["sm"]
+		var fb: Array[Vector2i] = srcs["fb"]
+		for bid_v in _neighborhood_dirty_bids.keys():
+			var bid: int = int(bid_v)
+			if not buildings.has(bid):
+				_neighborhood_cache.erase(bid)
+				continue
+			var b: Dictionary = buildings[bid]
+			_neighborhood_cache[bid] = Neighborhood.evaluate_building(str(b["type"]), b["cell"], wh, sm, fb)
+			_neighborhood_recompute_count += 1
+		_neighborhood_dirty_bids.clear()
+		_neighborhood_avg_dirty = true
+
+	if _neighborhood_avg_dirty:
+		var h_list: Array = get_buildings_of_type("house")
+		if h_list.is_empty():
+			_neighborhood_avg_score = 0.0
+		else:
+			var total_s: float = 0.0
+			var cnt: int = 0
+			for hbid in h_list:
+				if buildings.has(hbid):
+					total_s += float((_neighborhood_cache.get(hbid, {}) as Dictionary).get("house_score", 0))
+					cnt += 1
+			_neighborhood_avg_score = total_s / float(cnt) if cnt > 0 else 0.0
+		_neighborhood_avg_dirty = false
+
+
+## Returns cached neighborhood evaluation for bid ("prod_mult", "house_score", "sources").
+func get_building_neighborhood_info(bid: int) -> Dictionary:
+	_ensure_neighborhood_cache_ready()
+	if _neighborhood_cache.has(bid):
+		return (_neighborhood_cache[bid] as Dictionary).duplicate(true)
+	return {"prod_mult": 1.0, "house_score": 0, "sources": []}
+
+
+## Returns the arithmetic mean of residential neighborhood scores across all houses (0.0 when no houses).
+func get_average_house_neighborhood_score() -> float:
+	_ensure_neighborhood_cache_ready()
+	return _neighborhood_avg_score
+
+
+## Returns read-only placement preview impact at cell without mutating buildings or caches.
+func get_neighborhood_preview_at(cand_type: String, cell: Vector2i) -> Dictionary:
+	var srcs: Dictionary = _collect_neighborhood_sources()
+	var houses: Array[Dictionary] = []
+	for hbid in get_buildings_of_type("house"):
+		if buildings.has(hbid):
+			houses.append({"id": hbid, "cell": buildings[hbid]["cell"]})
+	var bakeries: Array[Dictionary] = []
+	for bbid in get_buildings_of_type("bakery"):
+		if buildings.has(bbid):
+			bakeries.append({"id": bbid, "cell": buildings[bbid]["cell"]})
+	return Neighborhood.preview_candidate(cand_type, cell, houses, bakeries, srcs["wh"], srcs["sm"], srcs["fb"])
+
+
+## Independent full-scan neighborhood calculation oracle for E2E cache consistency tests.
+func compute_neighborhood_oracle_snapshot() -> Dictionary:
+	var srcs: Dictionary = _collect_neighborhood_sources()
+	var per_bid: Dictionary = {}
+	var sum_h: float = 0.0
+	var cnt_h: int = 0
+	for btype in ["house", "bakery"]:
+		for bid in get_buildings_of_type(btype):
+			if buildings.has(bid):
+				var res: Dictionary = Neighborhood.evaluate_building(btype, buildings[bid]["cell"], srcs["wh"], srcs["sm"], srcs["fb"])
+				per_bid[int(bid)] = res
+				if btype == "house":
+					sum_h += float(res["house_score"])
+					cnt_h += 1
+	return {
+		"per_bid": per_bid,
+		"avg_house_score": sum_h / float(cnt_h) if cnt_h > 0 else 0.0,
+	}
+
+
+# --- Town Specialization Policy & Projects (09-A..09-D) ---
+
+func _hydrate_policy_from_data(data: Dictionary) -> void:
+	if not (data.get("extensions") is Dictionary):
+		policy_state = TownPolicy.make_default_state()
+		return
+	var exts: Dictionary = data["extensions"]
+	if not (exts.get("policy") is Dictionary):
+		policy_state = TownPolicy.make_default_state()
+		return
+	policy_state = TownPolicy.sanitize_state(exts["policy"] as Dictionary)
+
+
+## Returns the agriculture policy speed multiplier (1.15 or 1.25) for farms/orchards, else 1.0.
+func get_policy_prod_mult(btype: String) -> float:
+	if btype != "farm" and btype != "orchard":
+		return 1.0
+	return TownPolicy.get_route_multiplier(policy_state, "agriculture")
+
+
+## Returns the active commerce route multiplier (1.0, 1.15, or 1.25).
+func get_policy_commerce_mult() -> float:
+	return TownPolicy.get_route_multiplier(policy_state, "commerce")
+
+
+## Returns the active scholarship route multiplier (1.0, 1.15, or 1.25).
+func get_policy_scholarship_mult() -> float:
+	return TownPolicy.get_route_multiplier(policy_state, "scholarship")
+
+
+## Computes final rounded caravan order gold with active commerce policy multiplier.
+func get_policy_caravan_gold(base_gold: int) -> int:
+	return TownPolicy.compute_caravan_gold(base_gold, policy_state)
+
+
+## Selects or switches the settlement specialization route (first pick free; 10-day cooldown & 40 gold to switch).
+func choose_town_policy(route_id: String) -> Dictionary:
+	if policy_state.is_empty():
+		policy_state = TownPolicy.make_default_state()
+	var chk: Dictionary = TownPolicy.can_choose_route(policy_state, route_id, noble_rank_index, total_days_survived, int(resources.get("gold", 0)))
+	if not bool(chk.get("ok", false)):
+		return {"ok": false, "reason": str(chk.get("reason", "当前不可切换路线"))}
+
+	var gcost: int = int(chk.get("gold_cost", 0))
+	if gcost > 0 and not _consume_resources({"gold": gcost}):
+		return {"ok": false, "reason": "金币不足"}
+
+	if str(policy_state.get("route_id", "")).is_empty():
+		policy_state["chosen_day"] = total_days_survived
+	policy_state["route_id"] = route_id
+	policy_state["last_switch_day"] = total_days_survived
+	_refresh_hud()
+	if caravan_market_modal != null and caravan_market_modal.is_open():
+		caravan_market_modal.refresh()
+	if noble_rank_modal != null and noble_rank_modal.is_open():
+		noble_rank_modal.refresh()
+	_save_checkpoint()
+	var rname: String = str((TownPolicy.ROUTES[route_id] as Dictionary)["name"])
+	return {"ok": true, "route_id": route_id, "message": "已确立城镇方向：【%s】！" % rname}
+
+
+## Builds the exclusive permanent town project for route_id once (30 wood, 20 stone, 1 blueprint).
+func build_policy_project(route_id: String) -> Dictionary:
+	if policy_state.is_empty():
+		policy_state = TownPolicy.make_default_state()
+	var chk: Dictionary = TownPolicy.can_build_project(policy_state, route_id, resources)
+	if not bool(chk.get("ok", false)):
+		return {"ok": false, "reason": str(chk.get("reason", "当前不可兴建"))}
+	if not _consume_resources(TownPolicy.PROJECT_COST):
+		return {"ok": false, "reason": "资源扣除失败"}
+
+	var pid: String = str((TownPolicy.ROUTES[route_id] as Dictionary)["project_id"])
+	var projs: Array = policy_state.get("projects", [])
+	if not projs.has(pid):
+		projs.append(pid)
+	policy_state["projects"] = projs
+	_refresh_hud()
+	if caravan_market_modal != null and caravan_market_modal.is_open():
+		caravan_market_modal.refresh()
+	if noble_rank_modal != null and noble_rank_modal.is_open():
+		noble_rank_modal.refresh()
+	_save_checkpoint()
+	var pname: String = str((TownPolicy.ROUTES[route_id] as Dictionary)["project_name"])
+	return {"ok": true, "project_id": pid, "message": "永久工程【%s】已建成，路线倍率升至 ×1.25！" % pname}

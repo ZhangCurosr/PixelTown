@@ -35,6 +35,9 @@ var is_dead: bool = false
 var is_hiding: bool = false
 
 # Pastoral Bond & Personality State
+var resident_id: int = 0
+var talent_id: String = ""
+var job_xp: Dictionary = {"farm": 0, "iron_mine": 0, "bakery": 0}
 var trait_id: String = "industrious"
 var affinity: int = 0 # 0..500 (100 per heart, max 5 hearts)
 var gifts_today: int = 0
@@ -42,6 +45,7 @@ var gifts_today: int = 0
 # Assigned workplace building & profession appearance
 var job_building_id: int = -1
 var job_type: String = ""
+var birth_day: int = -1
 var appearance_variant: int = 0
 var _appearance_mat: ShaderMaterial = null
 var hat_overlay: Sprite2D = null
@@ -62,11 +66,20 @@ var anim_frame_idx: int = 0
 var celebration_timer: float = 0.0
 var _status_text: String = ""
 var _warn_cooldown: float = 0.0
+var _route_cells: Array[Vector2i] = []
+var _route_idx: int = 0
+var _route_goal_cell: Vector2i = Vector2i(999999, 999999)
+var _route_surface_ver: int = -1
+var _route_is_unreachable: bool = false
+var route_search_count: int = 0
+var _unreachable_nodes: Dictionary = {} # rid -> surface_version
 
 const WALK_FRAMES: Array[int] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
 const WALK_FPS: float = 11.0
 const SHEET_COLS: int = 6
 const SHEET_ROWS: int = 5
+const BASE_SPRITE_SCALE: float = 38.0 / 251.0
+const CHILD_VISUAL_SCALE: float = 0.76
 
 var controller: Node = null
 
@@ -134,10 +147,17 @@ func _setup_visuals() -> void:
 	hp_bar_bg.add_child(hp_bar_fill)
 
 
-func setup(p_controller: Node, p_name: String, start_pos: Vector2, p_trait_id: String = "", p_affinity: int = 0) -> void:
+func setup(p_controller: Node, p_name: String, start_pos: Vector2, p_trait_id: String = "", p_affinity: int = 0, p_resident_id: int = 0, p_talent_id: String = "", p_job_xp: Dictionary = {}, p_birth_day: int = -1) -> void:
 	controller = p_controller
 	villager_name = p_name
 	position = start_pos
+	resident_id = p_resident_id
+	talent_id = p_talent_id
+	birth_day = p_birth_day
+	job_xp = {"farm": 0, "iron_mine": 0, "bakery": 0}
+	for jk in job_xp.keys():
+		if p_job_xp.has(jk):
+			job_xp[jk] = maxi(0, int(p_job_xp[jk]))
 	if p_trait_id.is_empty():
 		var idx := absi(p_name.hash()) % GameData.VILLAGER_TRAITS.size()
 		trait_id = str(GameData.VILLAGER_TRAITS[idx]["id"])
@@ -169,20 +189,36 @@ func get_job_title() -> String:
 	return VillagerAppearance.get_job_title(job_type, villager_name)
 
 
+func is_child() -> bool:
+	if birth_day < 0 or controller == null:
+		return false
+	return (int(controller.total_days_survived) - birth_day) < Households.CHILD_ADULT_DAYS
+
+
+func refresh_age_visual() -> void:
+	_refresh_appearance()
+	_refresh_name_label()
+
+
 func _refresh_appearance() -> void:
 	var prof := VillagerAppearance.get_profile(job_type, villager_name, appearance_variant)
+	var child_mode: bool = is_child()
+	var age_scale: float = CHILD_VISUAL_SCALE if child_mode else 1.0
+	if sprite != null:
+		sprite.scale = Vector2(BASE_SPRITE_SCALE * age_scale, BASE_SPRITE_SCALE * age_scale)
 	if _appearance_mat != null:
 		VillagerAppearance.apply_to_material(_appearance_mat, job_type, villager_name, appearance_variant)
 	if hat_overlay != null:
 		var hstyle := str(prof.get("hat_style", "straw_leaf"))
 		var bcol: Color = prof.get("band", Color(0.24, 0.50, 0.80))
 		hat_overlay.texture = VillagerAppearance.get_hat_texture(hstyle, bcol)
+		hat_overlay.scale = Vector2(age_scale, age_scale)
 		hat_overlay.visible = not is_hiding
 	if tool_overlay != null:
 		var tid := str(prof.get("tool", "satchel"))
 		tool_overlay.texture = VillagerAppearance.get_tool_texture(tid)
 		var showing_carry := carry_icon != null and carry_icon.visible
-		tool_overlay.visible = (not is_hiding) and (not showing_carry)
+		tool_overlay.visible = (not is_hiding) and (not showing_carry) and (not child_mode)
 
 
 func get_bond_level() -> int:
@@ -208,8 +244,8 @@ func _refresh_name_label() -> void:
 	if name_label == null:
 		return
 	var blv := get_bond_level()
-	var prefix := ""
-	if not job_type.is_empty():
+	var prefix := "[孩童] " if is_child() else ""
+	if not is_child() and not job_type.is_empty():
 		prefix = get_job_title() + "·"
 	var heart := (" ♥%d" % blv) if blv > 0 else ""
 	name_label.text = "%s%s%s" % [prefix, villager_name, heart]
@@ -661,13 +697,16 @@ func _tick_ai(dt: float) -> void:
 
 		State.HAULING:
 			if position.distance_to(target_pos) > 28.0:
-				_move_towards(target_pos, dt * speed_mult)
-				is_moving = true
+				if _follow_route_towards(target_pos, dt * speed_mult):
+					is_moving = true
+				else:
+					_set_status("等待路通", Color(1.0, 0.78, 0.36))
 			else:
 				if carry_amount > 0 and not carry_type.is_empty():
 					controller.add_resource(carry_type, carry_amount, position)
 				carry_type = ""
 				carry_amount = 0
+				_clear_route_cache()
 				_update_carry_visual()
 				state = State.IDLE
 				_set_status("")
@@ -676,13 +715,25 @@ func _tick_ai(dt: float) -> void:
 			var rnode: Dictionary = controller.get_resource_node_by_id(target_node_id)
 			if rnode.is_empty() or int(rnode.get("amount", 0)) <= 0:
 				target_node_id = -1
+				_clear_route_cache()
 				state = State.IDLE
 				_set_status("")
 			else:
 				var rpos: Vector2 = rnode["world_pos"]
 				if position.distance_to(rpos) > 32.0:
-					_move_towards(rpos, dt * speed_mult)
-					is_moving = true
+					if _follow_route_towards(rpos, dt * speed_mult):
+						is_moving = true
+					else:
+						_unreachable_nodes[target_node_id] = int(controller.surface_version)
+						var alt_id: int = controller.find_best_reachable_resource_node_id(position, _get_job_pref_res(), _get_active_unreachable_nodes(), position)
+						if alt_id != -1 and alt_id != target_node_id:
+							target_node_id = alt_id
+							_clear_route_cache()
+						else:
+							target_node_id = -1
+							_clear_route_cache()
+							state = State.IDLE
+							_set_status("")
 				else:
 					work_timer += dt
 					if sprite != null:
@@ -747,6 +798,19 @@ func _pick_next_task() -> void:
 		_set_status("前往医馆", Color(0.55, 1.0, 0.72))
 		return
 
+	# Children stay near the town center to rest or play; they never work, repair, extinguish, or gather
+	if is_child():
+		if energy < 24.0:
+			target_pos = controller.get_home_rest_pos(position)
+			state = State.RESTING
+			_set_status("回家休息", Color(0.85, 0.92, 1.0))
+			return
+		var child_anchor: Vector2 = controller.get_town_center_pos()
+		target_pos = child_anchor + Vector2(randf_range(-100.0, 100.0), randf_range(-80.0, 80.0))
+		state = State.MOVING
+		_set_status("玩耍", Color(0.95, 0.92, 0.72))
+		return
+
 	# 2. Fire emergency
 	var burning_id: int = controller.find_burning_building_id(position)
 	if burning_id != -1 and int(controller.resources.get("water", 0)) >= 2:
@@ -795,7 +859,7 @@ func _pick_next_task() -> void:
 		var jb2: Dictionary = controller.get_building_by_id(job_building_id)
 		if not jb2.is_empty():
 			search_origin = jb2["world_pos"]
-	var node_id: int = controller.find_best_resource_node_id(search_origin, pref_res)
+	var node_id: int = controller.find_best_resource_node_id(search_origin, pref_res, _get_active_unreachable_nodes())
 	if node_id != -1:
 		target_node_id = node_id
 		work_timer = 0.0
@@ -834,6 +898,65 @@ func _move_towards(dest: Vector2, dt: float) -> void:
 		sprite.flip_h = dir.x < 0.0
 
 
+func _get_active_unreachable_nodes() -> Dictionary:
+	var s_ver: int = int(controller.surface_version) if controller != null else 0
+	var out: Dictionary = {}
+	for k in _unreachable_nodes.keys():
+		if int(_unreachable_nodes[k]) == s_ver:
+			out[k] = true
+	return out
+
+
+func _get_job_pref_res() -> String:
+	match job_type:
+		"lumber_camp": return "wood"
+		"quarry": return "stone"
+		"iron_mine": return "ore"
+		"orchard", "farm": return "berry"
+	return ""
+
+
+func _clear_route_cache() -> void:
+	_route_cells.clear()
+	_route_idx = 0
+	_route_goal_cell = Vector2i(999999, 999999)
+	_route_surface_ver = -1
+	_route_is_unreachable = false
+
+
+func _follow_route_towards(dest: Vector2, effective_dt: float) -> bool:
+	if controller == null:
+		return false
+	var my_cell: Vector2i = controller._world_to_cell(position)
+	var goal_cell: Vector2i = controller._world_to_cell(dest)
+	var s_ver: int = int(controller.surface_version)
+	if goal_cell != _route_goal_cell or s_ver != _route_surface_ver:
+		_route_goal_cell = goal_cell
+		_route_surface_ver = s_ver
+		route_search_count += 1
+		_route_cells = HaulRoute.find_route(controller, my_cell, goal_cell)
+		_route_idx = 1 if _route_cells.size() > 1 else 0
+		_route_is_unreachable = _route_cells.is_empty()
+
+	if _route_is_unreachable or _route_cells.is_empty():
+		return false
+
+	var surf_mult: float = SurfaceRules.get_speed_mult(controller.surface_at(my_cell))
+	var step_dt: float = effective_dt * surf_mult
+	if _route_idx >= _route_cells.size():
+		_move_towards(dest, step_dt)
+		return true
+
+	var wp_cell: Vector2i = _route_cells[_route_idx]
+	var wp_pos: Vector2 = dest if (_route_idx == _route_cells.size() - 1) else controller._cell_to_world(wp_cell)
+	if position.distance_to(wp_pos) <= 4.0 and _route_idx < _route_cells.size() - 1:
+		_route_idx += 1
+		wp_cell = _route_cells[_route_idx]
+		wp_pos = dest if (_route_idx == _route_cells.size() - 1) else controller._cell_to_world(wp_cell)
+	_move_towards(wp_pos, step_dt)
+	return true
+
+
 func _animate(dt: float, is_moving: bool) -> void:
 	if sprite == null:
 		return
@@ -848,9 +971,10 @@ func _animate(dt: float, is_moving: bool) -> void:
 	else:
 		sprite.frame = 0
 	var facing := -1.0 if sprite.flip_h else 1.0
+	var age_scale: float = CHILD_VISUAL_SCALE if is_child() else 1.0
 	if hat_overlay != null:
 		hat_overlay.flip_h = sprite.flip_h
-		hat_overlay.position = Vector2(0.0, -32.0 + bob + sprite.position.y)
+		hat_overlay.position = Vector2(0.0, -32.0 * age_scale + bob + sprite.position.y)
 	if tool_overlay != null:
 		tool_overlay.flip_h = sprite.flip_h
-		tool_overlay.position = Vector2(12.0 * facing, -13.0 + bob + sprite.position.y)
+		tool_overlay.position = Vector2(12.0 * facing * age_scale, -13.0 * age_scale + bob + sprite.position.y)

@@ -1,0 +1,381 @@
+# Usage: godot --path game res://tests/test_landmarks_e2e.tscn -- --capture-dir=PATH
+# Runtime: Godot 4.8 GDScript scene (requires GameData/SfxManager/PillowfortStorage autoloads).
+# Does: Verifies workorders 05-A through 05-E (chunk determinism, first-ring village, fog discovery & shrink/re-expand dedupe,
+# placement blocking, salvage/repair/double-click/daily thanks letter, well & mine actions, storage overflow pending rewards,
+# legacy road-save compatibility, node mount/unmount hysteresis, double reload persistence, 100-chunk save size, and screenshots).
+# Does not: Overwrite player saves when launched from an isolated test project copy.
+extends Node
+
+var _failures: Array[String] = []
+var _capture_dir: String = ""
+
+
+func _assert_eq(label: String, actual: Variant, expected: Variant) -> void:
+	if actual == expected:
+		print("PASS | %s | actual=%s" % [label, str(actual)])
+	else:
+		var msg := "FAIL | %s | actual=%s | expected=%s" % [label, str(actual), str(expected)]
+		print(msg)
+		_failures.append(msg)
+
+
+func _assert_true(label: String, cond: bool, detail: String = "") -> void:
+	if cond:
+		print("PASS | %s | %s" % [label, detail])
+	else:
+		var msg := "FAIL | %s | %s" % [label, detail]
+		print(msg)
+		_failures.append(msg)
+
+
+func _ready() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--capture-dir="):
+			_capture_dir = arg.substr("--capture-dir=".length())
+	if PillowfortStorage != null:
+		PillowfortStorage.set_process(false)
+	call_deferred("_run_all")
+
+
+func _make_empty_ctrl(packed: PackedScene, save_dict: Dictionary = {}) -> Node:
+	if save_dict.is_empty():
+		GameData.pending_load_save = false
+		GameData.cached_save_data = {}
+	else:
+		GameData.cached_save_data = JSON.parse_string(JSON.stringify(save_dict)) as Dictionary
+		GameData.pending_load_save = true
+	var ctrl: Node = packed.instantiate()
+	add_child(ctrl)
+	ctrl.time_scale = 0.0
+	return ctrl
+
+
+func _generate_chunks_in_order(ctrl: Node, seed_val: int, order: Array[Vector2i]) -> Array[String]:
+	ctrl._init_noise(seed_val)
+	ctrl.chunks.clear()
+	ctrl._reset_landmarks_state()
+	for rn in ctrl.resource_nodes.values():
+		ctrl._unmount_resource_node_visual(rn)
+	ctrl.resource_nodes.clear()
+	ctrl.chunk_resource_ids.clear()
+	ctrl.occupancy.clear()
+	for cp in order:
+		ctrl._generate_chunk(cp, true)
+	var recs: Array[Dictionary] = ctrl.get_landmark_records()
+	var sigs: Array[String] = []
+	for r in recs:
+		sigs.append("%s|%s|%d,%d" % [str(r["id"]), str(r["type"]), (r["cell"] as Vector2i).x, (r["cell"] as Vector2i).y])
+	sigs.sort()
+	return sigs
+
+
+func _capture(path: String) -> void:
+	if _capture_dir.is_empty():
+		return
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var img: Image = get_viewport().get_texture().get_image()
+	if img != null:
+		img.save_png(_capture_dir.path_join(path))
+
+
+func _run_all() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+
+	# --- 05-A: Forward vs reverse chunk generation determinism & negative coord uniqueness ---
+	var c_det: Node = _make_empty_ctrl(packed)
+	var order_fwd: Array[Vector2i] = []
+	for cy in range(-2, 3):
+		for cx in range(-2, 3):
+			if cx == 0 and cy == 0:
+				continue
+			order_fwd.append(Vector2i(cx, cy))
+	var order_rev: Array[Vector2i] = order_fwd.duplicate()
+	order_rev.reverse()
+
+	var sigs_fwd: Array[String] = _generate_chunks_in_order(c_det, 202612, order_fwd)
+	var sigs_rev: Array[String] = _generate_chunks_in_order(c_det, 202612, order_rev)
+	_assert_eq("05A_fwd_vs_rev_identical", sigs_fwd, sigs_rev)
+	_assert_true("05A_nonzero_chunk_candidates", sigs_fwd.size() >= 1, "count=%d" % sigs_fwd.size())
+
+	# Negative coord uniqueness across symmetric chunks
+	var neg_ids: Dictionary = {}
+	var dup_found: bool = false
+	for s in sigs_fwd:
+		var lid: String = s.split("|")[0]
+		if neg_ids.has(lid):
+			dup_found = true
+		neg_ids[lid] = true
+	_assert_eq("05A_negative_coords_no_dup", dup_found, false)
+
+	# Verify river math stays intact on seed 202612
+	c_det._init_noise(202612)
+	var water_rows: int = 0
+	for ry in range(-8, 9):
+		for rx in range(-18, 19):
+			if c_det.get_terrain_at(Vector2i(rx, ry)) == 1:
+				water_rows += 1
+				break
+	_assert_true("05A_river_intact", water_rows >= 10, "water_rows=%d" % water_rows)
+	c_det.queue_free()
+	await get_tree().process_frame
+
+	# Record first-ring old_village coordinates for 3 distinct seeds
+	for seed_test in [10101, 202612, 778899]:
+		var c_s: Node = _make_empty_ctrl(packed)
+		c_s._init_noise(seed_test)
+		c_s._reset_landmarks_state()
+		c_s.chunks.clear()
+		c_s.resource_nodes.clear()
+		c_s.chunk_resource_ids.clear()
+		c_s.occupancy.clear()
+		c_s._ensure_chunks_around(c_s.get_town_center_pos(), 2, 30)
+		c_s._spawn_starter_clusters()
+		c_s._ensure_first_village_if_needed()
+		var fv: Dictionary = c_s.first_village_info
+		var fcell := Vector2i(int(fv.get("cx", 0)), int(fv.get("cy", 0)))
+		var fdist: float = Vector2(float(fcell.x), float(fcell.y)).length()
+		print("FIRST_VILLAGE | seed=%d | id=%s | cell=(%d,%d) | dist=%.2f" % [seed_test, str(fv.get("id", "")), fcell.x, fcell.y, fdist])
+		_assert_true("05A_first_village_dist_%d" % seed_test, not fv.is_empty() and fdist >= 9.0 and fdist <= 18.0, "dist=%.2f" % fdist)
+		c_s.queue_free()
+		await get_tree().process_frame
+
+	# --- 05-B & 05-C: Fog isolation, beacon reveal same frame, shrink & re-expand, click, salvage/repair ---
+	var ctrl: Node = _make_empty_ctrl(packed)
+	ctrl.resources["wood"] = 200
+	ctrl.resources["stone"] = 200
+	ctrl.resources["gold"] = 100
+	ctrl.resources["blueprint"] = 5
+	var fv_id: String = str(ctrl.first_village_info.get("id", ""))
+	_assert_true("05B_has_first_village", not fv_id.is_empty())
+	var fv_lm: Dictionary = ctrl.landmarks_by_id[fv_id]
+	var fv_cell: Vector2i = fv_lm["cell"]
+	var fv_world: Vector2 = ctrl._cell_to_world(fv_cell)
+
+	_assert_eq("05B_starts_in_fog_locked", ctrl.is_cell_unlocked(fv_cell), false)
+	_assert_eq("05B_starts_undiscovered", bool(fv_lm["discovered"]), false)
+	_assert_eq("05B_no_visual_node_in_fog", fv_lm["node"], null)
+
+	ctrl._handle_world_click(fv_world)
+	_assert_eq("05B_fog_click_does_not_open_modal", ctrl.landmark_modal.is_open(), false)
+
+	ctrl.camera.position = fv_world
+	await _capture("05e_before_expand.png")
+
+	# Pick a legal unlocked cell close to fv_cell to place a beacon
+	var beacon_cell: Vector2i = Vector2i(0, 0)
+	var best_d: float = 999999.0
+	for y in range(-9, 10):
+		for x in range(-9, 10):
+			var c := Vector2i(x, y)
+			if ctrl.can_place_building_terrain_only("beacon", c):
+				var d: float = Vector2(c - fv_cell).length()
+				if d < best_d:
+					best_d = d
+					beacon_cell = c
+	var beacon_bid: int = ctrl._spawn_building("beacon", beacon_cell, false)
+	_assert_true("05B_beacon_placed", beacon_bid != -1)
+	_assert_eq("05B_revealed_same_frame_unlocked", ctrl.is_cell_unlocked(fv_cell), true)
+	_assert_eq("05B_discovered_set_true", bool(fv_lm["discovered"]), true)
+	_assert_true("05B_visible_node_mounted_same_frame", fv_lm["node"] != null and is_instance_valid(fv_lm["node"]))
+	await _capture("05e_after_expand.png")
+
+	# Demolish beacon (shrink back into fog), check node unmounts & rediscover stays silent
+	ctrl._demolish_building(beacon_bid)
+	_assert_eq("05B_shrink_re_locked", ctrl.is_cell_unlocked(fv_cell), false)
+	_assert_eq("05B_shrink_unmounts_node", fv_lm["node"], null)
+	ctrl.alert_label.text = ""
+	var beacon_bid2: int = ctrl._spawn_building("beacon", beacon_cell, false)
+	_assert_true("05B_reexpand_beacon_ok", beacon_bid2 != -1)
+	_assert_eq("05B_reexpand_no_duplicate_discovery_alert", ctrl.alert_label.text.contains("拨开迷雾发现"), false)
+
+	# Placement blocking checks on unlocked landmark cell
+	var road_on_lm: Dictionary = ctrl.place_surface_line("dirt_road", fv_cell, fv_cell)
+	_assert_eq("05B_block_road_on_landmark", bool(road_on_lm["ok"]), false)
+	_assert_eq("05B_block_wall_on_landmark", ctrl.can_place_building_terrain_only("wall", fv_cell), false)
+	_assert_eq("05B_block_house_on_landmark", ctrl.can_place_building("house", fv_cell), false)
+	_assert_eq("05B_block_tree_on_landmark", ctrl._spawn_resource_node("wood", fv_cell, 20), -1)
+
+	# Surface mode click on landmark should alert conflict & not open modal
+	ctrl.selected_surface_id = "dirt_road"
+	ctrl._handle_world_click(fv_world)
+	_assert_eq("05B_surface_mode_click_no_modal", ctrl.landmark_modal.is_open(), false)
+	ctrl.selected_surface_id = ""
+
+	# Normal select mode opens modal; closing makes no decision
+	ctrl._handle_world_click(fv_world)
+	_assert_eq("05C_click_opens_modal", ctrl.landmark_modal.is_open(), true)
+	ctrl.landmark_modal.close()
+	_assert_eq("05C_close_keeps_undecided", str(ctrl.get_landmark_info(fv_id)["outcome"]), "")
+
+	# Wood = 9 -> repair shows缺 1 木材
+	var saved_wood: int = int(ctrl.resources["wood"])
+	ctrl.resources["wood"] = 9
+	ctrl.landmark_modal.open(fv_id)
+	var acts_wood9: Array[Dictionary] = Landmarks.build_action_states(ctrl.get_landmark_info(fv_id), ctrl.resources)
+	_assert_eq("05C_wood9_repair_disabled", bool(acts_wood9[1]["enabled"]), false)
+	_assert_true("05C_wood9_shows_short_1", str(acts_wood9[1]["reason"]).contains("1"), str(acts_wood9[1]["reason"]))
+	ctrl.landmark_modal.close()
+	ctrl.resources["wood"] = saved_wood
+
+	# Double-repair test on first village -> deducts once, schedules exactly 1 thanks next day
+	var wood_before_rep: int = int(ctrl.resources["wood"])
+	var stone_before_rep: int = int(ctrl.resources["stone"])
+	var rep1: Dictionary = ctrl.resolve_landmark_action(fv_id, "repair")
+	var rep2: Dictionary = ctrl.resolve_landmark_action(fv_id, "repair")
+	_assert_eq("05C_repair_first_ok", bool(rep1["ok"]), true)
+	_assert_eq("05C_repair_second_blocked", bool(rep2["ok"]), false)
+	_assert_eq("05C_repair_deducts_wood_once", int(ctrl.resources["wood"]), wood_before_rep - 10)
+	_assert_eq("05C_repair_deducts_stone_once", int(ctrl.resources["stone"]), stone_before_rep - 6)
+	_assert_eq("05C_outpost_outcome", str(ctrl.get_landmark_info(fv_id)["outcome"]), "outpost")
+
+	# Advance 1 full day -> exactly 1 thanks event
+	ctrl.total_days_survived += 1
+	ctrl._on_new_day_settled()
+	var thanks_count: int = 0
+	for ev in ctrl.event_state.get("pending", []):
+		if ev is Dictionary and str(ev.get("source_key", "")) == "%s:repair" % fv_id:
+			thanks_count += 1
+	_assert_eq("05C_next_day_one_thanks_letter", thanks_count, 1)
+	ctrl.camera.position = fv_world
+	await _capture("05e_after_settle.png")
+
+	# --- 05-C Salvage branch & 05-D Ancient Well (with full storage overflow) & Mine Shaft ---
+	# Spawn unlocked synthetic test landmarks on empty dry cells inside beacon territory for deterministic 05-C salvage + 05-D
+	var dry_cells: Array[Vector2i] = []
+	for dx in range(-7, 8):
+		for dy in range(-7, 8):
+			var c := Vector2i(dx, dy)
+			if ctrl.is_cell_unlocked(c) and ctrl._is_landmark_cell_legal(c):
+				dry_cells.append(c)
+			if dry_cells.size() >= 4:
+				break
+		if dry_cells.size() >= 4:
+			break
+	_assert_true("05D_found_4_dry_slots", dry_cells.size() >= 4)
+
+	var lm_salv_id: String = Landmarks.make_landmark_id(ctrl._cell_to_chunk(dry_cells[0]), dry_cells[0])
+	var lm_well1_id: String = Landmarks.make_landmark_id(ctrl._cell_to_chunk(dry_cells[1]), dry_cells[1])
+	var lm_well2_id: String = Landmarks.make_landmark_id(ctrl._cell_to_chunk(dry_cells[2]), dry_cells[2])
+	var lm_mine_id: String = Landmarks.make_landmark_id(ctrl._cell_to_chunk(dry_cells[3]), dry_cells[3])
+	ctrl._register_landmark({"id": lm_salv_id, "type": "old_village", "cell": dry_cells[0], "discovered": true})
+	ctrl._register_landmark({"id": lm_well1_id, "type": "ancient_well", "cell": dry_cells[1], "discovered": true})
+	ctrl._register_landmark({"id": lm_well2_id, "type": "ancient_well", "cell": dry_cells[2], "discovered": true})
+	ctrl._register_landmark({"id": lm_mine_id, "type": "mine_shaft", "cell": dry_cells[3], "discovered": true})
+
+	# Salvage keeps ruins and disables repair
+	var res_salv: Dictionary = ctrl.resolve_landmark_action(lm_salv_id, "salvage")
+	_assert_eq("05C_salvage_ok", bool(res_salv["ok"]), true)
+	_assert_eq("05C_salvage_outcome_ruins", str(ctrl.get_landmark_info(lm_salv_id)["outcome"]), "ruins")
+	var acts_ruins: Array[Dictionary] = Landmarks.build_action_states(ctrl.get_landmark_info(lm_salv_id), ctrl.resources)
+	_assert_eq("05C_repair_disabled_after_salvage", bool(acts_ruins[1]["enabled"]), false)
+
+	# Ancient well full warehouse -> water stored in pending_rewards, blueprint mutually exclusive
+	ctrl.resources["water"] = ctrl.resource_cap
+	var res_well1: Dictionary = ctrl.resolve_landmark_action(lm_well1_id, "draw_water")
+	_assert_eq("05D_well_draw_water_ok", bool(res_well1["ok"]), true)
+	_assert_eq("05D_well_full_warehouse_pending", int(ctrl.get_landmark_info(lm_well1_id)["pending_rewards"].get("water", 0)), 8)
+	var res_well1_bp: Dictionary = ctrl.resolve_landmark_action(lm_well1_id, "offer_gold")
+	_assert_eq("05D_well_mutually_exclusive_after_water", bool(res_well1_bp["ok"]), false)
+	ctrl.resources["water"] = maxi(0, ctrl.resource_cap - 10)
+	var claimed_well: Dictionary = ctrl.claim_landmark_rewards(lm_well1_id)
+	_assert_eq("05D_well_pending_claimed", int(claimed_well.get("water", 0)), 8)
+
+	# Ancient well #2: gold -> blueprint mutually exclusive with water
+	var bp_before: int = int(ctrl.resources["blueprint"])
+	var g_before: int = int(ctrl.resources["gold"])
+	var res_well2: Dictionary = ctrl.resolve_landmark_action(lm_well2_id, "offer_gold")
+	_assert_eq("05D_well2_bp_ok", bool(res_well2["ok"]), true)
+	_assert_eq("05D_well2_bp_plus_1", int(ctrl.resources["blueprint"]), bp_before + 1)
+	_assert_eq("05D_well2_gold_minus_2", int(ctrl.resources["gold"]), g_before - 2)
+	var res_well2_w: Dictionary = ctrl.resolve_landmark_action(lm_well2_id, "draw_water")
+	_assert_eq("05D_well2_cannot_take_water_after_bp", bool(res_well2_w["ok"]), false)
+
+	# Mine shaft survey gives 3 ore and sets surveyed
+	var ore_before: int = int(ctrl.resources["ore"])
+	var res_mine: Dictionary = ctrl.resolve_landmark_action(lm_mine_id, "survey")
+	_assert_eq("05D_mine_survey_ok", bool(res_mine["ok"]), true)
+	_assert_eq("05D_mine_ore_plus_3", int(ctrl.resources["ore"]), ore_before + 3)
+	_assert_eq("05D_mine_surveyed_flag", bool(ctrl.get_landmark_info(lm_mine_id)["surveyed"]), true)
+	ctrl.landmark_modal.open(lm_mine_id)
+	_assert_true("05D_mine_reopen_shows_survey_record", ctrl.landmark_modal.status_lbl.text.contains("勘查记录"))
+	ctrl.landmark_modal.close()
+
+	# Read-only query copy safety
+	var ro_list: Array[Dictionary] = ctrl.get_landmark_records()
+	_assert_true("05D_readonly_query_nonempty", ro_list.size() >= 5)
+	var ro_one: Dictionary = ctrl.get_landmark_info(lm_mine_id)
+	ro_one["outcome"] = "tampered"
+	_assert_eq("05D_readonly_does_not_mutate", str(ctrl.get_landmark_info(lm_mine_id)["outcome"]), "surveyed")
+
+	# --- 05-E: Offscreen node unload/remount preserving state, double reload persistence, legacy save, 100-chunk byte check ---
+	ctrl.camera.position = Vector2(9600, 9600)
+	ctrl._sync_visible_resource_chunks(true)
+	_assert_eq("05E_offscreen_unmounts_node", ctrl.landmarks_by_id[fv_id]["node"], null)
+	_assert_eq("05E_offscreen_keeps_outcome", str(ctrl.get_landmark_info(fv_id)["outcome"]), "outpost")
+	ctrl.camera.position = fv_world
+	ctrl._sync_visible_resource_chunks(true)
+	_assert_true("05E_pan_back_remounts_node", ctrl.landmarks_by_id[fv_id]["node"] != null)
+
+	var gold_snapshot: int = int(ctrl.resources["gold"])
+	var wood_snapshot: int = int(ctrl.resources["wood"])
+	var save1: Dictionary = JSON.parse_string(JSON.stringify(ctrl._build_save_dict())) as Dictionary
+	ctrl.queue_free()
+	await get_tree().process_frame
+
+	var ctrl_r1: Node = _make_empty_ctrl(packed, save1)
+	_assert_eq("05E_reload1_outpost_intact", str(ctrl_r1.get_landmark_info(fv_id)["outcome"]), "outpost")
+	_assert_eq("05E_reload1_gold_intact", int(ctrl_r1.resources["gold"]), gold_snapshot)
+	_assert_eq("05E_reload1_wood_intact", int(ctrl_r1.resources["wood"]), wood_snapshot)
+	var save2: Dictionary = JSON.parse_string(JSON.stringify(ctrl_r1._build_save_dict())) as Dictionary
+	ctrl_r1.queue_free()
+	await get_tree().process_frame
+
+	var ctrl_r2: Node = _make_empty_ctrl(packed, save2)
+	_assert_eq("05E_reload2_outpost_intact", str(ctrl_r2.get_landmark_info(fv_id)["outcome"]), "outpost")
+	_assert_eq("05E_reload2_gold_intact", int(ctrl_r2.resources["gold"]), gold_snapshot)
+
+	# 100 chunks explored -> measure save size in UTF-8 bytes
+	for cy in range(-5, 5):
+		for cx in range(-5, 5):
+			ctrl_r2._generate_chunk(Vector2i(cx, cy), true)
+	var json_100: String = JSON.stringify(ctrl_r2._build_save_dict())
+	var bytes_100: int = json_100.to_utf8_buffer().size()
+	print("SAVE_100CHUNKS_BYTES=%d" % bytes_100)
+	_assert_true("05E_save_100chunks_under_64kib", bytes_100 < 65536, "bytes=%d" % bytes_100)
+	ctrl_r2.queue_free()
+	await get_tree().process_frame
+
+	# Legacy save (v7, NO extensions.landmarks, WITH existing dirt road) -> road preserved!
+	var c_leg_base: Node = _make_empty_ctrl(packed)
+	var road_cell := Vector2i(3, 0)
+	if c_leg_base.get_terrain_at(road_cell) == 1 or c_leg_base.occupancy.has(road_cell):
+		for rx in range(2, 6):
+			for ry in range(-3, 4):
+				var rc := Vector2i(rx, ry)
+				if c_leg_base.get_terrain_at(rc) != 1 and not c_leg_base.occupancy.has(rc):
+					road_cell = rc
+					break
+	var road_res: Dictionary = c_leg_base.place_surface_line("dirt_road", road_cell, road_cell)
+	_assert_eq("05E_legacy_setup_road_ok", bool(road_res["ok"]), true)
+	var leg_save: Dictionary = JSON.parse_string(JSON.stringify(c_leg_base._build_save_dict())) as Dictionary
+	(leg_save["extensions"] as Dictionary).erase("landmarks")
+	c_leg_base.queue_free()
+	await get_tree().process_frame
+
+	var c_leg_load: Node = _make_empty_ctrl(packed, leg_save)
+	_assert_eq("05E_legacy_road_preserved", c_leg_load.surface_at(road_cell), "dirt_road")
+	_assert_true("05E_legacy_added_first_village", not c_leg_load.first_village_info.is_empty())
+	var leg_fv_cell := Vector2i(int(c_leg_load.first_village_info["cx"]), int(c_leg_load.first_village_info["cy"]))
+	_assert_true("05E_legacy_fv_not_on_road", leg_fv_cell != road_cell)
+	c_leg_load.queue_free()
+
+	GameData.pending_load_save = false
+	GameData.cached_save_data = {}
+
+	if _failures.is_empty():
+		print("ALL_05_TESTS_PASSED")
+		get_tree().quit(0)
+	else:
+		print("TESTS_FAILED_COUNT=%d" % _failures.size())
+		get_tree().quit(1)

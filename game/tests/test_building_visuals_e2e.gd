@@ -1,0 +1,198 @@
+# Usage: godot --path game res://tests/test_building_visuals_e2e.tscn -- --capture-dir=PATH
+# Runtime: Godot 4.8 GDScript scene (requires GameData/SfxManager/PillowfortStorage autoloads).
+# Does: Verifies workorders 04-A through 04-D (12-slot path resolution and fallback, live upgrade swap,
+# insufficient-resource non-swap, independent per-instance sprites, 4x3 grid before/after reload,
+# foot-anchor alignment <= 1px, damage/repair, and near/mid/far zoom screenshots).
+# Does not: Overwrite player saves when launched from an isolated test project copy.
+extends Node
+
+var _failures: Array[String] = []
+var _capture_dir: String = ""
+
+
+func _assert_eq(label: String, actual: Variant, expected: Variant) -> void:
+	if actual == expected:
+		print("PASS | %s | actual=%s" % [label, str(actual)])
+	else:
+		var msg := "FAIL | %s | actual=%s | expected=%s" % [label, str(actual), str(expected)]
+		print(msg)
+		_failures.append(msg)
+
+
+func _assert_true(label: String, cond: bool, detail: String = "") -> void:
+	if cond:
+		print("PASS | %s | %s" % [label, detail])
+	else:
+		var msg := "FAIL | %s | %s" % [label, detail]
+		print(msg)
+		_failures.append(msg)
+
+
+func _ready() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--capture-dir="):
+			_capture_dir = arg.substr("--capture-dir=".length())
+	if PillowfortStorage != null:
+		PillowfortStorage.set_process(false)
+	call_deferred("_run_all")
+
+
+func _foot_y_in_root(spr: Sprite2D) -> float:
+	if spr == null or spr.texture == null:
+		return 0.0
+	var h: float = float(spr.texture.get_height())
+	return (h * 0.5 + spr.offset.y) * spr.scale.y
+
+
+func _run_all() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	GameData.pending_load_save = false
+	GameData.cached_save_data = {}
+
+	# --- 04-A: Resolution, cache, non-upgraded fallback ---
+	BuildingVisuals.clear_cache()
+	var rows: Array[String] = ["house", "warehouse", "bakery", "market"]
+	for bt in rows:
+		for lv in [1, 2, 3]:
+			var resolved: String = BuildingVisuals.resolve_sprite_path(bt, lv)
+			var expected_suffix: String = ".png" if lv == 1 else ("_lv%d.png" % lv)
+			_assert_true("04A_resolve_%s_lv%d" % [bt, lv], resolved.ends_with(expected_suffix) and ResourceLoader.exists(resolved), resolved)
+			print("SLOT | %s | Lv.%d | %s" % [bt, lv, resolved])
+
+	_assert_eq("04A_other_btype_returns_lv1", BuildingVisuals.resolve_sprite_path("farm", 3), "res://assets/sprites/bld_farm.png")
+	_assert_eq("04A_non_target_campfire_lv3", BuildingVisuals.resolve_sprite_path("campfire", 3), "res://assets/sprites/bld_campfire.png")
+	_assert_eq("04A_build_level_path_fmt", BuildingVisuals.build_level_path("res://assets/sprites/bld_house.png", 2), "res://assets/sprites/bld_house_lv2.png")
+
+	# Fallback chain verification (lv3 missing -> lv2, both missing -> lv1, lv1 missing -> "")
+	var only_lv1_lv2 := func(p: String) -> bool:
+		return p == "res://assets/sprites/bld_house.png" or p == "res://assets/sprites/bld_house_lv2.png"
+	_assert_eq("04A_fallback_lv3_to_lv2", BuildingVisuals.resolve_sprite_path("house", 3, only_lv1_lv2), "res://assets/sprites/bld_house_lv2.png")
+	var only_lv1 := func(p: String) -> bool:
+		return p == "res://assets/sprites/bld_house.png"
+	_assert_eq("04A_fallback_lv3_to_lv1", BuildingVisuals.resolve_sprite_path("house", 3, only_lv1), "res://assets/sprites/bld_house.png")
+	var none_exists := func(_p: String) -> bool:
+		return false
+	_assert_eq("04A_missing_lv1_returns_empty", BuildingVisuals.resolve_sprite_path("house", 2, none_exists), "")
+	# Cache repeat hit check
+	_assert_eq("04A_cached_hit_house_lv3", BuildingVisuals.resolve_sprite_path("house", 3), "res://assets/sprites/bld_house_lv3.png")
+
+	# --- 04-C & 04-D: Live upgrade, insufficient funds, 4x3 lineup, foot offset, damage/repair, reload ---
+	var ctrl: Node = packed.instantiate()
+	add_child(ctrl)
+	ctrl.time_scale = 0.0
+	for r_id in ctrl.resource_nodes.keys().duplicate():
+		var rn: Dictionary = ctrl.resource_nodes[r_id]
+		ctrl.occupancy.erase(rn["cell"])
+		if is_instance_valid(rn["node"]):
+			(rn["node"] as Node).queue_free()
+	ctrl.resource_nodes.clear()
+	for b_id in ctrl.buildings.keys().duplicate():
+		var b: Dictionary = ctrl.buildings[b_id]
+		ctrl.occupancy.erase(b["cell"])
+		if is_instance_valid(b["node"]):
+			(b["node"] as Node).queue_free()
+		ctrl.buildings.erase(b_id)
+		ctrl._index_building_remove(int(b_id), str(b["type"]))
+
+	# Insufficient funds upgrade does not swap texture
+	var h1_bid: int = ctrl._spawn_building("house", Vector2i(-4, -3), true, 1)
+	var h1_tex_before: Texture2D = (ctrl.buildings[h1_bid]["sprite"] as Sprite2D).texture
+	ctrl.resources["wood"] = 0
+	ctrl.resources["stone"] = 0
+	ctrl.resources["gold"] = 0
+	ctrl.selected_building_id = h1_bid
+	ctrl._upgrade_selected_building()
+	_assert_eq("04C_no_funds_keeps_lv1", int(ctrl.buildings[h1_bid]["level"]), 1)
+	_assert_eq("04C_no_funds_keeps_tex", (ctrl.buildings[h1_bid]["sprite"] as Sprite2D).texture, h1_tex_before)
+
+	# Upgrade Lv1 -> Lv2 live without restart, keeping node/id/hp_bar
+	ctrl.resources["wood"] = 200
+	ctrl.resources["stone"] = 200
+	ctrl.resources["gold"] = 200
+	ctrl.resources["water"] = 200
+	ctrl.resources["iron"] = 50
+	ctrl._upgrade_selected_building()
+	_assert_eq("04C_live_upgrade_lv2", int(ctrl.buildings[h1_bid]["level"]), 2)
+	_assert_true("04C_live_upgrade_tex_changed", (ctrl.buildings[h1_bid]["sprite"] as Sprite2D).texture != h1_tex_before)
+
+	# Remove test house and spawn clean 4x3 showcase grid (4 rows x 3 cols)
+	ctrl.occupancy.erase(ctrl.buildings[h1_bid]["cell"])
+	(ctrl.buildings[h1_bid]["node"] as Node).queue_free()
+	ctrl.buildings.erase(h1_bid)
+	ctrl._index_building_remove(h1_bid, "house")
+
+	var grid_bids: Dictionary = {}
+	for r_idx in range(rows.size()):
+		var bt: String = rows[r_idx]
+		var foot_lv1: float = 0.0
+		for lv in [1, 2, 3]:
+			var cell := Vector2i((lv - 2) * 2, (r_idx - 1) * 2)
+			var bid: int = ctrl._spawn_building(bt, cell, true, lv)
+			grid_bids["%s:%d" % [bt, lv]] = bid
+			var b: Dictionary = ctrl.buildings[bid]
+			var spr: Sprite2D = b["sprite"]
+			var fy: float = _foot_y_in_root(spr)
+			if lv == 1:
+				foot_lv1 = fy
+			else:
+				_assert_true("04D_foot_offset_%s_lv%d" % [bt, lv], absf(fy - foot_lv1) <= 1.0, "diff=%.3fpx" % absf(fy - foot_lv1))
+
+	# Verify independent Lv1 vs Lv3 textures on two houses
+	var h_lv1_tex: Texture2D = (ctrl.buildings[grid_bids["house:1"]]["sprite"] as Sprite2D).texture
+	var h_lv3_tex: Texture2D = (ctrl.buildings[grid_bids["house:3"]]["sprite"] as Sprite2D).texture
+	_assert_true("04C_two_houses_independent_tex", h_lv1_tex != h_lv3_tex)
+
+	# Damage & repair a Lv3 building
+	var dmg_bid: int = grid_bids["bakery:3"]
+	ctrl.damage_building(dmg_bid, 40.0)
+	_assert_true("04D_damaged_hp_reduced", float(ctrl.buildings[dmg_bid]["hp"]) < float(ctrl.buildings[dmg_bid]["max_hp"]))
+	ctrl.selected_building_id = dmg_bid
+	ctrl._repair_selected_building()
+	_assert_eq("04D_repaired_full_hp", float(ctrl.buildings[dmg_bid]["hp"]), float(ctrl.buildings[dmg_bid]["max_hp"]))
+	ctrl._close_inspector()
+
+	# Capture 4x3 screenshots at mid (1.0), near (1.45), far (0.65)
+	if not _capture_dir.is_empty():
+		ctrl.camera.position = ctrl._cell_to_world(Vector2i(0, 1))
+		for zspec in [["mid", 1.0], ["near", 1.45], ["far", 0.65]]:
+			ctrl.camera.zoom = Vector2(float(zspec[1]), float(zspec[1]))
+			await get_tree().process_frame
+			await get_tree().process_frame
+			var img: Image = get_viewport().get_texture().get_image()
+			if img != null:
+				img.save_png(_capture_dir.path_join("04d_grid_%s.png" % str(zspec[0])))
+
+	# Save & reload -> Lv3 stays Lv3 directly on load, capture after-reload 1.0x screenshot
+	var save_04: Dictionary = JSON.parse_string(JSON.stringify(ctrl._build_save_dict())) as Dictionary
+	ctrl.queue_free()
+	await get_tree().process_frame
+
+	GameData.cached_save_data = save_04
+	GameData.pending_load_save = true
+	var ctrl2: Node = packed.instantiate()
+	add_child(ctrl2)
+	ctrl2.time_scale = 0.0
+	var reloaded_h3: int = ctrl2._find_building_by_cell_and_type(Vector2i(2, -2), "house")
+	_assert_true("04C_reload_found_house_lv3", reloaded_h3 != -1)
+	_assert_eq("04C_reload_house_lv3_level", int(ctrl2.buildings[reloaded_h3]["level"]), 3)
+	_assert_eq("04C_reload_house_lv3_tex", (ctrl2.buildings[reloaded_h3]["sprite"] as Sprite2D).texture.resource_path, "res://assets/sprites/bld_house_lv3.png")
+
+	if not _capture_dir.is_empty():
+		ctrl2.camera.position = ctrl2._cell_to_world(Vector2i(0, 1))
+		ctrl2.camera.zoom = Vector2(1.0, 1.0)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var img_rel: Image = get_viewport().get_texture().get_image()
+		if img_rel != null:
+			img_rel.save_png(_capture_dir.path_join("04d_grid_reloaded.png"))
+
+	ctrl2.queue_free()
+	GameData.pending_load_save = false
+	GameData.cached_save_data = {}
+
+	if _failures.is_empty():
+		print("ALL_04_TESTS_PASSED")
+		get_tree().quit(0)
+	else:
+		print("TESTS_FAILED_COUNT=%d" % _failures.size())
+		get_tree().quit(1)

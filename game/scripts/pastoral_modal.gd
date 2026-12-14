@@ -3,8 +3,13 @@ extends RefCounted
 
 var controller: Node
 var modal_root: ColorRect
-var active_tab: int = 0 # 0=镇民名录与送礼, 1=镇民委托告示, 2=四季作物仓
+var active_tab: int = 0 # 0=镇民名录与送礼, 1=镇民委托告示, 2=四季作物仓, 3=节日日历
 var selected_villager_name: String = ""
+var selected_resident_id: int = 0
+var roster_scroll: ScrollContainer
+var _roster_btn_map: Dictionary = {}
+var _roster_id_order: Array[int] = []
+var _fest_confirm_pending: bool = false
 
 var tab_buttons: Array[Button] = []
 var tab_containers: Array[Control] = []
@@ -19,6 +24,9 @@ var detail_perk_lbl: Label
 var detail_pref_lbl: Label
 var detail_limit_lbl: Label
 var detail_quote_lbl: Label
+var detail_family_stage_lbl: Label
+var detail_family_links_flow: HFlowContainer
+var detail_memories_lbl: Label
 var gift_grid: GridContainer
 
 # Tab 1: Commissions
@@ -29,6 +37,10 @@ var comm_list_vb: VBoxContainer
 # Tab 2: Seasonal Crop Granary
 var granary_season_lbl: Label
 var granary_grid: GridContainer
+
+# Tab 3: Festival Calendar
+var fest_header_lbl: Label
+var fest_list_vb: VBoxContainer
 
 
 func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> void:
@@ -98,7 +110,7 @@ func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> voi
 	# --- TABS ---
 	var tab_row := HBoxContainer.new()
 	tab_row.add_theme_constant_override("separation", 8)
-	var tab_names := ["镇民名录与送礼", "镇民委托告示", "四季作物仓"]
+	var tab_names := ["镇民名录与送礼", "镇民委托告示", "四季作物仓", "节日日历"]
 	for idx in range(tab_names.size()):
 		var tbtn := Button.new()
 		tbtn.text = tab_names[idx]
@@ -123,7 +135,8 @@ func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> voi
 	var tab0 := _build_roster_tab()
 	var tab1 := _build_commissions_tab()
 	var tab2 := _build_granary_tab()
-	for tc in [tab0, tab1, tab2]:
+	var tab3 := _build_festivals_tab()
+	for tc in [tab0, tab1, tab2, tab3]:
 		tc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		body_holder.add_child(tc)
 		tab_containers.append(tc)
@@ -154,6 +167,7 @@ func _build_roster_tab() -> Control:
 	lscroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	lscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	lvb.add_child(lscroll)
+	roster_scroll = lscroll
 
 	roster_list_vb = VBoxContainer.new()
 	roster_list_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -234,6 +248,35 @@ func _build_roster_tab() -> Control:
 	detail_quote_lbl.add_theme_font_size_override("font_size", 12)
 	detail_quote_lbl.add_theme_color_override("font_color", Color(0.75, 0.92, 1.0))
 	rvb.add_child(detail_quote_lbl)
+
+	var family_pill := PanelContainer.new()
+	UITheme.style_panel(family_pill, "pill")
+	var fam_vb := VBoxContainer.new()
+	fam_vb.add_theme_constant_override("separation", 4)
+	var fam_hdr := Label.new()
+	fam_hdr.text = "家人与往事"
+	UITheme.style_title_label(fam_hdr, 13, Color(1.0, 0.88, 0.45), 1)
+	fam_vb.add_child(fam_hdr)
+
+	detail_family_stage_lbl = Label.new()
+	detail_family_stage_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	detail_family_stage_lbl.add_theme_font_size_override("font_size", 12)
+	detail_family_stage_lbl.add_theme_color_override("font_color", Color(0.92, 0.96, 0.82))
+	fam_vb.add_child(detail_family_stage_lbl)
+
+	detail_family_links_flow = HFlowContainer.new()
+	detail_family_links_flow.add_theme_constant_override("h_separation", 6)
+	detail_family_links_flow.add_theme_constant_override("v_separation", 4)
+	fam_vb.add_child(detail_family_links_flow)
+
+	detail_memories_lbl = Label.new()
+	detail_memories_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	detail_memories_lbl.add_theme_font_size_override("font_size", 11)
+	detail_memories_lbl.add_theme_color_override("font_color", Color(0.84, 0.88, 0.96))
+	fam_vb.add_child(detail_memories_lbl)
+
+	family_pill.add_child(fam_vb)
+	rvb.add_child(family_pill)
 
 	rvb.add_child(UITheme.make_divider())
 
@@ -324,7 +367,35 @@ func _build_granary_tab() -> Control:
 	return vb
 
 
+func _build_festivals_tab() -> Control:
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+
+	var hdr_pill := PanelContainer.new()
+	UITheme.style_panel(hdr_pill, "pill")
+	fest_header_lbl = Label.new()
+	fest_header_lbl.text = "四季节日日历"
+	fest_header_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	fest_header_lbl.add_theme_font_size_override("font_size", 13)
+	fest_header_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.56))
+	hdr_pill.add_child(fest_header_lbl)
+	vb.add_child(hdr_pill)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(scroll)
+
+	fest_list_vb = VBoxContainer.new()
+	fest_list_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fest_list_vb.add_theme_constant_override("separation", 8)
+	scroll.add_child(fest_list_vb)
+
+	return vb
+
+
 func _switch_tab(idx: int) -> void:
+	_fest_confirm_pending = false
 	active_tab = clampi(idx, 0, tab_containers.size() - 1)
 	for i in range(tab_containers.size()):
 		tab_containers[i].visible = (i == active_tab)
@@ -339,6 +410,7 @@ func is_open() -> bool:
 func open(tab_idx: int = 0, focus_villager: Node2D = null) -> void:
 	if focus_villager != null and is_instance_valid(focus_villager):
 		selected_villager_name = str(focus_villager.villager_name)
+		selected_resident_id = int(focus_villager.resident_id)
 	modal_root.visible = true
 	_switch_tab(tab_idx)
 
@@ -362,8 +434,10 @@ func refresh() -> void:
 		_refresh_roster_tab()
 	elif active_tab == 1:
 		_refresh_commissions_tab()
-	else:
+	elif active_tab == 2:
 		_refresh_granary_tab()
+	else:
+		_refresh_festivals_tab()
 
 
 func _get_selected_villager() -> Node2D:
@@ -373,46 +447,95 @@ func _get_selected_villager() -> Node2D:
 			valid_list.append(v)
 	if valid_list.is_empty():
 		return null
+	if selected_resident_id > 0:
+		for v in valid_list:
+			if int(v.resident_id) == selected_resident_id:
+				return v
 	for v in valid_list:
 		if str(v.villager_name) == selected_villager_name:
+			selected_resident_id = int(v.resident_id)
 			return v
+	selected_resident_id = int(valid_list[0].resident_id)
 	selected_villager_name = str(valid_list[0].villager_name)
 	return valid_list[0]
 
 
-func _refresh_roster_tab() -> void:
-	for child in roster_list_vb.get_children():
-		child.queue_free()
+func _format_roster_job_progress(v: Node2D) -> String:
+	var jtype: String = str(v.job_type)
+	if ProfessionRules.is_tracked_job(jtype):
+		var batches: int = int(v.job_xp.get(jtype, 0))
+		var minfo: Dictionary = ProfessionRules.get_mastery_info(batches)
+		if bool(minfo["is_max"]):
+			return "%s·大师(%d批)" % [ProfessionRules.get_job_display_name(jtype), batches]
+		return "%s·%s(%d批,差%d升)" % [ProfessionRules.get_job_display_name(jtype), str(minfo["title"]), batches, int(minfo["to_next"])]
+	var max_b: int = 0
+	for jk in ProfessionRules.TRACKED_JOBS:
+		max_b = maxi(max_b, int(v.job_xp.get(jk, 0)))
+	return "最高%d批" % max_b
 
+
+func _refresh_roster_tab() -> void:
+	var prev_scroll: int = roster_scroll.scroll_vertical if roster_scroll != null else 0
 	var sel_v := _get_selected_villager()
+
+	var current_villagers: Array[Node2D] = []
+	var current_ids: Array[int] = []
 	for v in controller.villagers:
 		if not is_instance_valid(v) or v.is_queued_for_deletion() or bool(v.is_dead):
 			continue
+		current_villagers.append(v)
+		current_ids.append(int(v.resident_id))
+
+	var need_rebuild: bool = (current_ids != _roster_id_order) or _roster_btn_map.is_empty()
+	if need_rebuild:
+		for child in roster_list_vb.get_children():
+			child.queue_free()
+		_roster_btn_map.clear()
+		_roster_id_order = current_ids.duplicate()
+		for v in current_villagers:
+			var rid: int = int(v.resident_id)
+			var vname_cap: String = str(v.villager_name)
+			var btn := Button.new()
+			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			btn.custom_minimum_size = Vector2(0, 62)
+			btn.focus_mode = Control.FOCUS_NONE
+			btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			btn.add_theme_font_size_override("font_size", 12)
+			btn.pressed.connect(func() -> void:
+				SfxManager.play_sfx("click", 0.04, -3.0)
+				selected_resident_id = rid
+				selected_villager_name = vname_cap
+				detail_quote_lbl.text = "挑选一份农产或手作好礼赠予「%s」，增进羁绊！" % vname_cap
+				_refresh_roster_tab()
+			)
+			roster_list_vb.add_child(btn)
+			_roster_btn_map[rid] = btn
+
+	for v in current_villagers:
+		var rid: int = int(v.resident_id)
+		var btn: Button = _roster_btn_map.get(rid, null)
+		if btn == null:
+			continue
 		var vname: String = str(v.villager_name)
 		var blv: int = v.get_bond_level()
-		var tr: Dictionary = GameData.get_trait_by_id(str(v.trait_id))
+		var tdef: Dictionary = ProfessionRules.get_talent_def(str(v.talent_id))
+		var tname: String = str(tdef.get("name", "无"))
+		var tjob: String = str(tdef.get("job_name", ""))
 		var is_sel: bool = (sel_v == v)
-
-		var btn := Button.new()
-		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(0, 52)
-		btn.focus_mode = Control.FOCUS_NONE
-		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		UITheme.style_button(btn, "card_selected" if is_sel else "card")
-		var jtitle: String = v.get_job_title()
-		btn.text = "[%s] %s · %s\n%s  (好感 %d/500)" % [jtitle, vname, str(tr["name"]), _make_hearts_str(blv), int(v.affinity)]
-		btn.add_theme_font_size_override("font_size", 13)
-		btn.pressed.connect(func() -> void:
-			SfxManager.play_sfx("click", 0.04, -3.0)
-			selected_villager_name = vname
-			detail_quote_lbl.text = "挑选一份农产或手作好礼赠予「%s」，增进羁绊！" % vname
-			_refresh_roster_tab()
-		)
-		roster_list_vb.add_child(btn)
+		var jtitle: String = "孩童" if v.is_child() else v.get_job_title()
+		var prog_txt: String = _format_roster_job_progress(v)
+		btn.text = "#%d [%s] %s · 天赋:%s(%s)\n%s · %s (好感 %d/500)" % [rid, jtitle, vname, tname, tjob, prog_txt, _make_hearts_str(blv), int(v.affinity)]
+
+	if need_rebuild and roster_scroll != null:
+		roster_scroll.set_deferred("scroll_vertical", prev_scroll)
 
 	# Clear & rebuild right detail pane
 	for child in gift_grid.get_children():
 		child.queue_free()
+	if detail_family_links_flow != null:
+		for child in detail_family_links_flow.get_children():
+			child.queue_free()
 
 	if sel_v == null:
 		detail_name_lbl.text = "暂无在籍镇民"
@@ -420,14 +543,29 @@ func _refresh_roster_tab() -> void:
 		detail_bond_lbl.text = ""
 		detail_perk_lbl.text = ""
 		detail_pref_lbl.text = ""
+		if detail_family_stage_lbl != null:
+			detail_family_stage_lbl.text = ""
+		if detail_memories_lbl != null:
+			detail_memories_lbl.text = ""
 		return
+
+	_refresh_family_detail_box(sel_v)
 
 	var tr: Dictionary = GameData.get_trait_by_id(str(sel_v.trait_id))
 	var blv: int = sel_v.get_bond_level()
 	var btitle: String = GameData.BOND_TITLES[clampi(blv, 0, GameData.BOND_TITLES.size() - 1)]
 	var jtitle_sel: String = sel_v.get_job_title()
-	detail_name_lbl.text = "[%s] %s · %s" % [jtitle_sel, str(sel_v.villager_name), str(tr["name"])]
-	detail_trait_lbl.text = str(tr["desc"])
+	var tdef_sel: Dictionary = ProfessionRules.get_talent_def(str(sel_v.talent_id))
+	var tname_sel: String = str(tdef_sel.get("name", "无"))
+	var tjob_sel: String = str(tdef_sel.get("job_name", ""))
+	detail_name_lbl.text = "#%d [%s] %s · %s" % [int(sel_v.resident_id), jtitle_sel, str(sel_v.villager_name), str(tr["name"])]
+	var xp_parts: Array[String] = []
+	for jk in ProfessionRules.TRACKED_JOBS:
+		var jb: int = int(sel_v.job_xp.get(jk, 0))
+		var jmi: Dictionary = ProfessionRules.get_mastery_info(jb)
+		var next_txt: String = "大师" if bool(jmi["is_max"]) else "%s(%d批,距升级%d)" % [str(jmi["title"]), jb, int(jmi["to_next"])]
+		xp_parts.append("%s:%s" % [ProfessionRules.get_job_display_name(jk), next_txt])
+	detail_trait_lbl.text = "性格：%s\n天赋：%s（适合%s +15%%） · 熟练：%s" % [str(tr["desc"]), tname_sel, tjob_sel, " | ".join(xp_parts)]
 	detail_bond_lbl.text = "好感度：%d / 500 · %s  %s" % [int(sel_v.affinity), btitle, _make_hearts_str(blv)]
 	detail_bond_bar.value = float(sel_v.affinity)
 	detail_limit_lbl.text = "今日送礼：%d/2" % int(sel_v.gifts_today)
@@ -479,6 +617,86 @@ func _refresh_roster_tab() -> void:
 				_refresh_roster_tab()
 		)
 		gift_grid.add_child(gbtn)
+
+
+func _refresh_family_detail_box(sel_v: Node2D) -> void:
+	if detail_family_stage_lbl == null or detail_family_links_flow == null or detail_memories_lbl == null:
+		return
+	var rid: int = int(sel_v.resident_id)
+	var fam: Dictionary = controller.family_state if controller.family_state is Dictionary else {}
+	var cur_day: int = int(controller.total_days_survived)
+	if sel_v.is_child():
+		var left_days: int = maxi(1, Households.CHILD_ADULT_DAYS - (cur_day - int(sel_v.birth_day)))
+		detail_family_stage_lbl.text = "阶段：孩童（约 %d 天后成年，当前不参与劳作）" % left_days
+	else:
+		var grief_until_d: int = int((fam.get("grief_until", {}) as Dictionary).get(str(rid), 0))
+		if grief_until_d >= cur_day:
+			detail_family_stage_lbl.text = "阶段：成年 · 悼念亡故伴侣中（娱乐 -5）"
+		else:
+			detail_family_stage_lbl.text = "阶段：成年"
+
+	var live_map: Dictionary = {}
+	for v in controller.villagers:
+		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead):
+			live_map[int(v.resident_id)] = v
+	var names_map: Dictionary = fam.get("names", {})
+
+	var link_specs: Array[Dictionary] = []
+	var partner_rid: int = Households.get_partner_rid(fam, rid)
+	if partner_rid > 0:
+		link_specs.append({"role": "伴侣", "rid": partner_rid})
+	for p_v in (fam.get("parents", {}) as Dictionary).get(str(rid), []):
+		var prid: int = int(p_v)
+		if prid > 0:
+			link_specs.append({"role": "父母", "rid": prid})
+	for c_v in (fam.get("children", {}) as Dictionary).get(str(rid), []):
+		var crid: int = int(c_v)
+		if crid > 0:
+			link_specs.append({"role": "子女", "rid": crid})
+
+	if link_specs.is_empty():
+		var none_lbl := Label.new()
+		none_lbl.text = "家人：暂无亲属或伴侣"
+		none_lbl.add_theme_font_size_override("font_size", 11)
+		none_lbl.add_theme_color_override("font_color", Color(0.76, 0.78, 0.84))
+		detail_family_links_flow.add_child(none_lbl)
+	else:
+		for spec in link_specs:
+			var trid: int = int(spec["rid"])
+			var role: String = str(spec["role"])
+			var target_v: Node2D = live_map.get(trid, null)
+			if target_v != null:
+				var jbtn := Button.new()
+				jbtn.text = "%s: #%d %s" % [role, trid, str(target_v.villager_name)]
+				jbtn.focus_mode = Control.FOCUS_NONE
+				jbtn.add_theme_font_size_override("font_size", 11)
+				UITheme.style_button(jbtn, "compact")
+				var cap_rid: int = trid
+				var cap_name: String = str(target_v.villager_name)
+				jbtn.pressed.connect(func() -> void:
+					SfxManager.play_sfx("click", 0.04, -3.0)
+					selected_resident_id = cap_rid
+					selected_villager_name = cap_name
+					_refresh_roster_tab()
+				)
+				detail_family_links_flow.add_child(jbtn)
+			else:
+				var old_name: String = str(names_map.get(str(trid), "#%d" % trid))
+				var dead_lbl := Label.new()
+				dead_lbl.text = "%s: %s（已故/离开）" % [role, old_name]
+				dead_lbl.add_theme_font_size_override("font_size", 11)
+				dead_lbl.add_theme_color_override("font_color", Color(0.72, 0.72, 0.76))
+				detail_family_links_flow.add_child(dead_lbl)
+
+	var raw_mems: Array = (fam.get("memories", {}) as Dictionary).get(str(rid), [])
+	if raw_mems.is_empty():
+		detail_memories_lbl.text = "往事：暂无重要记录"
+	else:
+		var lines: PackedStringArray = []
+		for item in raw_mems:
+			if item is Dictionary:
+				lines.append("• " + Households.format_memory_line(fam, item))
+		detail_memories_lbl.text = "往事（最多记 %d 条）：\n%s" % [Households.MEMORY_CAP, "\n".join(lines)]
 
 
 func _refresh_commissions_tab() -> void:
@@ -622,3 +840,151 @@ func _refresh_granary_tab() -> void:
 		cvb.add_child(sell_btn)
 
 		granary_grid.add_child(card)
+
+
+func _refresh_festivals_tab() -> void:
+	if fest_list_vb == null:
+		return
+	for child in fest_list_vb.get_children():
+		child.queue_free()
+
+	var info: Dictionary = controller.get_festival_calendar_snapshot()
+	var cur_season: int = int(info.get("season_index", 0))
+	var cur_day: int = int(info.get("day_in_season", 1))
+	var cur_year: int = int(info.get("year", 1))
+	var fstate: Dictionary = info.get("state", {})
+	var prepared: bool = bool(fstate.get("prepared", false))
+	var result_str: String = str(fstate.get("result", ""))
+
+	fest_header_lbl.text = "当前：第 %d 年 · %s D%d（每季第 3 天举办，第 1-2 天可自愿提前交齐整份筹备物资；交完锁定且不能撤回，未筹备亦无惩罚）" % [
+		cur_year, str(GameData.SEASONS[cur_season]["name"]), cur_day
+	]
+
+	for s_idx in range(Festivals.CATALOG.size()):
+		var fdef: Dictionary = Festivals.CATALOG[s_idx]
+		var is_cur: bool = (s_idx == cur_season)
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UITheme.style_panel(card, "card" if is_cur else "card_inner")
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 12)
+		card.add_child(hb)
+
+		var vb_left := VBoxContainer.new()
+		vb_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vb_left.add_theme_constant_override("separation", 3)
+		hb.add_child(vb_left)
+
+		var tag_txt: String = "【本季当前】" if is_cur else "（未到/下一轮）"
+		var title_lbl := Label.new()
+		title_lbl.text = "%s季 · %s %s" % [str(fdef["season_name"]), str(fdef["name"]), tag_txt]
+		UITheme.style_title_label(title_lbl, 15, Color(1.0, 0.92, 0.48) if is_cur else Color(0.84, 0.82, 0.78), 2)
+		vb_left.add_child(title_lbl)
+
+		var cost: Dictionary = fdef.get("cost", {})
+		var cost_parts: Array[String] = []
+		for rk in cost.keys():
+			var need: int = int(cost[rk])
+			var have: int = int(controller.resources.get(str(rk), 0))
+			cost_parts.append("%s %d（库存 %d）" % [GameData.get_resource_name(str(rk)), need, have])
+		var meta_lbl := Label.new()
+		meta_lbl.text = "筹备需：%s   |   第 3 天收益：%s   |   布置：%s" % ["、".join(cost_parts), str(fdef["reward_text"]), str(fdef["deco_name"])]
+		meta_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		meta_lbl.add_theme_font_size_override("font_size", 12)
+		meta_lbl.add_theme_color_override("font_color", Color(0.76, 0.94, 0.78))
+		vb_left.add_child(meta_lbl)
+
+		var desc_lbl := Label.new()
+		desc_lbl.text = str(fdef["desc"])
+		desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc_lbl.add_theme_font_size_override("font_size", 11)
+		desc_lbl.add_theme_color_override("font_color", Color(0.86, 0.84, 0.78))
+		vb_left.add_child(desc_lbl)
+
+		var vb_right := VBoxContainer.new()
+		vb_right.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb_right.add_theme_constant_override("separation", 4)
+		hb.add_child(vb_right)
+
+		var status_lbl := Label.new()
+		status_lbl.add_theme_font_size_override("font_size", 12)
+		if is_cur:
+			if result_str == "rewarded":
+				status_lbl.text = "结果：庆典圆满，已领收益"
+				status_lbl.add_theme_color_override("font_color", Color(0.55, 0.98, 0.68))
+			elif result_str == "skipped":
+				status_lbl.text = "结果：未筹备，照常平淡过节"
+				status_lbl.add_theme_color_override("font_color", Color(0.78, 0.80, 0.85))
+			elif result_str == "missed":
+				status_lbl.text = "结果：本季节日已过（不追扣）"
+				status_lbl.add_theme_color_override("font_color", Color(0.72, 0.72, 0.76))
+			elif prepared:
+				status_lbl.text = "状态：已筹备（锁定，待第 3 天庆典）"
+				status_lbl.add_theme_color_override("font_color", Color(0.56, 0.95, 0.72))
+			elif cur_day <= Festivals.PREP_LAST_DAY:
+				status_lbl.text = "状态：第 %d 天预告（提交后不能撤回）" % cur_day
+				status_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+			elif cur_day == Festivals.CELEBRATION_DAY:
+				status_lbl.text = "状态：今日正举办庆典"
+				status_lbl.add_theme_color_override("font_color", Color(0.95, 0.85, 0.45))
+			else:
+				status_lbl.text = "状态：筹备窗已过"
+				status_lbl.add_theme_color_override("font_color", Color(0.75, 0.75, 0.78))
+		else:
+			status_lbl.text = "非本季（第 1-2 天开启）"
+			status_lbl.add_theme_color_override("font_color", Color(0.68, 0.68, 0.72))
+		vb_right.add_child(status_lbl)
+
+		if is_cur:
+			var chk: Dictionary = Festivals.get_prep_check(cur_season, cur_day, fstate, controller.resources)
+			var can_prep: bool = bool(chk["ok"])
+			if _fest_confirm_pending and can_prep:
+				var warn_lbl := Label.new()
+				warn_lbl.text = "确定交付？提交后不能撤回"
+				warn_lbl.add_theme_font_size_override("font_size", 11)
+				warn_lbl.add_theme_color_override("font_color", Color(1.0, 0.72, 0.36))
+				vb_right.add_child(warn_lbl)
+
+				var c_row := HBoxContainer.new()
+				c_row.add_theme_constant_override("separation", 6)
+				var ok_btn := Button.new()
+				ok_btn.text = "确认交付（不可撤回）"
+				ok_btn.focus_mode = Control.FOCUS_NONE
+				UITheme.style_button(ok_btn, "primary")
+				ok_btn.pressed.connect(func() -> void:
+					_fest_confirm_pending = false
+					controller.prepare_current_festival()
+					refresh()
+				)
+				c_row.add_child(ok_btn)
+
+				var cancel_btn := Button.new()
+				cancel_btn.text = "取消"
+				cancel_btn.focus_mode = Control.FOCUS_NONE
+				UITheme.style_button(cancel_btn, "compact")
+				cancel_btn.pressed.connect(func() -> void:
+					_fest_confirm_pending = false
+					refresh()
+				)
+				c_row.add_child(cancel_btn)
+				vb_right.add_child(c_row)
+			else:
+				var prep_btn := Button.new()
+				prep_btn.focus_mode = Control.FOCUS_NONE
+				prep_btn.disabled = not can_prep
+				if prepared:
+					prep_btn.text = "已筹备"
+				elif cur_day > Festivals.PREP_LAST_DAY:
+					prep_btn.text = "已过期"
+				elif not can_prep:
+					prep_btn.text = str(chk["reason"])
+				else:
+					prep_btn.text = "交付筹备物资"
+				UITheme.style_button(prep_btn, "primary" if can_prep else "secondary")
+				prep_btn.pressed.connect(func() -> void:
+					_fest_confirm_pending = true
+					refresh()
+				)
+				vb_right.add_child(prep_btn)
+
+		fest_list_vb.add_child(card)

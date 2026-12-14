@@ -3,6 +3,18 @@ extends RefCounted
 
 var controller: Node
 var modal_root: ColorRect
+var active_tab: int = 0
+var _resolving: bool = false
+var _pending_switch_route: String = ""
+
+var tab_buttons: Array[Button] = []
+var tab_containers: Array[Control] = []
+
+var policy_summary_lbl: Label
+var policy_confirm_panel: PanelContainer
+var policy_confirm_lbl: Label
+var policy_columns_hb: HBoxContainer
+var policy_feedback_lbl: Label
 
 var current_rank_title_lbl: Label
 var current_rank_desc_lbl: Label
@@ -88,12 +100,40 @@ func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> voi
 	vb.add_child(hdr)
 	vb.add_child(UITheme.make_divider())
 
+	var tab_row := HBoxContainer.new()
+	tab_row.add_theme_constant_override("separation", 8)
+	var tab_names := ["领地爵位", "城镇方向"]
+	for idx in range(tab_names.size()):
+		var tbtn := Button.new()
+		tbtn.text = tab_names[idx]
+		tbtn.focus_mode = Control.FOCUS_NONE
+		UITheme.style_button(tbtn, "tab_active" if idx == 0 else "tab_inactive")
+		var ti := idx
+		tbtn.pressed.connect(func() -> void:
+			SfxManager.play_sfx("click", 0.04, -3.0)
+			switch_tab(ti)
+		)
+		tab_row.add_child(tbtn)
+		tab_buttons.append(tbtn)
+	vb.add_child(tab_row)
+
+	var stack := Control.new()
+	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(stack)
+
 	# --- BODY (2 Columns) ---
 	var body := HBoxContainer.new()
-	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	body.add_theme_constant_override("separation", 12)
-	vb.add_child(body)
+	stack.add_child(body)
+	tab_containers.append(body)
+
+	var policy_tab := _build_policy_tab()
+	policy_tab.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	policy_tab.visible = false
+	stack.add_child(policy_tab)
+	tab_containers.append(policy_tab)
 
 	# Left Column: Current Rank + Promotion Progress
 	var left_vb := VBoxContainer.new()
@@ -247,14 +287,27 @@ func is_open() -> bool:
 	return modal_root != null and modal_root.visible
 
 
-func open() -> void:
+func open(tab_idx: int = 0) -> void:
 	if modal_root == null:
 		return
+	_pending_switch_route = ""
+	if policy_feedback_lbl != null:
+		policy_feedback_lbl.text = ""
 	modal_root.visible = true
+	switch_tab(tab_idx)
+
+
+func switch_tab(idx: int) -> void:
+	_pending_switch_route = ""
+	active_tab = clampi(idx, 0, tab_containers.size() - 1)
+	for i in range(tab_containers.size()):
+		tab_containers[i].visible = (i == active_tab)
+		UITheme.style_button(tab_buttons[i], "tab_active" if i == active_tab else "tab_inactive")
 	refresh()
 
 
 func close() -> void:
+	_pending_switch_route = ""
 	if modal_root != null:
 		modal_root.visible = false
 
@@ -402,3 +455,225 @@ func refresh() -> void:
 		rvb.add_child(rperk)
 
 		ladder_vb.add_child(row_p)
+
+	if active_tab == 1:
+		_refresh_policy_tab()
+
+
+func _build_policy_tab() -> Control:
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+
+	var top_pill := PanelContainer.new()
+	UITheme.style_panel(top_pill, "pill")
+	policy_summary_lbl = Label.new()
+	policy_summary_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	policy_summary_lbl.add_theme_font_size_override("font_size", 13)
+	policy_summary_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.56))
+	top_pill.add_child(policy_summary_lbl)
+	vb.add_child(top_pill)
+
+	policy_confirm_panel = PanelContainer.new()
+	policy_confirm_panel.visible = false
+	UITheme.style_panel(policy_confirm_panel, "card_inner")
+	var chb := HBoxContainer.new()
+	chb.add_theme_constant_override("separation", 10)
+	policy_confirm_lbl = Label.new()
+	policy_confirm_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	policy_confirm_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	policy_confirm_lbl.add_theme_font_size_override("font_size", 12)
+	policy_confirm_lbl.add_theme_color_override("font_color", Color(1.0, 0.80, 0.42))
+	chb.add_child(policy_confirm_lbl)
+
+	var c_ok := Button.new()
+	c_ok.text = "确认切线"
+	c_ok.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(c_ok, "primary")
+	c_ok.pressed.connect(func() -> void:
+		if _resolving or _pending_switch_route.is_empty():
+			return
+		_resolving = true
+		var rid := _pending_switch_route
+		_pending_switch_route = ""
+		var res: Dictionary = controller.choose_town_policy(rid)
+		_resolving = false
+		_show_policy_feedback(res)
+		refresh()
+	)
+	chb.add_child(c_ok)
+
+	var c_cancel := Button.new()
+	c_cancel.text = "取消"
+	c_cancel.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(c_cancel, "compact")
+	c_cancel.pressed.connect(func() -> void:
+		_pending_switch_route = ""
+		refresh()
+	)
+	chb.add_child(c_cancel)
+	policy_confirm_panel.add_child(chb)
+	vb.add_child(policy_confirm_panel)
+
+	policy_columns_hb = HBoxContainer.new()
+	policy_columns_hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	policy_columns_hb.add_theme_constant_override("separation", 10)
+	vb.add_child(policy_columns_hb)
+
+	policy_feedback_lbl = Label.new()
+	policy_feedback_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	policy_feedback_lbl.add_theme_font_size_override("font_size", 12)
+	vb.add_child(policy_feedback_lbl)
+	return vb
+
+
+func _refresh_policy_tab() -> void:
+	if policy_columns_hb == null or controller == null:
+		return
+	for child in policy_columns_hb.get_children():
+		child.queue_free()
+
+	var pstate: Dictionary = controller.policy_state
+	var cur_route: String = str(pstate.get("route_id", ""))
+	var rank_idx: int = int(controller.noble_rank_index)
+	var cur_day: int = int(controller.total_days_survived)
+	var cur_gold: int = int(controller.resources.get("gold", 0))
+
+	if rank_idx < TownPolicy.REQUIRED_NOBLE_RANK:
+		policy_summary_lbl.text = "城镇方向：需先晋升【边境骑士】(爵位下标 ≥ 1) 后可选定一条专精路线，解锁专属永久工程。"
+	elif cur_route.is_empty():
+		policy_summary_lbl.text = "城镇方向：尚未定策（首次选择免费；选定后需满 10 天且耗 40 金币才可改选，当前不强制选择）。"
+	else:
+		var rname: String = str((TownPolicy.ROUTES[cur_route] as Dictionary)["name"])
+		var last_sw: int = int(pstate.get("last_switch_day", pstate.get("chosen_day", 0)))
+		var rem: int = maxi(0, TownPolicy.SWITCH_COOLDOWN_DAYS - maxi(0, cur_day - last_sw))
+		var cd_str: String = "距可改选还剩 %d 天" % rem if rem > 0 else "已满 10 天，可花 40 金币改选其他路线"
+		policy_summary_lbl.text = "当前路线：【%s】  |  %s  |  已切走路线不丢失已完成科研，已建工程切回即恢复" % [rname, cd_str]
+
+	policy_confirm_panel.visible = (not _pending_switch_route.is_empty())
+	if policy_confirm_panel.visible and TownPolicy.is_valid_route(_pending_switch_route):
+		var tname: String = str((TownPolicy.ROUTES[_pending_switch_route] as Dictionary)["name"])
+		var cur_txt: String = "原路线【%s】加成将暂歇" % str((TownPolicy.ROUTES[cur_route] as Dictionary)["short"]) if not cur_route.is_empty() else "首次定策免费"
+		var cost_txt: String = "消耗 40 金币并进入 10 天改选冷却" if not cur_route.is_empty() else "选定后进入 10 天冷却"
+		policy_confirm_lbl.text = "确认选定【%s】？%s；%s。" % [tname, cur_txt, cost_txt]
+
+	for rid in TownPolicy.ROUTE_ORDER:
+		var rdef: Dictionary = TownPolicy.ROUTES[rid]
+		var is_active: bool = (rid == cur_route)
+		var has_proj: bool = TownPolicy.has_project_for_route(pstate, rid)
+
+		var col := PanelContainer.new()
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UITheme.style_panel(col, "card" if is_active else "card_inner")
+		var cvb := VBoxContainer.new()
+		cvb.add_theme_constant_override("separation", 6)
+		col.add_child(cvb)
+
+		var tag_txt: String = "【当前路线】" if is_active else ("【暂歇 · 已建工程】" if has_proj else "【候选】")
+		var hdr_lbl := Label.new()
+		hdr_lbl.text = "%s\n%s" % [str(rdef["name"]), tag_txt]
+		UITheme.style_title_label(hdr_lbl, 15, Color(0.56, 0.96, 0.72) if is_active else Color(1.0, 0.90, 0.50), 2)
+		cvb.add_child(hdr_lbl)
+
+		var desc_lbl := Label.new()
+		desc_lbl.text = str(rdef["desc"])
+		desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc_lbl.add_theme_font_size_override("font_size", 11)
+		desc_lbl.add_theme_color_override("font_color", Color(0.88, 0.86, 0.80))
+		cvb.add_child(desc_lbl)
+
+		var mult_lbl := Label.new()
+		var eff_mult: float = TownPolicy.get_route_multiplier(pstate, rid)
+		mult_lbl.text = "基础：%s\n专属工程：%s\n当前倍率：×%.2f" % [str(rdef["base_text"]), str(rdef["project_text"]), eff_mult]
+		mult_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		mult_lbl.add_theme_font_size_override("font_size", 12)
+		mult_lbl.add_theme_color_override("font_color", Color(0.76, 0.94, 0.98) if is_active else Color(0.74, 0.76, 0.80))
+		cvb.add_child(mult_lbl)
+
+		var rchk: Dictionary = TownPolicy.can_choose_route(pstate, rid, rank_idx, cur_day, cur_gold)
+		var sw_btn := Button.new()
+		sw_btn.focus_mode = Control.FOCUS_NONE
+		var can_sw: bool = bool(rchk["ok"])
+		sw_btn.disabled = not can_sw
+		if is_active:
+			sw_btn.text = "正在执行"
+		elif cur_route.is_empty():
+			sw_btn.text = "免费选定" if can_sw else str(rchk["reason"])
+		elif can_sw:
+			sw_btn.text = "改选 (-40 金)"
+		else:
+			sw_btn.text = str(rchk["reason"])
+		UITheme.style_button(sw_btn, "primary" if can_sw else "secondary")
+		var cap_rid := rid
+		sw_btn.pressed.connect(func() -> void:
+			_pending_switch_route = cap_rid
+			refresh()
+		)
+		cvb.add_child(sw_btn)
+
+		cvb.add_child(UITheme.make_divider())
+
+		# Permanent exclusive project sub-card (with artwork & build guard)
+		var p_hb := HBoxContainer.new()
+		p_hb.add_theme_constant_override("separation", 8)
+		var p_tex := TextureRect.new()
+		p_tex.texture = load(str(rdef["project_art"]))
+		p_tex.custom_minimum_size = Vector2(44, 44)
+		p_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		p_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		p_tex.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		p_hb.add_child(p_tex)
+
+		var p_vb := VBoxContainer.new()
+		p_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var p_name := Label.new()
+		var p_state_txt: String = "已建成" + ("（生效）" if has_proj and is_active else ("（暂歇）" if has_proj else ""))
+		p_name.text = "工程：%s · %s" % [str(rdef["project_name"]), p_state_txt if has_proj else "未建"]
+		p_name.add_theme_font_size_override("font_size", 12)
+		p_name.add_theme_color_override("font_color", Color(0.56, 0.96, 0.72) if (has_proj and is_active) else Color(0.95, 0.88, 0.62))
+		p_vb.add_child(p_name)
+		var p_desc := Label.new()
+		p_desc.text = str(rdef["project_desc"])
+		p_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		p_desc.add_theme_font_size_override("font_size", 10)
+		p_desc.add_theme_color_override("font_color", Color(0.80, 0.78, 0.72))
+		p_vb.add_child(p_desc)
+		p_hb.add_child(p_vb)
+		cvb.add_child(p_hb)
+
+		var pchk: Dictionary = TownPolicy.can_build_project(pstate, rid, controller.resources)
+		var p_btn := Button.new()
+		p_btn.focus_mode = Control.FOCUS_NONE
+		var can_p: bool = bool(pchk["ok"])
+		p_btn.disabled = not can_p
+		if has_proj:
+			p_btn.text = "永久工程已建成" + (" (暂歇)" if not is_active else "")
+		elif can_p:
+			p_btn.text = "兴建工程 (30木 20石 1蓝图)"
+		else:
+			p_btn.text = str(pchk["reason"])
+		UITheme.style_button(p_btn, "gold" if can_p else "compact")
+		p_btn.pressed.connect(func() -> void:
+			if _resolving:
+				return
+			_resolving = true
+			var bres: Dictionary = controller.build_policy_project(cap_rid)
+			_resolving = false
+			_show_policy_feedback(bres)
+			refresh()
+		)
+		cvb.add_child(p_btn)
+
+		policy_columns_hb.add_child(col)
+
+
+func _show_policy_feedback(res: Dictionary) -> void:
+	if policy_feedback_lbl == null:
+		return
+	if bool(res.get("ok", false)):
+		SfxManager.play_sfx("celebrate", 0.05, -2.0)
+		policy_feedback_lbl.text = str(res.get("message", "已更新城镇方向"))
+		policy_feedback_lbl.add_theme_color_override("font_color", Color(0.55, 0.96, 0.68))
+	else:
+		SfxManager.play_sfx("click", 0.04, -3.0)
+		policy_feedback_lbl.text = str(res.get("reason", "操作未执行"))
+		policy_feedback_lbl.add_theme_color_override("font_color", Color(1.0, 0.48, 0.42))

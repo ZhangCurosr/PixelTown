@@ -51,6 +51,7 @@ const CATEGORIES: Array[Dictionary] = [
 	{"id": "industry", "name": "加工"},
 	{"id": "town", "name": "民生"},
 	{"id": "defense", "name": "防御"},
+	{"id": "surface", "name": "地表"},
 ]
 
 const BUILDINGS: Dictionary = {
