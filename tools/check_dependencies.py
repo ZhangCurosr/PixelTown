@@ -1,111 +1,601 @@
 #!/usr/bin/env python3
-"""python tools/check_dependencies.py [game]
+"""python tools/check_dependencies.py [game] [--graph [OUT.json]]
 
-Python 3.11+, gdtoolkit==4.8.0. Read Godot scripts, scenes and project metadata.
-Check static references and report dynamic gaps. No game writes or runtime tracing.
+Environment: Python 3.11+, gdtoolkit==4.8.0.
+Does: Read Godot scripts, scenes, resources and project.godot; export a deterministic
+dependency graph and check static architecture boundaries without executing Godot.
+Does not: Write to game/ or player saves, or trace runtime signal/dictionary mutations.
+Reads: <game>/project.godot, *.gd, *.tscn, *.tres.
+Writes: Optional JSON graph file when --graph <path> is given.
 """
+import argparse
+import json
 import re
 import sys
-from pathlib import Path
+from collections import deque
 from graphlib import CycleError, TopologicalSorter
+from pathlib import Path
 
 from gdtoolkit.parser import parser
 from lark import Token
 
-SOURCE = {'.gd', '.tscn', '.tres'}
+CODE_SUFFIXES = {'.gd', '.tscn', '.tres'}
+ASSET_SUFFIXES = {'.png', '.jpg', '.jpeg', '.webp', '.ogg', '.wav', '.mp3', '.ttf', '.otf', '.svg'}
+ALL_TARGETS = CODE_SUFFIXES | ASSET_SUFFIXES
 TEST = ('tests/', 'perf/')
 LEGACY = 'scripts/controller/'
 
+OMITTED_SYNTAX = [
+    'Variable-built resource paths passed to load()/ResourceLoader.load()/ResourceLoader.exists()',
+    'String-based Object.call()/call_deferred()/connect() target resolution',
+    'Dynamic Dictionary/Variant method dispatch and runtime signal subscriptions',
+    'uid:// references without parsed .uid/.import reverse index',
+]
 
-def references(tree, symbols):
-    """Yield line numbers and script references, including unknown dynamic loads."""
+_RESOURCE_LOADER_CALLS = {'load', 'exists', 'has_cached'}
+_SCENE_CHANGE_CALLS = {'change_scene_to_file'}
+_FORWARD_CALLS = {'call', 'call_deferred', 'callv'}
+
+
+def module_of(rel_path: str | None) -> str | None:
+    """Map a game-relative path to its architectural module label."""
+    if not rel_path:
+        return None
+    if rel_path == 'project.godot':
+        return 'project'
+    parts = rel_path.split('/')
+    if parts[0] in ('core', 'modules') and len(parts) >= 2:
+        return f'{parts[0]}/{parts[1]}'
+    if parts[0] == 'scripts' and len(parts) >= 2 and parts[1] == 'controller':
+        return 'controller'
+    if len(parts) >= 2:
+        return parts[0]
+    return 'root'
+
+
+def _line_expr(lines: list[str] | None, line_no: int, fallback: str) -> str:
+    """Return the trimmed source line at 1-based line_no, or fallback."""
+    if lines and 1 <= line_no <= len(lines):
+        return lines[line_no - 1].strip()
+    return fallback
+
+
+def _extract_preloaded_aliases(tree) -> dict[str, str]:
+    """Collect local const Alias = preload('res://...') bindings in a script AST."""
+    aliases: dict[str, str] = {}
+    for node in tree.find_data('const_assigned'):
+        if len(node.children) < 2:
+            continue
+        name_tok = node.children[0]
+        expr_node = node.children[1]
+        for call in expr_node.find_data('standalone_call'):
+            args = call.children
+            if len(args) >= 2 and str(args[0]) == 'preload' and getattr(args[1], 'data', '') == 'string':
+                aliases[str(name_tok)] = str(args[1].children[0])[1:-1]
+                break
+    return aliases
+
+
+def _in_func_body(node, func_ranges: list[tuple[int, int]]) -> bool:
+    """Check whether line number falls inside any function body."""
+    line_no = getattr(node.meta, 'line', 0)
+    return any(start <= line_no <= end for start, end in func_ranges)
+
+
+def _func_line_ranges(tree) -> list[tuple[int, int]]:
+    """Compute (start_line, end_line) spans for all func_def nodes."""
+    ranges: list[tuple[int, int]] = []
+    for fn in tree.find_data('func_def'):
+        start = getattr(fn.meta, 'line', 0)
+        end = getattr(fn.meta, 'end_line', start)
+        if start:
+            ranges.append((start, end))
+    return ranges
+
+
+def references(tree, symbols, lines: list[str] | None = None):
+    """Yield edge records with line, expression, raw target and reference type."""
+    aliases = _extract_preloaded_aliases(tree)
+    func_ranges = _func_line_ranges(tree)
+
     for token in tree.scan_values(lambda t: isinstance(t, Token) and t.type in ('NAME', 'TYPE_HINT')):
-        if token in symbols:
-            yield token.line, symbols[token]
+        name = str(token)
+        if name in symbols:
+            expr = _line_expr(lines, token.line, name)
+            yield {'line': token.line, 'expr': expr, 'raw': symbols[name], 'ref_type': 'direct'}
+
     for node in tree.iter_subtrees():
         args = node.children
-        if node.data == 'extends_stmt' and getattr(args[0], 'data', '') == 'string':
-            yield node.meta.line, str(args[0].children[0])[1:-1]
-        if node.data != 'standalone_call' or args[0] not in ('load', 'preload'):
+        line_no = getattr(node.meta, 'line', 0)
+        if node.data == 'extends_stmt' and args:
+            first = args[0]
+            if getattr(first, 'data', '') == 'string':
+                raw = str(first.children[0])[1:-1]
+                yield {'line': line_no, 'expr': _line_expr(lines, line_no, f'extends "{raw}"'),
+                       'raw': raw, 'ref_type': 'direct'}
+        elif node.data == 'standalone_call' and len(args) >= 2 and str(args[0]) in ('load', 'preload'):
+            arg0 = str(args[0])
+            is_lit = getattr(args[1], 'data', '') == 'string'
+            raw = str(args[1].children[0])[1:-1] if is_lit else None
+            ref_type = 'direct' if is_lit else 'dynamic'
+            yield {'line': line_no, 'expr': _line_expr(lines, line_no, f'{arg0}(...)'),
+                   'raw': raw, 'ref_type': ref_type}
+        elif node.data == 'getattr_call' and args:
+            attr_node = args[0]
+            if getattr(attr_node, 'data', '') != 'getattr' or len(attr_node.children) < 3:
+                continue
+            recv = str(attr_node.children[0])
+            method = str(attr_node.children[-1])
+            expr = _line_expr(lines, line_no, f'{recv}.{method}(...)')
+            if recv == 'ResourceLoader' and method in _RESOURCE_LOADER_CALLS and len(args) >= 2:
+                is_lit = getattr(args[1], 'data', '') == 'string'
+                raw = str(args[1].children[0])[1:-1] if is_lit else None
+                yield {'line': line_no, 'expr': expr, 'raw': raw,
+                       'ref_type': 'direct' if is_lit else 'dynamic'}
+            elif method in _SCENE_CHANGE_CALLS and len(args) >= 2:
+                is_lit = getattr(args[1], 'data', '') == 'string'
+                raw = str(args[1].children[0])[1:-1] if is_lit else None
+                yield {'line': line_no, 'expr': expr, 'raw': raw,
+                       'ref_type': 'runtime_forward' if is_lit else 'dynamic'}
+            elif recv in aliases:
+                ref_type = 'runtime_forward' if _in_func_body(node, func_ranges) else 'direct'
+                yield {'line': line_no, 'expr': expr, 'raw': aliases[recv], 'ref_type': ref_type}
+            elif method in _FORWARD_CALLS:
+                yield {'line': line_no, 'expr': expr, 'raw': None, 'ref_type': 'runtime_forward', 'kind': 'callable'}
+        elif node.data == 'getattr' and len(args) >= 3:
+            recv = str(args[0])
+            member = str(args[-1])
+            if recv in aliases and getattr(node.children[1], 'value', '') == '.':
+                expr = _line_expr(lines, line_no, f'{recv}.{member}')
+                ref_type = 'runtime_forward' if _in_func_body(node, func_ranges) else 'direct'
+                yield {'line': line_no, 'expr': expr, 'raw': aliases[recv], 'ref_type': ref_type}
+
+
+def _resolve_target(root: Path, src: str, raw: str | None) -> tuple[str | None, str]:
+    """Resolve a raw res:// or relative path against root and classify target kind."""
+    if not raw:
+        return None, 'dynamic'
+    if raw.startswith('uid://'):
+        return None, 'uid'
+    suffix = Path(raw).suffix.lower()
+    if suffix not in ALL_TARGETS:
+        return None, 'other'
+    try:
+        path = root / raw[6:] if raw.startswith('res://') else root / Path(src).parent / raw
+        dst = path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return raw, 'external'
+    if suffix in CODE_SUFFIXES:
+        kind = 'script' if suffix == '.gd' else ('scene' if suffix == '.tscn' else 'resource')
+    else:
+        kind = 'asset'
+    return dst, kind
+
+
+def _parse_project_godot(text: str) -> tuple[str | None, dict[str, str], list[dict]]:
+    """Extract main_scene entry, autoloads and resource edges from project.godot."""
+    entry_point: str | None = None
+    autoloads: dict[str, str] = {}
+    rows: list[dict] = []
+    section = ''
+    for idx, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if stripped.startswith('[') and stripped.endswith(']'):
+            section = stripped[1:-1]
             continue
-        literal = getattr(args[1], 'data', '') == 'string'
-        yield node.meta.line, str(args[1].children[0])[1:-1] if literal else None
+        if not stripped or stripped.startswith(';'):
+            continue
+        m_main = re.match(r'^run/main_scene="([^"]+)"', stripped)
+        if section == 'application' and m_main:
+            entry_point = m_main.group(1)
+            rows.append({'line': idx, 'expr': stripped, 'raw': entry_point, 'ref_type': 'entry'})
+            continue
+        m_auto = re.match(r'^(\w+)="\*?(res://[^"]+\.gd)"', stripped)
+        if section == 'autoload' and m_auto:
+            autoloads[m_auto.group(1)] = m_auto.group(2)
+            rows.append({'line': idx, 'expr': stripped, 'raw': m_auto.group(2), 'ref_type': 'autoload'})
+            continue
+        for dst in re.findall(r'"\*?(res://[^"]+\.[a-zA-Z0-9]+)"', stripped):
+            rows.append({'line': idx, 'expr': stripped, 'raw': dst, 'ref_type': 'direct'})
+    return entry_point, autoloads, rows
 
 
-def violation(src, dst):
-    """Return the matching migration rule for a forbidden direct edge."""
-    if dst.startswith(TEST) and not src.startswith(TEST):
-        return 'DEP-08'
-    if src.startswith('core/') and dst.startswith('modules/'):
-        return 'DEP-02'
-    if src.startswith(('core/', 'modules/')):
-        if dst.startswith('presentation/') or dst.endswith('_modal.gd'):
-            return 'DEP-01'
-        if dst == 'pillowfort/storage.gd':
-            return 'DEP-05'
-    if src.startswith('modules/') and dst.startswith('modules/'):
-        if src.split('/')[1] != dst.split('/')[1] and not dst.endswith('_api.gd'):
-            return 'DEP-03'
-    if src.startswith((LEGACY, 'modules/', 'core/', 'content/')) and dst == 'scripts/game_controller.gd':
-        return 'DEP-07'
-    return ''
+def _make_edge(root: Path, src: str, row: dict, known_files: set[str]) -> dict:
+    """Build a complete edge dictionary with modules and target classification."""
+    raw = row.get('raw')
+    if row.get('kind') == 'callable':
+        dst, kind = None, 'callable'
+    else:
+        dst, kind = _resolve_target(root, src, raw)
+    if dst and kind in ('script', 'scene', 'resource', 'asset'):
+        exists = (dst in known_files) if kind in ('script', 'scene', 'resource') else (root / dst).is_file()
+        if not exists:
+            kind = 'missing'
+    return {
+        'source': src,
+        'line': int(row['line']),
+        'expression': row['expr'],
+        'target': dst,
+        'raw_target': raw,
+        'ref_type': row['ref_type'],
+        'target_kind': kind,
+        'source_module': module_of(src),
+        'target_module': module_of(dst) if dst else None,
+    }
 
 
-def collect(root):
-    """Read the project class registry, scenes and autoloads before checking edges."""
-    project = (root / 'project.godot').read_text(encoding='utf8')
-    symbols = dict(re.findall(r'(?m)^(\w+)="\*(res://[^"\n]+\.gd)"', project))
-    paths = {p.relative_to(root).as_posix(): p for p in root.rglob('*')
-             if p.suffix in SOURCE and '.godot' not in p.parts}
+def _scan_scene_or_resource(lines: list[str]) -> list[dict]:
+    """Extract [ext_resource] references from a .tscn or .tres file."""
+    rows: list[dict] = []
+    for idx, line in enumerate(lines, 1):
+        for target in re.findall(r'^\[ext_resource .*?path="([^"]+)"', line):
+            rows.append({'line': idx, 'expr': line.strip(), 'raw': target, 'ref_type': 'direct'})
+    return rows
+
+
+def collect(root: Path) -> dict:
+    """Read project metadata, scripts, scenes and resources into a deterministic graph."""
+    project_file = root / 'project.godot'
+    if not project_file.is_file():
+        raise ValueError(f'Missing project.godot in {root}')
+    entry_point, autoloads, project_rows = _parse_project_godot(project_file.read_text(encoding='utf8'))
+    symbols: dict[str, str] = dict(autoloads)
+
+    paths = {
+        p.relative_to(root).as_posix(): p
+        for p in sorted(root.rglob('*'))
+        if p.suffix.lower() in CODE_SUFFIXES and '.godot' not in p.parts
+    }
     if not any(name.endswith('.gd') for name in paths):
         raise ValueError('No GDScript inputs')
-    trees, refs = {}, {}
-    for name, path in paths.items():
+
+    trees = {}
+    lines_map: dict[str, list[str]] = {}
+    raw_refs: dict[str, list[dict]] = {}
+    global_classes: dict[str, str] = {}
+    parse_failures: list[dict[str, str]] = []
+
+    for name in sorted(paths):
+        path = paths[name]
         text = path.read_text(encoding='utf-8-sig')
-        if path.suffix != '.gd':
-            refs[name] = [(i, target) for i, line in enumerate(text.splitlines(), 1)
-                          for target in re.findall(r'^\[ext_resource .*?path="([^"]+)"', line)]
+        lines = text.splitlines()
+        lines_map[name] = lines
+        if path.suffix.lower() != '.gd':
+            raw_refs[name] = _scan_scene_or_resource(lines)
             continue
-        trees[name] = parser.parse(text, gather_metadata=True)
-        for node in trees[name].find_data('classname_stmt'):
+        try:
+            tree = parser.parse(text, gather_metadata=True)
+        except Exception as exc:  # noqa: BLE001 - report parse failure per file
+            parse_failures.append({'file': name, 'error': str(exc)})
+            raw_refs[name] = []
+            continue
+        trees[name] = tree
+        for node in tree.find_data('classname_stmt'):
             key = str(node.children[0])
             if key in symbols:
                 raise ValueError(f'Duplicate class or autoload: {key}')
             symbols[key] = 'res://' + name
-    refs.update({name: list(references(tree, symbols)) for name, tree in trees.items()})
-    refs['project.godot'] = [(i, dst) for i, line in enumerate(project.splitlines(), 1)
-                             for dst in re.findall(r'"\*?(res://[^"]+\.(?:gd|tscn|tres))"', line)]
-    return refs
+            global_classes[key] = name
+
+    for name, tree in sorted(trees.items()):
+        raw_refs[name] = list(references(tree, symbols, lines_map[name]))
+    raw_refs['project.godot'] = project_rows
+
+    known_files = set(paths.keys()) | {'project.godot'}
+    seen_keys: set[tuple] = set()
+    edges: list[dict] = []
+    for src in sorted(raw_refs):
+        for row in raw_refs[src]:
+            edge = _make_edge(root, src, row, known_files)
+            if edge['target'] == src:
+                continue
+            dedup_key = (edge['source'], edge['line'], edge['target'], edge['ref_type'], edge['expression'])
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+            edges.append(edge)
+
+    edges.sort(key=lambda e: (e['source'], e['line'], e['target'] or '', e['ref_type'], e['expression']))
+    return {
+        'scanned_files': sorted(known_files),
+        'parse_failures': parse_failures,
+        'entry_point': entry_point,
+        'autoloads': dict(sorted(autoloads.items())),
+        'global_classes': dict(sorted(global_classes.items())),
+        'omitted_syntax': list(OMITTED_SYNTAX),
+        'edges': edges,
+    }
 
 
-def check(root):
-    """Fail on new boundary violations, unresolved literal code paths or file cycles."""
-    refs = collect(root)
-    edges, errors, gaps = {}, [], []
-    for src, rows in refs.items():
-        for line, raw in rows:
-            if not raw or raw.startswith('uid://'):
-                gaps.append(f'{src}:{line}')
+_UI_SCRIPTS = {
+    'scripts/title_screen.gd',
+    'scripts/world_renderer.gd',
+    'scripts/world_overlay.gd',
+    'scripts/ui_theme.gd',
+    'scripts/sfx_manager.gd',
+    'scripts/controller/hud_build.gd',
+    'scripts/controller/hud_panels.gd',
+    'scripts/controller/hud_refresh.gd',
+    'scripts/controller/hud_status.gd',
+    'scripts/controller/dialogs.gd',
+    'scripts/controller/inspector.gd',
+}
+
+_STORAGE_TARGETS = {'pillowfort/storage.gd'}
+
+# Exact callsite edges inherited from the pre-migration monolith; cannot be swapped for new targets.
+LEGACY_EDGE_EXCEPTIONS = {
+    ('DEP-01', 'scripts/game_data.gd', 'scripts/ui_theme.gd'),
+    ('DEP-05', 'scripts/game_data.gd', 'pillowfort/storage.gd'),
+    ('DEP-05', 'scripts/controller/persistence.gd', 'pillowfort/storage.gd'),
+    ('DEP-05', 'scripts/controller/dialogs.gd', 'scenes/main.tscn'),
+    ('DEP-05', 'scripts/title_screen.gd', 'scenes/main.tscn'),
+}
+
+# Exact transitional edges allowed in the legacy controller<->scripts<->scenes<->governance bridge.
+LEGACY_MODULE_CYCLE_ALLOW = {
+    ('modules/governance/policy_api.gd', 'scripts/town_policy.gd'),
+}
+
+
+def _is_ui_file(path: str) -> bool:
+    """Return True if path belongs to the presentation/UI layer."""
+    return (
+        path.startswith(('presentation/', 'scenes/'))
+        or path.endswith('_modal.gd')
+        or path in _UI_SCRIPTS
+    )
+
+
+def _is_storage_file(path: str) -> bool:
+    """Return True if path is a storage/persistence backend."""
+    return path in _STORAGE_TARGETS or path.startswith('infrastructure/persistence/')
+
+
+def violation(src: str, dst: str) -> str:
+    """Return the matching migration rule for a forbidden direct edge."""
+    if dst.startswith(TEST) and not src.startswith(TEST):
+        return 'DEP-08'
+    if src.startswith('core/') and dst.startswith(('modules/', LEGACY, 'app/', 'intelligence/')):
+        return 'DEP-02'
+    if src.startswith(('core/', 'modules/', 'app/', 'intelligence/')):
+        if _is_ui_file(dst) or dst.startswith(LEGACY):
+            return 'DEP-01'
+    if src.startswith(('core/', 'modules/')) or _is_ui_file(src):
+        if _is_storage_file(dst):
+            return 'DEP-05'
+    if dst.startswith('modules/') and not src.startswith(TEST):
+        parts = dst.split('/')
+        if len(parts) >= 3:
+            dst_mod = parts[1]
+            same_mod = src.startswith(f'modules/{dst_mod}/')
+            is_public = dst.endswith('_api.gd') or parts[-1] == 'api.gd'
+            if not same_mod and not is_public:
+                return 'DEP-03'
+    if src.startswith((LEGACY, 'modules/', 'core/', 'content/', 'app/', 'intelligence/')) and dst == 'scripts/game_controller.gd':
+        return 'DEP-07'
+    return ''
+
+
+def _is_legacy_bridge_edge(src: str, dst: str) -> bool:
+    """Allow only the documented pre-migration facade/scene/content bridge in module-cycle checks."""
+    if (src, dst) in LEGACY_MODULE_CYCLE_ALLOW:
+        return True
+    if src == 'scripts/game_controller.gd' and dst.startswith(LEGACY):
+        return True
+    if src.startswith(LEGACY) and dst.startswith(('scripts/', 'scenes/')):
+        return True
+    if src.startswith('scenes/') and dst.startswith('scripts/'):
+        return True
+    return False
+
+
+def _record_indirect_hit(
+    path: list[str],
+    nxt: str,
+    step_line: int,
+    is_leg: bool,
+    hits: list[tuple[list[str], int]],
+    legacy_hits: list[str] | None,
+    rule: str,
+) -> None:
+    """Record either a real indirect violation or a legacy bridge hit."""
+    if not is_leg:
+        hits.append((path + [nxt], step_line))
+    elif legacy_hits is not None:
+        legacy_hits.append(f"{rule} {path[0]}:{step_line} -> {' -> '.join(path[1:] + [nxt])}")
+
+
+def _find_indirect_paths(
+    adj: dict[str, list[tuple[str, int, str]]],
+    start: str,
+    target_pred,
+    rule: str,
+    legacy_hits: list[str] | None = None,
+) -> list[tuple[list[str], int]]:
+    """BFS for direct/indirect violations, classifying legacy bridge paths separately."""
+    queue: deque[tuple[list[str], int, bool]] = deque([([start], 0, False)])
+    seen: set[tuple[str, bool]] = {(start, False)}
+    hits: list[tuple[list[str], int]] = []
+    while queue:
+        path, first_line, used_legacy = queue.popleft()
+        cur = path[-1]
+        for nxt, line, ref_type in adj.get(cur, []):
+            step_line = first_line or line
+            is_leg = used_legacy or _is_legacy_exception_edge(rule, cur, nxt)
+            if target_pred(nxt):
+                _record_indirect_hit(path, nxt, step_line, is_leg, hits, legacy_hits, rule)
                 continue
-            if Path(raw).suffix not in SOURCE:
+            if ref_type == 'runtime_forward' and cur != start:
                 continue
-            path = root / raw[6:] if raw.startswith('res://') else root / Path(src).parent / raw
-            dst = path.resolve().relative_to(root).as_posix()
-            if dst == src:
-                continue
-            rule = violation(src, dst) if dst in refs else 'missing'
-            if rule:
-                errors.append(f'{rule} {src}:{line} -> {dst}')
-            edges.setdefault((src, dst), line)
-    graph = TopologicalSorter()
-    for src, dst in edges:
-        graph.add(src, dst)
+            state = (nxt, is_leg)
+            if state not in seen:
+                seen.add(state)
+                queue.append((path + [nxt], step_line, is_leg))
+    return hits
+
+
+def _is_legacy_exception_edge(rule: str, cur: str, nxt: str) -> bool:
+    """Return True if (cur -> nxt) is an inherited pre-migration bridge edge."""
+    if (rule, cur, nxt) in LEGACY_EDGE_EXCEPTIONS:
+        return True
+    if cur == 'scripts/game_data.gd' and nxt in ('scripts/ui_theme.gd', 'pillowfort/storage.gd'):
+        return True
+    return cur == 'modules/governance/policy_api.gd' and nxt == 'scripts/town_policy.gd'
+
+
+def _collect_dep06_manual_checks(root: Path, files: list[str]) -> list[dict]:
+    """Identify UI files holding controller/scene state references for manual DEP-06 audit."""
+    checks: list[dict] = []
+    pattern = re.compile(r'\b(?:p_controller|controller|scene)\s*\.\s*[a-zA-Z_]\w*\s*=')
+    for rel in files:
+        if not rel.endswith('.gd') or not _is_ui_file(rel):
+            continue
+        for idx, line in enumerate((root / rel).read_text(encoding='utf-8-sig').splitlines(), 1):
+            stripped = line.strip()
+            if not stripped.startswith('#') and pattern.search(stripped):
+                checks.append({'file': rel, 'line': idx, 'expression': stripped})
+    return checks
+
+
+def _scan_source_violations(
+    src: str,
+    adj: dict[str, list[tuple[str, int, str]]],
+    errors: list[str],
+    legacy_hits: list[str],
+) -> None:
+    """Evaluate direct and indirect DEP rules for a single source file."""
+    for dst, line, _ in adj[src]:
+        rule = violation(src, dst)
+        if not rule:
+            continue
+        if (rule, src, dst) in LEGACY_EDGE_EXCEPTIONS:
+            legacy_hits.append(f'{rule} {src}:{line} -> {dst}')
+        else:
+            errors.append(f'{rule} {src}:{line} -> {dst}')
+
+    if src.startswith(('core/', 'modules/', 'app/', 'intelligence/')):
+        for p, line in _find_indirect_paths(
+            adj, src, lambda x: _is_ui_file(x) or x.startswith(LEGACY), 'DEP-01', legacy_hits
+        ):
+            if len(p) > 2:
+                errors.append(f"DEP-01 {p[0]}:{line} -> {' -> '.join(p[1:])}")
+        for p, line in _find_indirect_paths(adj, src, _is_storage_file, 'DEP-05', legacy_hits):
+            if len(p) > 2:
+                errors.append(f"DEP-05 {p[0]}:{line} -> {' -> '.join(p[1:])}")
+    elif _is_ui_file(src):
+        for p, line in _find_indirect_paths(adj, src, _is_storage_file, 'DEP-05', legacy_hits):
+            if len(p) > 2:
+                errors.append(f"DEP-05 {p[0]}:{line} -> {' -> '.join(p[1:])}")
+
+    if not src.startswith(TEST) and src != 'project.godot':
+        for p, line in _find_indirect_paths(adj, src, lambda x: x.startswith(TEST), 'DEP-08', legacy_hits):
+            if len(p) > 2:
+                errors.append(f"DEP-08 {p[0]}:{line} -> {' -> '.join(p[1:])}")
+
+
+def _collect_module_edges(graph: dict, legacy_hits: list[str]) -> dict[tuple[str, str], str]:
+    """Build non-test module-level edges and record legacy module-bridge entries."""
+    mod_edges: dict[tuple[str, str], str] = {}
+    for edge in graph['edges']:
+        src, dst = edge['source'], edge['target']
+        if not dst or edge['target_kind'] not in ('script', 'scene', 'resource'):
+            continue
+        if edge['ref_type'] == 'runtime_forward' or src.startswith(TEST) or src == 'project.godot':
+            continue
+        sm, tm = edge['source_module'], edge['target_module']
+        if not sm or not tm or sm == tm:
+            continue
+        if _is_legacy_bridge_edge(src, dst):
+            legacy_hits.append(f"DEP-04(module-bridge) {src}:{edge['line']} -> {dst}")
+        else:
+            mod_edges.setdefault((sm, tm), f"{src}:{edge['line']} -> {dst}")
+    return mod_edges
+
+
+def _check_indirect_and_cycles(
+    graph: dict,
+    edges_map: dict[tuple[str, str], int],
+    errors: list[str],
+    legacy_hits: list[str],
+) -> None:
+    """Check DEP-01/02/03/05/07/08 direct+indirect paths and file/module DEP-04 cycles."""
+    adj: dict[str, list[tuple[str, int, str]]] = {}
+    for edge in graph['edges']:
+        src, dst = edge['source'], edge['target']
+        if dst and edge['target_kind'] in ('script', 'scene', 'resource'):
+            adj.setdefault(src, []).append((dst, edge['line'], edge['ref_type']))
+
+    for src in sorted(adj):
+        _scan_source_violations(src, adj, errors, legacy_hits)
+
+    sorter = TopologicalSorter()
+    for src, dst in edges_map:
+        sorter.add(src, dst)
     try:
-        graph.prepare()
+        sorter.prepare()
     except CycleError as exc:
         cycle = exc.args[1][::-1]
-        errors.extend(f'DEP-04 {a}:{edges[a,b]} -> {b}' for a, b in zip(cycle, cycle[1:]))
-    print(f'files={len(refs)} edges={len(edges)} dynamic/uid={len(gaps)} errors={len(errors)}')
+        errors.extend(f'DEP-04 {a}:{edges_map[a, b]} -> {b}' for a, b in zip(cycle, cycle[1:]))
+
+    mod_edges = _collect_module_edges(graph, legacy_hits)
+    mod_sorter = TopologicalSorter()
+    for sm, tm in mod_edges:
+        mod_sorter.add(sm, tm)
+    try:
+        mod_sorter.prepare()
+    except CycleError as exc:
+        mcycle = exc.args[1][::-1]
+        errors.extend(f'DEP-04(module) {mod_edges[a, b]}' for a, b in zip(mcycle, mcycle[1:]))
+
+
+def check(root: Path, graph_out: Path | None = None) -> int:
+    """Fail on boundary violations, unresolved code paths, parse errors or cycles."""
+    try:
+        graph = collect(root)
+    except ValueError as exc:
+        print(f'error: {exc}')
+        return 1
+    edges_map: dict[tuple[str, str], int] = {}
+    errors: list[str] = []
+    gaps: list[str] = []
+    legacy_hits: list[str] = []
+
+    for pf in graph['parse_failures']:
+        errors.append(f"parse_error {pf['file']}: {pf['error']}")
+
+    for edge in graph['edges']:
+        src = edge['source']
+        line = edge['line']
+        dst = edge['target']
+        kind = edge['target_kind']
+        if kind in ('dynamic', 'uid'):
+            gaps.append(f'{src}:{line}')
+            continue
+        if kind == 'missing':
+            errors.append(f'missing {src}:{line} -> {dst}')
+            continue
+        if kind not in ('script', 'scene', 'resource') or not dst:
+            continue
+        if edge['ref_type'] != 'runtime_forward':
+            edges_map.setdefault((src, dst), line)
+
+    _check_indirect_and_cycles(graph, edges_map, errors, legacy_hits)
+    dep06_checks = _collect_dep06_manual_checks(root, graph['scanned_files'])
+    errors = sorted(set(errors))
+    legacy_hits = sorted(set(legacy_hits))
+
+    if graph_out is not None:
+        graph['legacy_exceptions'] = legacy_hits
+        graph['dep06_manual_checks'] = dep06_checks
+        graph_out.parent.mkdir(parents=True, exist_ok=True)
+        graph_out.write_text(json.dumps(graph, ensure_ascii=False, indent=2) + '\n', encoding='utf8')
+
+    print(
+        f"files={len(graph['scanned_files'])} edges={len(edges_map)} "
+        f"total_edges={len(graph['edges'])} dynamic/uid={len(gaps)} "
+        f"legacy={len(legacy_hits)} dep06_manual={len(dep06_checks)} errors={len(errors)}"
+    )
     for gap in gaps:
         print('unresolved', gap)
     for error in errors:
@@ -113,6 +603,15 @@ def check(root):
     return int(bool(errors))
 
 
+def _parse_args(argv: list[str]) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(description='Export and check PixelTown static dependencies.')
+    ap.add_argument('directory', nargs='?', default=None, help='Path to Godot project root (default: game/)')
+    ap.add_argument('--graph', type=Path, default=None, help='Write sorted JSON dependency graph to path')
+    return ap.parse_args(argv)
+
+
 if __name__ == '__main__':
-    directory = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / 'game'
-    sys.exit(check(directory.resolve()))
+    ns = _parse_args(sys.argv[1:])
+    directory = Path(ns.directory) if ns.directory else Path(__file__).resolve().parents[1] / 'game'
+    sys.exit(check(directory.resolve(), ns.graph))
+
