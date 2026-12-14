@@ -15,6 +15,7 @@ static func _rebuild_unlocked_res_ids(scene: TownScene) -> void:
 
 
 static func find_best_resource_node_id(scene: TownScene, from_pos: Vector2, pref_type: String = "", exclude_ids: Dictionary = {}) -> int:
+	var t0: int = Time.get_ticks_usec() if scene.perf_log_enabled else 0
 	if scene._unlocked_res_dirty:
 		_rebuild_unlocked_res_ids(scene)
 	var best_id := -1
@@ -38,10 +39,14 @@ static func find_best_resource_node_id(scene: TownScene, from_pos: Vector2, pref
 			best_id = rid
 	if has_stale:
 		scene._unlocked_res_ids = scene._unlocked_res_ids.filter(func(x: int) -> bool: return scene.resource_nodes.has(x))
+	if scene.perf_log_enabled:
+		scene.perf_gathering_usec += Time.get_ticks_usec() - t0
+		scene.perf_gathering_calls += 1
 	return best_id
 
 
 static func find_best_reachable_resource_node_id(scene: TownScene, score_origin: Vector2, pref_type: String = "", exclude_ids: Dictionary = {}, path_origin: Vector2 = Vector2.INF) -> int:
+	var t0: int = Time.get_ticks_usec() if scene.perf_log_enabled else 0
 	if scene._unlocked_res_dirty:
 		_rebuild_unlocked_res_ids(scene)
 	var start_pos: Vector2 = score_origin if path_origin == Vector2.INF else path_origin
@@ -72,7 +77,13 @@ static func find_best_reachable_resource_node_id(scene: TownScene, score_origin:
 		checked += 1
 		var gcell: Vector2i = c["cell"]
 		if not HaulRoute.find_route(scene, start_cell, gcell, 600).is_empty():
+			if scene.perf_log_enabled:
+				scene.perf_gathering_usec += Time.get_ticks_usec() - t0
+				scene.perf_gathering_calls += 1
 			return int(c["id"])
+	if scene.perf_log_enabled:
+		scene.perf_gathering_usec += Time.get_ticks_usec() - t0
+		scene.perf_gathering_calls += 1
 	return -1
 
 

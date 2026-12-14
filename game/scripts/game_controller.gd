@@ -468,14 +468,22 @@ func _process(delta: float) -> void:
 	if is_game_over:
 		return
 
+	var perf_on: bool = perf_log_enabled
+	var t0: int = Time.get_ticks_usec() if perf_on else 0
+	if perf_on:
+		perf_gathering_usec = 0
+		perf_gathering_calls = 0
+
 	_handle_camera_keyboard(delta)
 
+	var t_chunks0: int = Time.get_ticks_usec() if perf_on else 0
 	_chunk_check_timer += delta
 	if _chunk_check_timer >= 0.18:
 		_chunk_check_timer = 0.0
 		_ensure_chunks_around(camera.position, 2, 2)
 		_sync_visible_resource_chunks(false)
 	_process_pending_chunks(2)
+	var chunks_us: int = (Time.get_ticks_usec() - t_chunks0) if perf_on else 0
 
 	if _alert_hide_timer > 0.0:
 		_alert_hide_timer -= delta
@@ -484,29 +492,54 @@ func _process(delta: float) -> void:
 	if _inbox_flash_timer > 0.0:
 		_inbox_flash_timer = maxf(0.0, _inbox_flash_timer - delta)
 
+	var cal_us: int = 0
+	var wel_us: int = 0
+	var prod_us: int = 0
+	var evt_us: int = 0
+	var other_us: int = 0
 	var sim_dt := delta * time_scale
 	if sim_dt > 0.0:
+		var t_cal: int = Time.get_ticks_usec() if perf_on else 0
 		_tick_time_and_seasons(sim_dt)
+		if perf_on:
+			cal_us = Time.get_ticks_usec() - t_cal
+		var t_wel: int = Time.get_ticks_usec() if perf_on else 0
 		_tick_happiness(sim_dt)
 		_tick_taxes(sim_dt)
+		if perf_on:
+			wel_us = Time.get_ticks_usec() - t_wel
+		var t_prod: int = Time.get_ticks_usec() if perf_on else 0
 		_tick_buildings(sim_dt)
+		if perf_on:
+			prod_us = Time.get_ticks_usec() - t_prod
+		var t_oth: int = Time.get_ticks_usec() if perf_on else 0
 		_tick_research(sim_dt)
 		_tick_hero_and_abilities(sim_dt)
 		_tick_projectiles(sim_dt)
 		_tick_vfx(sim_dt)
 		_tick_expedition(sim_dt)
 		_tick_caravan(sim_dt)
+		if perf_on:
+			other_us = Time.get_ticks_usec() - t_oth
+		var t_evt: int = Time.get_ticks_usec() if perf_on else 0
 		_tick_events(sim_dt)
+		if perf_on:
+			evt_us = Time.get_ticks_usec() - t_evt
+		var t_oth2: int = Time.get_ticks_usec() if perf_on else 0
 		_tick_weather(sim_dt)
 		_tick_town_animals(sim_dt)
+		if perf_on:
+			other_us += Time.get_ticks_usec() - t_oth2
 
 	if caravan_active and caravan_node != null and is_instance_valid(caravan_node):
 		caravan_node.position = caravan_world_pos + Vector2(0.0, sin(Time.get_ticks_msec() * 0.005) * 2.5)
 		if caravan_label != null:
 			caravan_label.text = "流浪商队 · 剩%ds" % int(ceil(maxf(0.0, caravan_timer)))
 
+	var hud_us: int = 0
 	_hud_refresh_timer += delta
 	if _hud_refresh_timer >= 0.2:
+		var t_hud: int = Time.get_ticks_usec() if perf_on else 0
 		_hud_refresh_timer = 0.0
 		_refresh_hud()
 		if selected_building_id != -1:
@@ -519,6 +552,20 @@ func _process(delta: float) -> void:
 			noble_rank_modal.refresh()
 		if caravan_market_modal != null and caravan_market_modal.is_open():
 			caravan_market_modal.refresh()
+		if perf_on:
+			hud_us = Time.get_ticks_usec() - t_hud
+
+	if perf_on:
+		perf_frame_stats["ctrl_total_us"] = Time.get_ticks_usec() - t0
+		perf_frame_stats["chunks_us"] = chunks_us
+		perf_frame_stats["calendar_us"] = cal_us
+		perf_frame_stats["welfare_us"] = wel_us
+		perf_frame_stats["production_us"] = prod_us
+		perf_frame_stats["events_us"] = evt_us
+		perf_frame_stats["other_ticks_us"] = other_us
+		perf_frame_stats["hud_us"] = hud_us
+		perf_frame_stats["gathering_us"] = perf_gathering_usec
+		perf_frame_stats["gathering_calls"] = perf_gathering_calls
 
 
 func _handle_camera_keyboard(delta: float) -> void:

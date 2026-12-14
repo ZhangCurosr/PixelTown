@@ -29,6 +29,9 @@ var _extra_buildings := 0
 var _extra_enemies := 0
 var _time_scale := 1.0
 var _json_path := ""
+var _save_path := ""
+var _seed_override := -1
+var _keep_autosave := false
 var _static_scene := false
 var _perf_log := false
 
@@ -37,20 +40,48 @@ var _frame_index := 0
 var _last_usec := 0
 var _frame_usec: PackedInt64Array = []
 var _process_usec: PackedInt64Array = []
+var _frame_details: Array[Dictionary] = []
+var _start_villagers := 0
+var _min_villagers := 999999
+var _start_day := 0
+var _prev_day := 0
+var _prev_season := 0
+var _settled_days := 0
+var _season_changes := 0
+var _min_nodes := 999999
+var _max_nodes := 0
 var _finished := false
 
 
 func _ready() -> void:
 	_parse_args()
+	if not _save_path.is_empty():
+		var sf := FileAccess.open(_save_path, FileAccess.READ)
+		if sf != null:
+			var parsed: Variant = JSON.parse_string(sf.get_as_text())
+			sf.close()
+			if parsed is Dictionary:
+				GameData.cached_save_data = parsed as Dictionary
+				GameData.pending_load_save = true
+	else:
+		GameData.pending_load_save = false
+		GameData.cached_save_data = {}
+	if _seed_override >= 0:
+		seed(_seed_override)
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	_controller = packed.instantiate()
 	add_child(_controller)
 	_controller.time_scale = _time_scale
 	if _perf_log:
 		_controller.set("perf_log_enabled", true)
-	if PillowfortStorage != null:
+	if PillowfortStorage != null and not _keep_autosave:
 		PillowfortStorage.set_process(false)
 	_apply_stress()
+	_start_villagers = _controller.villagers.size()
+	_min_villagers = _start_villagers
+	_start_day = int(_controller.total_days_survived)
+	_prev_day = _start_day
+	_prev_season = int(_controller.season_index)
 	_last_usec = Time.get_ticks_usec()
 	# Let the scene settle before measuring (chunk baking, HUD building, tweens).
 	_warmup_target = maxi(1, _warmup_target)
@@ -62,11 +93,41 @@ func _process(_delta: float) -> void:
 	var now := Time.get_ticks_usec()
 	var elapsed := now - _last_usec
 	_last_usec = now
+	var cur_pop: int = int(_controller.villagers.size())
+	if cur_pop < _min_villagers:
+		_min_villagers = cur_pop
+	var cur_day := int(_controller.total_days_survived)
+	var day_changed := cur_day != _prev_day
+	if day_changed:
+		_settled_days += maxi(1, cur_day - _prev_day)
+		_prev_day = cur_day
+	var cur_season := int(_controller.season_index)
+	var season_changed := cur_season != _prev_season
+	if season_changed:
+		_season_changes += 1
+		_prev_season = cur_season
 	_frame_index += 1
 	if _frame_index <= _warmup_target:
 		return
 	_frame_usec.append(elapsed)
-	_process_usec.append(int(Performance.get_monitor(Performance.TIME_PROCESS) * 1_000_000.0))
+	var proc_us := int(Performance.get_monitor(Performance.TIME_PROCESS) * 1_000_000.0)
+	_process_usec.append(proc_us)
+	var node_count := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	_min_nodes = mini(_min_nodes, node_count)
+	_max_nodes = maxi(_max_nodes, node_count)
+	if _perf_log:
+		var detail: Dictionary = _controller.perf_frame_stats.duplicate()
+		detail["frame"] = _frame_index - _warmup_target
+		detail["frame_us"] = elapsed
+		detail["proc_us"] = proc_us
+		detail["villagers"] = cur_pop
+		detail["nodes"] = node_count
+		detail["draw_calls"] = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+		detail["day"] = cur_day
+		detail["season"] = cur_season
+		detail["day_changed"] = day_changed
+		detail["season_changed"] = season_changed
+		_frame_details.append(detail)
 	if _frame_usec.size() >= _frames_target:
 		_finish()
 
@@ -94,6 +155,12 @@ func _parse_args() -> void:
 				_time_scale = maxf(0.0, float(value))
 			"json":
 				_json_path = value
+			"save":
+				_save_path = value
+			"seed":
+				_seed_override = int(value)
+			"keep-autosave":
+				_keep_autosave = true
 			"static":
 				_static_scene = true
 			"perf-log":
@@ -176,6 +243,10 @@ func _finish() -> void:
 	sorted.sort()
 	var process_sorted := _process_usec.duplicate()
 	process_sorted.sort()
+	var over_50ms := 0
+	for v in _frame_usec:
+		if v > 50_000:
+			over_50ms += 1
 	var mean_ms := float(total_usec) / float(_frame_usec.size()) / 1000.0
 	var fps := 1000.0 / mean_ms
 	var result := {
@@ -186,23 +257,55 @@ func _finish() -> void:
 		"p95_ms": _percentile(sorted, 0.95),
 		"p99_ms": _percentile(sorted, 0.99),
 		"worst_ms": float(sorted[sorted.size() - 1]) / 1000.0,
+		"over_50ms": over_50ms,
 		"process_p50_ms": _percentile(process_sorted, 0.50),
 		"process_p95_ms": _percentile(process_sorted, 0.95),
+		"start_villagers": _start_villagers,
+		"min_villagers": _min_villagers,
 		"villagers": _controller.villagers.size(),
 		"buildings": _controller.buildings.size(),
 		"enemies": _controller.enemies.size(),
+		"settled_days": _settled_days,
+		"season_changes": _season_changes,
+		"min_nodes": _min_nodes,
+		"max_nodes": _max_nodes,
 		"objects": int(Performance.get_monitor(Performance.OBJECT_COUNT)),
 		"nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
+		"world_seed": int(_controller.world_seed),
+		"renderer": RenderingServer.get_video_adapter_name(),
 	}
-	print("BENCH frames=%d fps=%.2f mean=%.3fms p50=%.3fms p95=%.3fms p99=%.3fms worst=%.3fms proc_p50=%.3fms proc_p95=%.3fms villagers=%d buildings=%d enemies=%d objects=%d nodes=%d" % [
+	print("BENCH frames=%d fps=%.2f mean=%.3fms p50=%.3fms p95=%.3fms p99=%.3fms worst=%.3fms over50=%d proc_p50=%.3fms proc_p95=%.3fms villagers=%d->%d(min=%d) buildings=%d days=%d nodes=%d..%d" % [
 		result["frames"], result["fps"], result["mean_ms"], result["p50_ms"], result["p95_ms"],
-		result["p99_ms"], result["worst_ms"], result["process_p50_ms"], result["process_p95_ms"],
-		result["villagers"], result["buildings"],
-		result["enemies"], result["objects"], result["nodes"],
+		result["p99_ms"], result["worst_ms"], result["over_50ms"], result["process_p50_ms"], result["process_p95_ms"],
+		result["start_villagers"], result["villagers"], result["min_villagers"], result["buildings"],
+		result["settled_days"], result["min_nodes"], result["max_nodes"],
 	])
+	var slow_sample: Dictionary = {}
+	var normal_sample: Dictionary = {}
+	if not _frame_details.is_empty():
+		var p50_us := int(round(float(result["p50_ms"]) * 1000.0))
+		var best_norm_diff := 999999999
+		var max_us := -1
+		for d in _frame_details:
+			var fus := int(d["frame_us"])
+			if fus > max_us:
+				max_us = fus
+				slow_sample = d
+			var diff := absi(fus - p50_us)
+			if diff < best_norm_diff:
+				best_norm_diff = diff
+				normal_sample = d
+		print("SLOWEST_FRAME ", JSON.stringify(slow_sample))
+		print("NORMAL_FRAME  ", JSON.stringify(normal_sample))
 	if not _json_path.is_empty():
 		var f := FileAccess.open(_json_path, FileAccess.WRITE)
 		if f != null:
-			f.store_string(JSON.stringify({"summary": result, "frame_usec": _frame_usec}, "\t"))
+			f.store_string(JSON.stringify({
+				"summary": result,
+				"frame_usec": _frame_usec,
+				"slow_sample": slow_sample,
+				"normal_sample": normal_sample,
+				"frame_details": _frame_details,
+			}, "\t"))
 			f.close()
 	get_tree().quit()

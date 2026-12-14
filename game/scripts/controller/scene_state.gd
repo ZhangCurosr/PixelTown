@@ -158,6 +158,12 @@ var villagers: Array[Node2D] = []
 var guards: Array[Node2D] = []
 var enemies: Array[Node2D] = []
 var pushcarts: Array[Node2D] = []
+
+# Read-only frame instrumentation enabled only by perf/bench.gd --perf-log
+var perf_log_enabled: bool = false
+var perf_frame_stats: Dictionary = {}
+var perf_gathering_usec: int = 0
+var perf_gathering_calls: int = 0
 var projectiles: Array[Dictionary] = []
 var active_repair_beams: Array[Dictionary] = []
 var active_radiant_beams: Array[Dictionary] = []

@@ -41,6 +41,8 @@ func _process(delta: float) -> void:
 	anim_time += delta
 	if controller == null or controller.camera == null:
 		return
+	var perf_on: bool = bool(controller.get("perf_log_enabled"))
+	var t0: int = Time.get_ticks_usec() if perf_on else 0
 
 	var season: Dictionary = GameData.SEASONS[controller.season_index]
 	var target_mod: Color = season["ground_mod"]
@@ -89,6 +91,9 @@ func _process(delta: float) -> void:
 		_last_surface_version = controller.surface_version
 		_last_ground_mod = _smooth_ground_mod
 		queue_redraw()
+	if perf_on:
+		controller.perf_frame_stats["render_process_us"] = Time.get_ticks_usec() - t0
+		controller.perf_frame_stats["render_redraw"] = needs_redraw
 
 
 func _tile_hash(c: int, r: int) -> int:
