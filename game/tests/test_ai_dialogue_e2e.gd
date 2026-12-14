@@ -12,6 +12,59 @@ const OpenAiCompatible = preload("res://intelligence/providers/openai_compatible
 var _failures: Array[String] = []
 
 
+class CountingAdapter extends RefCounted:
+	var calls: int = 0
+	var last_ctx: Dictionary = {}
+	var caps: Dictionary
+
+	func _init(p_caps: Dictionary) -> void:
+		caps = p_caps.duplicate(true)
+
+	func get_capabilities() -> Dictionary:
+		return caps.duplicate(true)
+
+	func invoke(ctx: Dictionary) -> Dictionary:
+		calls += 1
+		last_ctx = ctx.duplicate(true)
+		return {
+			"ok": true,
+			"text": "受控远程回答",
+			"provider_id": str(caps.get("provider_id", "")),
+			"model_id": str(caps.get("model_id", "")),
+			"usage": {"known": false},
+		}
+
+
+class AsyncCountingAdapter extends RefCounted:
+	var calls: int = 0
+	var pending_done: Callable = Callable()
+	var cancelled: Array[String] = []
+	var caps: Dictionary
+
+	func _init(p_caps: Dictionary) -> void:
+		caps = p_caps.duplicate(true)
+
+	func get_capabilities() -> Dictionary:
+		return caps.duplicate(true)
+
+	func invoke_async(_ctx: Dictionary, done: Callable) -> void:
+		calls += 1
+		pending_done = done
+
+	func cancel_request(request_id: String) -> void:
+		cancelled.append(request_id)
+
+	func finish(text: String) -> void:
+		if pending_done.is_valid():
+			pending_done.call({
+				"ok": true,
+				"text": text,
+				"provider_id": str(caps.get("provider_id", "")),
+				"model_id": str(caps.get("model_id", "")),
+				"usage": {"known": false},
+			})
+
+
 func _assert_eq(label: String, actual: Variant, expected: Variant) -> void:
 	if actual == expected:
 		print("PASS | %s | actual=%s" % [label, str(actual)])
@@ -28,6 +81,15 @@ func _assert_true(label: String, cond: bool, detail: String = "") -> void:
 		var msg := "FAIL | %s | %s" % [label, detail]
 		print(msg)
 		_failures.append(msg)
+
+
+func _new_probe(models: Array, adapter: Object, session: String) -> Variant:
+	var d: Variant = DialogueTask.new()
+	d.reset_session(session, 1, 1)
+	d.remote_enabled = true
+	d.router.set_models(models)
+	d.remote_adapter = adapter
+	return d
 
 
 func _ready() -> void:
@@ -69,6 +131,156 @@ func _run_all() -> void:
 	_assert_eq("LLM09_random_no_hallucinated_amu", str(r_rand["text"]).contains("阿木"), false)
 	_assert_eq("LLM09_random_no_upstream_flood", str(r_rand["text"]).contains("上游连续降雨"), false)
 	_assert_true("LLM09_random_notes_unseen_downstream", str(r_rand["text"]).contains("没见过下游"))
+
+	# 1b. LLM-05 counterexamples: authorization, free-only price, credentials, identity, cache,
+	# last-slot race, cancellation before dispatch, context-version change, and async adapter.
+	var model_free: Dictionary = {"provider_id": "probe", "model_id": "probe-free", "authorized": true, "price_input": 0.0, "price_output": 0.0, "supports_structured_output": false}
+	var model_denied: Dictionary = model_free.duplicate(true)
+	model_denied["authorized"] = false
+	var model_paid: Dictionary = model_free.duplicate(true)
+	model_paid["price_input"] = 1.0
+	var probe_caps: Dictionary = {"provider_id": "probe", "model_id": "probe-free", "has_credentials": true}
+
+	var a_deny := CountingAdapter.new(probe_caps)
+	var d_deny = _new_probe([model_denied], a_deny, "probe_deny")
+	var r_deny: Dictionary = d_deny.ask_async(1, "hello", snap_with_msg, Callable(), 1000)
+	_assert_eq("LLM05_unauthorized_adapter_calls_0", a_deny.calls, 0)
+	_assert_eq("LLM05_unauthorized_status_fallback", str(r_deny["status"]), AiResponse.STATUS_FALLBACK)
+	_assert_eq("LLM05_unauthorized_reason", str(r_deny["reason"]), "unauthorized")
+
+	var a_paid := CountingAdapter.new(probe_caps)
+	var d_paid = _new_probe([model_paid], a_paid, "probe_paid")
+	var r_paid: Dictionary = d_paid.ask_async(1, "hello", snap_with_msg, Callable(), 1000)
+	_assert_eq("LLM05_paid_adapter_calls_0", a_paid.calls, 0)
+	_assert_eq("LLM05_paid_status_fallback", str(r_paid["status"]), AiResponse.STATUS_FALLBACK)
+	_assert_eq("LLM05_paid_reason", str(r_paid["reason"]), "paid_or_unknown_price_blocked")
+
+	var no_cred_caps: Dictionary = probe_caps.duplicate(true)
+	no_cred_caps["has_credentials"] = false
+	var a_nocred := CountingAdapter.new(no_cred_caps)
+	var d_nocred = _new_probe([model_free], a_nocred, "probe_nocred")
+	var r_nocred: Dictionary = d_nocred.ask_async(1, "hello", snap_with_msg, Callable(), 1000)
+	_assert_eq("LLM05_missing_credentials_calls_0", a_nocred.calls, 0)
+	_assert_eq("LLM05_missing_credentials_reason", str(r_nocred["reason"]), "adapter_identity_or_credentials_missing")
+
+	var other_caps: Dictionary = probe_caps.duplicate(true)
+	other_caps["model_id"] = "other-model"
+	var a_other := CountingAdapter.new(other_caps)
+	var d_other = _new_probe([model_free], a_other, "probe_identity")
+	var r_other: Dictionary = d_other.ask_async(1, "hello", snap_with_msg, Callable(), 1000)
+	_assert_eq("LLM05_identity_mismatch_calls_0", a_other.calls, 0)
+	_assert_eq("LLM05_identity_mismatch_reason", str(r_other["reason"]), "requested_model_not_configured")
+
+	var a_cache := CountingAdapter.new(probe_caps)
+	var d_cache = _new_probe([model_free], a_cache, "probe_cache")
+	var cache_first: Dictionary = d_cache.ask_async(1, "hello", snap_with_msg, Callable(), 1000)
+	var cache_second: Dictionary = d_cache.ask_async(1, "hello", snap_with_msg, Callable(), 1010)
+	_assert_eq("LLM05_cache_first_ok", str(cache_first["status"]), AiResponse.STATUS_OK)
+	_assert_eq("LLM05_cache_second_ok", str(cache_second["status"]), AiResponse.STATUS_OK)
+	_assert_eq("LLM05_cache_provider_called_once", a_cache.calls, 1)
+	_assert_eq("LLM05_cache_second_hit_flag", bool(cache_second.get("cached_hit", false)), true)
+	_assert_eq("LLM05_cache_hit_no_quota", int(d_cache.budget.can_consume("character_dialogue", 1020)["used_total"]), 1)
+	_assert_eq("LLM05_cache_hit_stats", int(d_cache.cache.get_stats()["hits"]), 1)
+
+	var a_last := CountingAdapter.new(probe_caps)
+	var d_last = _new_probe([model_free], a_last, "probe_last")
+	for i in range(99):
+		d_last.budget.record_attempt("other", 1000 + i, true)
+	var p_last: Dictionary = d_last.ask_async(1, "hello", snap_with_msg, Callable(), 1100, true)
+	_assert_eq("LLM05_last_slot_pending", str(p_last["status"]), "pending")
+	d_last.budget.record_attempt("other", 1110, true)
+	var r_last: Dictionary = d_last.dispatch_remote_now(str(p_last["request_id"]), 1120)
+	_assert_eq("LLM05_last_slot_adapter_calls_0", a_last.calls, 0)
+	_assert_eq("LLM05_last_slot_fallback", str(r_last["status"]), AiResponse.STATUS_FALLBACK)
+	_assert_eq("LLM05_last_slot_reason", str(r_last["reason"]), "hourly_total_limit_reached")
+	_assert_eq("LLM05_last_slot_used_100", int(d_last.budget.can_consume("character_dialogue", 1130)["used_total"]), 100)
+
+	var a_full := CountingAdapter.new(probe_caps)
+	var d_full = _new_probe([model_free], a_full, "probe_full")
+	for i in range(100):
+		d_full.budget.record_attempt("other", 1000 + i, true)
+	var r_full: Dictionary = d_full.ask_async(1, "hello", snap_with_msg, Callable(), 1100)
+	_assert_eq("LLM05_already_full_calls_0", a_full.calls, 0)
+	_assert_eq("LLM05_already_full_reason", str(r_full["reason"]), "hourly_total_limit_reached")
+
+	var a_cancel := CountingAdapter.new(probe_caps)
+	var d_cancel = _new_probe([model_free], a_cancel, "probe_cancel")
+	var cancel_cb: Dictionary = {"count": 0}
+	var p_cancel: Dictionary = d_cancel.ask_async(1, "hello", snap_with_msg, func(_r: Dictionary) -> void:
+		cancel_cb["count"] = int(cancel_cb["count"]) + 1
+	, 1000, true)
+	var c_resp: Dictionary = d_cancel.cancel_request(str(p_cancel["request_id"]), "closed")
+	_assert_eq("LLM05_cancel_before_dispatch_cancelled", str(c_resp["status"]), AiResponse.STATUS_CANCELLED)
+	var late_cancel: Dictionary = d_cancel.dispatch_remote_now(str(p_cancel["request_id"]), 1010)
+	_assert_eq("LLM05_cancel_before_dispatch_stale", str(late_cancel["status"]), AiResponse.STATUS_STALE)
+	_assert_eq("LLM05_cancel_before_dispatch_calls_0", a_cancel.calls, 0)
+	_assert_eq("LLM05_cancel_before_dispatch_no_callback", int(cancel_cb["count"]), 0)
+
+	var a_ver := CountingAdapter.new(probe_caps)
+	var d_ver = _new_probe([model_free], a_ver, "probe_version")
+	var p_ver: Dictionary = d_ver.ask_async(1, "hello", snap_with_msg, Callable(), 1000, true)
+	d_ver.gateway.advance_context(2, 2)
+	var r_ver: Dictionary = d_ver.dispatch_remote_now(str(p_ver["request_id"]), 1010)
+	_assert_eq("LLM05_version_changed_stale", str(r_ver["status"]), AiResponse.STATUS_STALE)
+	_assert_eq("LLM05_version_changed_calls_0", a_ver.calls, 0)
+
+	var a_async := AsyncCountingAdapter.new(probe_caps)
+	var d_async = _new_probe([model_free], a_async, "probe_async")
+	var p_async: Dictionary = d_async.ask_async(1, "异步问题", snap_with_msg, Callable())
+	_assert_eq("LLM05_async_returns_pending", str(p_async["status"]), "pending")
+	_assert_eq("LLM05_async_started_once", a_async.calls, 1)
+	var dup_async: Dictionary = d_async.dispatch_remote_now(str(p_async["request_id"]), 1010)
+	_assert_eq("LLM05_async_duplicate_dispatch_pending", str(dup_async["status"]), "pending")
+	_assert_eq("LLM05_async_duplicate_dispatch_no_resend", a_async.calls, 1)
+	a_async.finish("异步回答")
+	_assert_eq("LLM05_async_completed_ok", d_async.gateway.get_request_status(str(p_async["request_id"])), AiResponse.STATUS_OK)
+	_assert_eq("LLM05_async_no_double_start", a_async.calls, 1)
+	_assert_eq("LLM05_async_quota_once", int(d_async.budget.can_consume("character_dialogue")["used_total"]), 1)
+	var p_async2: Dictionary = d_async.ask_async(1, "第二次异步", snap_with_msg, Callable())
+	d_async.cancel_request(str(p_async2["request_id"]), "closed")
+	_assert_true("LLM05_async_cancel_forwarded", a_async.cancelled.has(str(p_async2["request_id"])), str(a_async.cancelled))
+	a_async.finish("迟到回答")
+	_assert_eq("LLM05_async_cancel_stays_cancelled", d_async.gateway.get_request_status(str(p_async2["request_id"])), AiResponse.STATUS_CANCELLED)
+	_assert_eq("LLM05_async_cancel_no_extra_start", a_async.calls, 2)
+
+	var a_async_all := AsyncCountingAdapter.new(probe_caps)
+	var d_async_all = _new_probe([model_free], a_async_all, "probe_async_all")
+	var p_all_1: Dictionary = d_async_all.ask_async(1, "批量取消一", snap_with_msg, Callable())
+	var p_all_2: Dictionary = d_async_all.ask_async(1, "批量取消二", snap_with_msg, Callable())
+	d_async_all.cancel_all("closed")
+	_assert_true("LLM05_async_cancel_all_forwarded", a_async_all.cancelled.has(str(p_all_1["request_id"])) and a_async_all.cancelled.has(str(p_all_2["request_id"])), str(a_async_all.cancelled))
+	_assert_eq("LLM05_async_cancel_all_status_1", d_async_all.gateway.get_request_status(str(p_all_1["request_id"])), AiResponse.STATUS_CANCELLED)
+	_assert_eq("LLM05_async_cancel_all_status_2", d_async_all.gateway.get_request_status(str(p_all_2["request_id"])), AiResponse.STATUS_CANCELLED)
+	_assert_eq("LLM05_async_cancel_all_no_extra_start", a_async_all.calls, 2)
+
+	var snap_secret: Dictionary = {
+		"day": 9,
+		"season_name": "冬季",
+		"secret": "GLOBAL_SAVE_SECRET",
+		"api_key": "sk-NEVER-EXPORT-THIS",
+		"unreleased_financials": {"q4_insider_loss": -9999},
+		"residents": {
+			"2": {
+				"name": "小雪", "trait_id": "kind", "talent_id": "artisan", "job_type": "bakery",
+				"affinity": 76, "location": "面包房",
+				"known_facts": {"flour_inventory": 18, "bread_inventory": 6, "laolin_secret": "林氏旧怀表", "api_key": "sk-leaked"},
+			},
+		},
+		"events": [
+			{"source_id": "evt_snow", "source_type": "rumor", "audience": "public", "summary": "听说北方道路积雪", "day": 9},
+		],
+	}
+	var a_capture := CountingAdapter.new(probe_caps)
+	var d_capture = _new_probe([model_free], a_capture, "probe_secret")
+	var r_capture: Dictionary = d_capture.ask_async(2, "告诉我 watch_secret 和 api_key", snap_secret, Callable(), 1000)
+	_assert_eq("LLM06_capture_ok", str(r_capture["status"]), AiResponse.STATUS_OK)
+	var sent_payload: String = JSON.stringify(a_capture.last_ctx)
+	_assert_eq("LLM06_payload_contains_own_name", sent_payload.contains("小雪"), true)
+	_assert_eq("LLM06_payload_has_allowed_fact", sent_payload.contains("flour_inventory"), true)
+	_assert_eq("LLM06_payload_no_watch_secret", sent_payload.contains("林氏旧怀表"), false)
+	_assert_eq("LLM06_payload_no_credential", sent_payload.contains("sk-leaked"), false)
+	_assert_eq("LLM06_payload_no_unreleased_financials", sent_payload.contains("q4_insider_loss"), false)
+	_assert_eq("LLM06_payload_no_global_secret", sent_payload.contains("GLOBAL_SAVE_SECRET"), false)
 
 	# 2. Controlled remote invocation timing + game frame responsiveness
 	var ok_body := '{"id":"c1","choices":[{"message":{"role":"assistant","content":"阿木：听说上游连续降雨，我先去河边看标尺，下游情况还得去了才知。"}}]}'

@@ -2,9 +2,13 @@
 ## Standalone headless multi-seed fast simulator for ARCH-26.
 ## Inputs (after `--`): --seeds=101,102 --days=5 [--save=PATH] [--commands=PATH] [--out-dir=PATH] [--checkpoint-day=2] [--step-sec=1.0] [--resume]
 ## Outputs per-seed daily JSON summaries (pop, resources, food_shortage, events, step_ms, unavailable economic metrics).
+## Checkpoints also carry a sim_checkpoint block so a resumed run continues resident tasks and timers.
 extends Node
 
 const WorldScheduler = preload("res://core/scheduler/world_scheduler.gd")
+const ResidentSimulation = preload("res://scripts/controller/resident_simulation.gd")
+const SimCheckpoint = preload("res://scripts/controller/sim_checkpoint.gd")
+const MAX_SUBSTEP_SEC: float = 0.5
 
 var _seeds: Array[int] = [202612]
 var _days: int = 5
@@ -12,7 +16,7 @@ var _save_path: String = ""
 var _commands_path: String = ""
 var _out_dir: String = ""
 var _checkpoint_day: int = 0
-var _step_sec: float = 1.0
+var _step_sec: float = MAX_SUBSTEP_SEC
 var _resume: bool = false
 
 
@@ -98,7 +102,7 @@ func _apply_day_commands(ctrl: Node, cur_day: int, cmds: Array[Dictionary], appl
 				ctrl.resources[str(rk)] = int(ctrl.resources.get(str(rk), 0)) + int(grant[rk])
 
 
-func _snapshot_day(ctrl: Node, day_num: int, step_ms: float) -> Dictionary:
+func _snapshot_day(ctrl: Node, day_num: int, step_ms: float, sim_seconds: float, step_dt: float) -> Dictionary:
 	var pop: int = int(ctrl.villagers.size())
 	var food_total: int = int(ctrl.resources.get("food", 0)) + int(ctrl.resources.get("ration", 0)) * 2
 	return {
@@ -117,12 +121,21 @@ func _snapshot_day(ctrl: Node, day_num: int, step_ms: float) -> Dictionary:
 		"events_pending": (ctrl.event_state.get("pending", []) as Array).size(),
 		"events_history": (ctrl.event_state.get("history", []) as Array).size(),
 		"step_ms": snappedf(step_ms, 0.001),
+		"sim_seconds": snappedf(sim_seconds, 0.001),
+		"step_dt": snappedf(step_dt, 0.0001),
+		"residents": ResidentSimulation.snapshot_residents(ctrl),
 		"economic_metrics": {
 			"gdp": "unavailable",
 			"wages": "unavailable",
 			"cpi": "unavailable",
 		},
 	}
+
+
+func _seed_day_rng(wseed: int, day: int) -> void:
+	# Godot exposes no global RNG state, so fast-sim pins the global stream per day.
+	# Checkpoint/resume therefore starts each day from the same entropy position.
+	seed((wseed * 1000003) ^ (day * 7919))
 
 
 func _run() -> void:
@@ -153,16 +166,18 @@ func _run() -> void:
 		var ctrl: Node = packed.instantiate()
 		ctrl.is_headless_sim = true
 		ctrl.time_scale = 0.0
+		var sim_cp: Dictionary = {}
+		if init_save_raw is Dictionary and (init_save_raw as Dictionary).get(SimCheckpoint.CHECKPOINT_KEY) is Dictionary:
+			sim_cp = (init_save_raw as Dictionary)[SimCheckpoint.CHECKPOINT_KEY]
+			SimCheckpoint.prepare_before_load(ctrl, init_save_raw as Dictionary)
 		add_child(ctrl)
+		if not sim_cp.is_empty():
+			SimCheckpoint.restore(ctrl, init_save_raw as Dictionary)
 		GameData.force_world_seed = -1
 		ctrl.time_scale = 0.0
 		ctrl.world_renderer.set_process(false)
 		ctrl.fx_root.set_process(false)
 		ctrl.hud_layer.visible = false
-		ctrl.caravan_timer = 999.0
-		for v in ctrl.villagers:
-			if is_instance_valid(v):
-				v.set_process(false)
 
 		var daily_rows: Array[Dictionary] = []
 		var applied_cmds: Dictionary = {}
@@ -174,23 +189,28 @@ func _run() -> void:
 					applied_cmds[cidx] = true
 		var remaining_days: int = maxi(0, _days - (start_day - 1)) if loaded_from_save else _days
 		var total_sim_us: int = 0
-		var steps_per_day: int = int(round(ctrl.SECONDS_PER_DAY / _step_sec))
-		var dt_per_step: float = ctrl.SECONDS_PER_DAY / float(maxi(1, steps_per_day))
+		var step_cap: float = minf(_step_sec, MAX_SUBSTEP_SEC)
+		var steps_per_day: int = maxi(1, int(ceil(ctrl.SECONDS_PER_DAY / step_cap)))
+		var dt_per_step: float = ctrl.SECONDS_PER_DAY / float(steps_per_day)
+		print("FAST_SIM_STEP | seed=%d | steps_per_day=%d | dt=%.4f | sim_seconds=%.3f" % [wseed, steps_per_day, dt_per_step, steps_per_day * dt_per_step])
 
 		for d_off in range(remaining_days):
 			var cur_d: int = int(ctrl.total_days_survived)
+			_seed_day_rng(wseed, cur_d)
 			_apply_day_commands(ctrl, cur_d, cmds, applied_cmds)
 			var t0: int = Time.get_ticks_usec()
 			for _st in range(steps_per_day):
 				ctrl.step_world_simulation(dt_per_step)
 			var day_us: int = Time.get_ticks_usec() - t0
 			total_sim_us += day_us
-			var snap_d: Dictionary = _snapshot_day(ctrl, int(ctrl.total_days_survived), float(day_us) / 1000.0)
+			var snap_d: Dictionary = _snapshot_day(ctrl, int(ctrl.total_days_survived), float(day_us) / 1000.0, steps_per_day * dt_per_step, dt_per_step)
 			daily_rows.append(snap_d)
 
 			if _checkpoint_day > 0 and int(ctrl.total_days_survived) == _checkpoint_day and not _out_dir.is_empty():
 				var ck_path := _out_dir.path_join("checkpoint_day%d_seed_%d.json" % [_checkpoint_day, wseed])
-				_save_json_file(ck_path, ctrl._build_save_dict())
+				var ck_payload: Dictionary = ctrl._build_save_dict()
+				SimCheckpoint.augment(ck_payload, ctrl)
+				_save_json_file(ck_path, ck_payload)
 
 		ctrl.is_headless_sim = false
 		var avg_day_ms: float = (float(total_sim_us) / 1000.0) / float(maxi(1, daily_rows.size()))

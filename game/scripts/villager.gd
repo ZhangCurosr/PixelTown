@@ -2,6 +2,7 @@ extends Node2D
 
 const PopulationApi = preload("res://modules/population/population_api.gd")
 const AgentAiApi = preload("res://modules/intelligence/agent_ai_api.gd")
+const ResidentSimulation = preload("res://scripts/controller/resident_simulation.gd")
 
 @export var villager_name: String = "阿木"
 @export var move_speed: float = 82.0
@@ -89,6 +90,8 @@ var ai_current_task_id: String = ""
 var ai_wait_state: Dictionary = {}
 var ai_long_wait_sec: float = 0.0
 var ai_sim_clock_sec: float = 0.0
+var ai_reserved_slot: String = ""
+var lod_transition_log: Array[Dictionary] = []
 
 const WALK_FRAMES: Array[int] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
 const WALK_FPS: float = 11.0
@@ -356,8 +359,8 @@ func start_celebration(campfire_pos: Vector2, duration: float = 8.0) -> void:
 	shelter_name = ""
 	state = State.CELEBRATING
 	celebration_timer = duration
-	var angle := randf() * TAU
-	target_pos = campfire_pos + Vector2(cos(angle), sin(angle)) * randf_range(38.0, 72.0)
+	var angle := ResidentSimulation.randf_unit(controller) * TAU
+	target_pos = campfire_pos + Vector2(cos(angle), sin(angle)) * ResidentSimulation.randf_range_resident(controller, 38.0, 72.0)
 	_set_status("庆典啦!", Color(1.0, 0.9, 0.4))
 	energy = minf(max_energy, energy + 40.0)
 	entertainment_need = minf(100.0, entertainment_need + 28.0)
@@ -375,7 +378,7 @@ func send_on_expedition() -> void:
 
 
 func return_from_expedition(spawn_pos: Vector2) -> void:
-	position = spawn_pos + Vector2(randf_range(-24, 24), randf_range(-24, 24))
+	position = spawn_pos + Vector2(ResidentSimulation.randf_range_resident(controller, -24, 24), ResidentSimulation.randf_range_resident(controller, -24, 24))
 	visible = true
 	is_hiding = false
 	state = State.IDLE
@@ -456,14 +459,40 @@ func _compute_lod_tier() -> String:
 		is_focused = int(controller.pastoral_modal.selected_resident_id) == resident_id
 	if is_focused:
 		return PopulationApi.LOD_L0_FOCUSED
+	if _is_outpost_resident():
+		return PopulationApi.LOD_L3_OUTPOST
+	var is_main_town: bool = position.distance_to(controller.get_town_center_pos()) <= PopulationApi.MAIN_TOWN_RADIUS
 	if controller.camera == null:
-		return PopulationApi.LOD_L1_VISIBLE
+		return PopulationApi.classify_lod_tier(false, true, is_main_town, false)
 	var cam: Camera2D = controller.camera
 	var vp_size: Vector2 = controller.get_viewport_rect().size
 	var hw: float = (vp_size.x * 0.5) / maxf(0.25, cam.zoom.x) + 120.0
 	var hh: float = (vp_size.y * 0.5) / maxf(0.25, cam.zoom.y) + 120.0
 	var in_view: bool = absf(position.x - cam.position.x) <= hw and absf(position.y - cam.position.y) <= hh
-	return PopulationApi.classify_lod_tier(false, in_view, true, false)
+	return PopulationApi.classify_lod_tier(false, in_view, is_main_town, false)
+
+
+func _is_outpost_resident() -> bool:
+	if controller == null:
+		return false
+	for r_v in controller.outpost_state.get("residents", []):
+		if r_v is Dictionary and int((r_v as Dictionary).get("resident_id", 0)) == resident_id:
+			return true
+	return false
+
+
+func set_lod_tier(next_tier: String) -> void:
+	if next_tier == _lod_tier:
+		return
+	lod_transition_log.append({
+		"from": _lod_tier,
+		"tier": next_tier,
+		"sim_sec": snappedf(ai_sim_clock_sec, 0.01),
+		"day": int(controller.total_days_survived) if controller != null else 1,
+	})
+	if lod_transition_log.size() > 32:
+		lod_transition_log.pop_front()
+	_lod_tier = next_tier
 
 
 func _has_emergency_interrupt() -> bool:
@@ -488,122 +517,37 @@ func export_lod_handoff() -> Dictionary:
 		carry_amount,
 		str(State.keys()[int(state)]),
 		job_building_id,
-		_lod_accum_dt
+		_lod_accum_dt,
+		ai_sim_clock_sec,
+		PopulationApi.settle_interval_sec(_lod_tier),
+		lod_transition_log.size()
 	)
 
 
 func _process(delta: float) -> void:
-	if controller == null or state == State.ON_EXPEDITION or is_dead:
+	if controller == null:
 		return
 	var sim_dt: float = delta * controller.time_scale
 	if sim_dt <= 0.0:
 		return
+	sim_step(sim_dt)
 
+
+## Advances one resident by already scaled simulation seconds. Called by WorldScheduler.
+func sim_step(sim_dt: float) -> void:
+	ResidentSimulation.step(self, controller, sim_dt)
+
+
+## Decays view-only timers (hit flash) even when the resident simulation is throttled.
+func advance_view_timers(dt: float) -> void:
 	if _hit_flash_timer > 0.0:
-		_hit_flash_timer -= sim_dt
+		_hit_flash_timer -= dt
 		if _hit_flash_timer <= 0.0 and sprite != null:
 			sprite.modulate = Color.WHITE
 
-	var next_tier: String = _compute_lod_tier()
-	_lod_tier = next_tier
-	var eff_dt: float = sim_dt
-	if next_tier == PopulationApi.LOD_L2_OFFSCREEN_TOWN and not _has_emergency_interrupt():
-		_lod_accum_dt += sim_dt
-		if _lod_accum_dt < PopulationApi.L2_INTERVAL_SEC:
-			return
-		eff_dt = _lod_accum_dt
-		_lod_accum_dt = 0.0
-	elif _lod_accum_dt > 0.0:
-		# Returning to L0/L1 or emergency interrupt: flush accumulated unsettled time exactly once.
-		eff_dt = sim_dt + _lod_accum_dt
-		_lod_accum_dt = 0.0
-
-	_tick_needs(eff_dt)
-	if is_dead:
-		return
-	_tick_ai(eff_dt)
-
 
 func _tick_needs(dt: float) -> void:
-	var season: Dictionary = GameData.SEASONS[controller.season_index]
-	var diff_drain: float = float(GameData.get_difficulty_cfg()["drain_mult"])
-	var has_warm_clothes := clothing_need >= 35.0
-	var food_rate: float = 1.25 * float(season["food_drain"]) * diff_drain
-	if controller.season_index == 3 and has_warm_clothes:
-		food_rate *= 0.75 # Warm clothes conserve energy & firewood in winter
-	var thirst_rate: float = 1.45 * float(season["thirst_drain"]) * diff_drain
-	if controller.drought_timer > 0.0:
-		thirst_rate *= 1.45
-
-	hunger = maxf(0.0, hunger - food_rate * dt)
-	thirst = maxf(0.0, thirst - thirst_rate * dt)
-
-	# Living needs: Clothing, Entertainment, Faith/Prayer
-	var cloth_rate: float = (0.95 if controller.season_index == 3 else 0.45) * diff_drain
-	var ent_rate: float = 0.46 * diff_drain
-	var faith_rate: float = 0.42 * diff_drain
-	clothing_need = maxf(0.0, clothing_need - cloth_rate * dt)
-	entertainment_need = maxf(0.0, entertainment_need - ent_rate * dt)
-	faith_need = maxf(0.0, faith_need - faith_rate * dt)
-
-	if _warn_cooldown > 0.0:
-		_warn_cooldown -= dt
-
-	# Automatic eating when hungry
-	if hunger < 38.0:
-		if controller._consume_resources({"ration": 1}):
-			hunger = minf(100.0, hunger + 72.0)
-			energy = minf(max_energy, energy + 14.0)
-			controller.adjust_morale(1.2)
-		elif controller._consume_resources({"food": 2}):
-			hunger = minf(100.0, hunger + 46.0)
-
-	# Automatic drinking when thirsty
-	if thirst < 38.0:
-		if controller._consume_resources({"water": 2}):
-			thirst = minf(100.0, thirst + 64.0)
-
-	# Automatic dressing when clothing wears out
-	if clothing_need < 42.0:
-		if controller._consume_resources({"clothes": 1}):
-			clothing_need = minf(100.0, clothing_need + 68.0)
-			controller.adjust_morale(1.0)
-
-	# Starvation / Dehydration damage
-	if hunger <= 0.1:
-		_set_status("饥饿!", Color(1.0, 0.35, 0.3))
-		controller.adjust_morale(-1.2 * dt)
-		take_damage(3.4 * dt, "因食物短缺饿死", false)
-		if is_dead:
-			return
-	elif thirst <= 0.1:
-		_set_status("脱水!", Color(1.0, 0.45, 0.25))
-		controller.adjust_morale(-1.4 * dt)
-		take_damage(4.2 * dt, "因水源枯竭脱水而亡", false)
-		if is_dead:
-			return
-
-	# Winter freeze hazard if town lacks campfire/tavern warmth (throttled check)
-	if not is_hiding and controller.season_index == 3:
-		_warmth_check_timer -= dt
-		if _warmth_check_timer <= 0.0:
-			_warmth_check_timer = 0.4
-			_has_warmth_cached = controller.has_warmth_coverage(position)
-		if not _has_warmth_cached:
-			var freeze_dmg := (0.45 if has_warm_clothes else 1.8) * dt
-			take_damage(freeze_dmg, "在严冬暴雪中冻僵", false)
-			if is_dead:
-				return
-			var sick_chance := (0.006 if has_warm_clothes else 0.03) * dt
-			if not is_sick and randf() < sick_chance:
-				is_sick = true
-				_set_status("冻伤生病!", Color(0.6, 0.85, 1.0))
-
-	if is_sick:
-		energy = maxf(0.0, energy - 2.5 * dt)
-		take_damage(1.1 * dt, "因伤病未及时医治离世", false)
-		if is_dead:
-			return
+	ResidentSimulation.tick_needs(self, controller, dt)
 
 
 func _start_fleeing(near_enemy: Node2D = null) -> void:
@@ -662,8 +606,8 @@ func _reveal_from_hiding() -> void:
 func _exit_hiding_to_work() -> void:
 	if is_hiding:
 		_reveal_from_hiding()
-		var ang := randf() * TAU
-		position += Vector2(cos(ang), sin(ang)) * randf_range(10.0, 22.0)
+		var ang := ResidentSimulation.randf_unit(controller) * TAU
+		position += Vector2(cos(ang), sin(ang)) * ResidentSimulation.randf_range_resident(controller, 10.0, 22.0)
 	shelter_building_id = -1
 	shelter_name = ""
 	if carry_amount > 0 and not carry_type.is_empty():
@@ -677,407 +621,11 @@ func _exit_hiding_to_work() -> void:
 
 
 func _tick_ai(dt: float) -> void:
-	ai_sim_clock_sec += dt
-	var speed_mult: float = controller.get_villager_speed_mult() * get_bond_speed_mult()
-	if is_sick or hunger < 15.0 or thirst < 15.0:
-		speed_mult *= 0.65
-	var is_moving := false
-
-	# Priority threat check: regular villagers NEVER fight enemies — they immediately flee to shelter!
-	var near_enemy: Node2D = controller.find_nearest_enemy(position, 360.0)
-	var threat_active: bool = (near_enemy != null) or controller.is_threat_active()
-	if threat_active and state != State.FLEEING and state != State.HIDING:
-		_start_fleeing(near_enemy)
-
-	match state:
-		State.FLEEING:
-			if not threat_active:
-				_exit_hiding_to_work()
-			else:
-				# Re-pick shelter if current target building was destroyed or caught fire
-				if shelter_building_id != -1:
-					var sb: Dictionary = controller.get_building_by_id(shelter_building_id)
-					if sb.is_empty() or bool(sb.get("on_fire", false)):
-						_start_fleeing(near_enemy)
-				var to_shelter := target_pos - position
-				var dist_s := to_shelter.length()
-				if dist_s <= 24.0:
-					_enter_hiding()
-				else:
-					var move_dir := to_shelter / dist_s
-					# If an enemy is dangerously close along the path, veer away from the enemy while heading to shelter
-					if near_enemy != null and is_instance_valid(near_enemy):
-						var from_enemy := position - near_enemy.position
-						var edist := from_enemy.length()
-						if edist > 0.1 and edist < 140.0:
-							var away := from_enemy / edist
-							if (-away).dot(move_dir) > 0.2:
-								var perp := Vector2(-away.y, away.x)
-								if perp.dot(move_dir) < 0.0:
-									perp = -perp
-								move_dir = (away * 0.65 + perp * 0.55 + move_dir * 0.35).normalized()
-					position += move_dir * move_speed * dt * speed_mult * 1.45
-					if sprite != null and absf(move_dir.x) > 0.05:
-						sprite.flip_h = move_dir.x < 0.0
-					is_moving = true
-
-		State.HIDING:
-			if shelter_building_id != -1:
-				var sb: Dictionary = controller.get_building_by_id(shelter_building_id)
-				if sb.is_empty() or bool(sb.get("on_fire", false)):
-					_reveal_from_hiding()
-					if threat_active:
-						_start_fleeing(near_enemy)
-					else:
-						_exit_hiding_to_work()
-					_animate(dt, false)
-					return
-			if not threat_active:
-				_exit_hiding_to_work()
-			else:
-				energy = minf(max_energy, energy + dt * 6.0)
-				_set_status("躲避中", Color(0.55, 0.92, 1.0))
-
-		State.CELEBRATING:
-			celebration_timer -= dt
-			var dist := position.distance_to(target_pos)
-			if dist > 6.0:
-				_move_towards(target_pos, dt * speed_mult * 1.15)
-				is_moving = true
-			else:
-				if sprite != null:
-					sprite.position.y = -absf(sin(Time.get_ticks_msec() * 0.012 + float(get_instance_id() % 10))) * 7.0
-			if celebration_timer <= 0.0:
-				if sprite != null:
-					sprite.position.y = 0.0
-				state = State.IDLE
-				_set_status("")
-
-		State.HEALING:
-			var dist_h := position.distance_to(target_pos)
-			if dist_h > 18.0:
-				_move_towards(target_pos, dt * speed_mult * 0.9)
-				is_moving = true
-			else:
-				hp = minf(max_hp, hp + dt * 18.0)
-				energy = minf(max_energy, energy + dt * 18.0)
-				is_sick = false
-				_update_hp_visual()
-				_set_status("医馆疗伤", Color(0.55, 1.0, 0.72))
-				if hp >= max_hp * 0.95:
-					state = State.IDLE
-					_set_status("")
-
-		State.RESTING:
-			var dist_r := position.distance_to(target_pos)
-			if dist_r > 14.0:
-				_move_towards(target_pos, dt * speed_mult * 0.9)
-				is_moving = true
-			else:
-				var house_bonus := 1.45 if controller.has_house_nearby(position) else 1.0
-				energy = minf(max_energy, energy + dt * 22.0 * house_bonus)
-				if hunger > 25.0 and thirst > 25.0:
-					hp = minf(max_hp, hp + dt * 4.5 * house_bonus)
-				_update_hp_visual()
-				_set_status("休息中", Color(0.85, 0.92, 1.0))
-				if energy >= max_energy * 0.92 and hp >= max_hp * 0.8:
-					state = State.IDLE
-					_set_status("")
-
-		State.EXTINGUISHING:
-			var bld: Dictionary = controller.get_building_by_id(target_building_id)
-			if bld.is_empty() or not bool(bld.get("on_fire", false)):
-				state = State.IDLE
-				_set_status("")
-			else:
-				var bpos: Vector2 = bld["world_pos"]
-				if position.distance_to(bpos) > 36.0:
-					_move_towards(bpos, dt * speed_mult * 1.35)
-					is_moving = true
-				else:
-					work_timer += dt
-					if work_timer >= 0.9:
-						work_timer = 0.0
-						controller.extinguish_building(target_building_id, true)
-						state = State.IDLE
-						_set_status("")
-
-		State.REPAIRING:
-			var bld: Dictionary = controller.get_building_by_id(target_building_id)
-			if bld.is_empty() or float(bld.get("hp", 0)) >= float(bld.get("max_hp", 100)) * 0.98:
-				state = State.IDLE
-				_set_status("")
-			else:
-				var bpos: Vector2 = bld["world_pos"]
-				if position.distance_to(bpos) > 36.0:
-					_move_towards(bpos, dt * speed_mult * 1.1)
-					is_moving = true
-				else:
-					work_timer += dt
-					if sprite != null:
-						sprite.rotation = sin(work_timer * 18.0) * 0.14
-					if work_timer >= 1.1 / controller.get_gather_speed_mult():
-						work_timer = 0.0
-						if sprite != null:
-							sprite.rotation = 0.0
-						if not controller.villager_repair_building(target_building_id):
-							state = State.IDLE
-							_set_status("")
-						energy = maxf(0.0, energy - 6.0)
-
-		State.STRIKING:
-			strike_timer -= dt
-			_set_status("士气低落·罢工!", Color(1.0, 0.42, 0.35))
-			if strike_timer <= 0.0 or controller.morale >= 38.0:
-				state = State.IDLE
-				_set_status("")
-
-		State.HAULING:
-			if position.distance_to(target_pos) > 28.0:
-				if _follow_route_towards(target_pos, dt * speed_mult):
-					is_moving = true
-					ai_long_wait_sec = 0.0
-					ai_wait_state.erase("hauling_dropoff")
-				else:
-					ai_long_wait_sec += dt
-					AgentAiApi.mark_waiting_condition(ai_wait_state, "hauling_dropoff", int(controller.surface_version), ai_sim_clock_sec)
-					_set_status("等待路通", Color(1.0, 0.78, 0.36))
-			else:
-				ai_long_wait_sec = 0.0
-				ai_wait_state.erase("hauling_dropoff")
-				var carry_box := {"type": carry_type, "amount": carry_amount}
-				carry_type = ""
-				carry_amount = 0
-				PopulationApi.deliver_carry(carry_box, controller.resources, controller.resource_cap, func(rtype: String, amt: int) -> void:
-					controller.add_resource(rtype, amt, position)
-				)
-				_clear_route_cache()
-				_update_carry_visual()
-				state = State.IDLE
-				_set_status("")
-
-		State.GATHERING:
-			var rnode: Dictionary = controller.get_resource_node_by_id(target_node_id)
-			if rnode.is_empty() or int(rnode.get("amount", 0)) <= 0:
-				target_node_id = -1
-				_clear_route_cache()
-				state = State.IDLE
-				_set_status("")
-			else:
-				var rpos: Vector2 = rnode["world_pos"]
-				if position.distance_to(rpos) > 32.0:
-					if _follow_route_towards(rpos, dt * speed_mult):
-						is_moving = true
-					else:
-						var s_ver_fail: int = int(controller.surface_version)
-						_unreachable_nodes[target_node_id] = s_ver_fail
-						AgentAiApi.mark_waiting_condition(ai_wait_state, "node_%d" % target_node_id, s_ver_fail, ai_sim_clock_sec)
-						var alt_id: int = controller.find_best_reachable_resource_node_id(position, _get_job_pref_res(), _get_active_unreachable_nodes(), position)
-						if alt_id != -1 and alt_id != target_node_id:
-							target_node_id = alt_id
-							_clear_route_cache()
-						else:
-							target_node_id = -1
-							_clear_route_cache()
-							state = State.IDLE
-							_set_status("")
-				else:
-					work_timer += dt
-					if sprite != null:
-						sprite.rotation = sin(work_timer * 18.0) * 0.14
-					if work_timer >= 1.55 / (controller.get_gather_speed_mult() * get_bond_speed_mult()):
-						work_timer = 0.0
-						if sprite != null:
-							sprite.rotation = 0.0
-						var harvested: Dictionary = controller.harvest_resource_node(target_node_id, 4)
-						if not harvested.is_empty():
-							carry_type = str(harvested["type"])
-							carry_amount = int(harvested["amount"])
-							var crit_ch := get_bond_crit_chance()
-							if crit_ch > 0.0 and randf() < crit_ch:
-								var bonus_amt := 2
-								carry_amount += bonus_amt
-								controller._spawn_floating_text("挚友丰收 +%d!" % bonus_amt, position + Vector2(0, -32), Color(1.0, 0.72, 0.86))
-							_update_carry_visual()
-							energy = maxf(0.0, energy - 9.0)
-							target_pos = controller.get_nearest_dropoff_pos(position)
-							state = State.HAULING
-							_set_status("搬运" + GameData.get_resource_name(carry_type))
-						else:
-							state = State.IDLE
-							_set_status("")
-
-		State.IDLE, State.MOVING:
-			if sprite != null:
-				sprite.rotation = 0.0
-			idle_timer -= dt
-			if idle_timer <= 0.0:
-				idle_timer = 0.35
-				_pick_next_task()
-			elif state == State.MOVING:
-				if position.distance_to(target_pos) > 8.0:
-					_move_towards(target_pos, dt * speed_mult * 0.72)
-					is_moving = true
-				else:
-					state = State.IDLE
-
-	_animate(dt, is_moving)
+	ResidentSimulation.tick_ai(self, controller, dt)
 
 
 func _pick_next_task() -> void:
-	# 0. Safety first: if any threat is active, flee to shelter immediately (never fight!)
-	var near_enemy: Node2D = controller.find_nearest_enemy(position, 360.0)
-	if near_enemy != null or controller.is_threat_active():
-		_start_fleeing(near_enemy)
-		return
-
-	# 0b. Morale strike check when morale drops critically low
-	if controller.morale < 30.0 and randf() < 0.45:
-		state = State.STRIKING
-		strike_timer = randf_range(5.0, 9.0)
-		_set_status("士气低落·罢工!", Color(1.0, 0.42, 0.35))
-		return
-
-	# 1. Heal at clinic if sick or badly injured
-	if (is_sick or hp < max_hp * 0.55) and controller.has_building_type("clinic"):
-		target_pos = controller.get_nearest_building_pos("clinic", position)
-		state = State.HEALING
-		_set_status("前往医馆", Color(0.55, 1.0, 0.72))
-		return
-
-	# Children stay near the town center to rest or play; they never work, repair, extinguish, or gather
-	if is_child():
-		if energy < 24.0:
-			target_pos = controller.get_home_rest_pos(position)
-			state = State.RESTING
-			_set_status("回家休息", Color(0.85, 0.92, 1.0))
-			return
-		var child_anchor: Vector2 = controller.get_town_center_pos()
-		target_pos = child_anchor + Vector2(randf_range(-100.0, 100.0), randf_range(-80.0, 80.0))
-		state = State.MOVING
-		_set_status("玩耍", Color(0.95, 0.92, 0.72))
-		return
-
-	# 2. Fire emergency
-	var burning_id: int = controller.find_burning_building_id(position)
-	if burning_id != -1 and int(controller.resources.get("water", 0)) >= 2:
-		target_building_id = burning_id
-		work_timer = 0.0
-		state = State.EXTINGUISHING
-		_set_status("紧急灭火!", Color(0.45, 0.9, 1.0))
-		return
-
-	# 3. Repair damaged buildings when safe
-	if controller.enemies.is_empty():
-		var dmg_bid: int = controller.find_damaged_building_id(position)
-		if dmg_bid != -1 and int(controller.resources.get("wood", 0)) >= 2:
-			target_building_id = dmg_bid
-			work_timer = 0.0
-			state = State.REPAIRING
-			_set_status("修缮建筑", Color(0.95, 0.85, 0.45))
-			return
-
-	# 4. Rest if tired
-	if energy < 24.0:
-		target_pos = controller.get_home_rest_pos(position)
-		state = State.RESTING
-		_set_status("回家休息", Color(0.85, 0.92, 1.0))
-		return
-
-	# 5-7. Normal work scored through AgentAiApi (need_gain + preference + commitment - travel_cost with hysteresis)
-	var pref_res := _get_job_pref_res()
-	var normal_cands: Array[Dictionary] = []
-
-	var tend_jb: Dictionary = {}
-	var tend_pos: Vector2 = Vector2.ZERO
-	if job_building_id != -1 and pref_res.is_empty():
-		tend_jb = controller.get_building_by_id(job_building_id)
-		if not tend_jb.is_empty() and not bool(tend_jb.get("on_fire", false)):
-			tend_pos = tend_jb["world_pos"]
-			normal_cands.append({
-				"id": "work_tend",
-				"label": get_job_title() + "值守",
-				"need_gain": 16.0,
-				"preference": 10.0,
-				"travel_cost": clampf(position.distance_to(tend_pos) / 48.0, 0.0, 12.0),
-				"feasible": true,
-			})
-
-	var search_origin := position
-	if job_building_id != -1 and not pref_res.is_empty():
-		var jb2: Dictionary = controller.get_building_by_id(job_building_id)
-		if not jb2.is_empty():
-			search_origin = jb2["world_pos"]
-	var node_id: int = controller.find_best_resource_node_id(search_origin, pref_res, _get_active_unreachable_nodes())
-	var gather_node: Dictionary = {}
-	if node_id != -1:
-		gather_node = controller.get_resource_node_by_id(node_id)
-		var gpos: Vector2 = gather_node.get("world_pos", position)
-		var g_key := "node_%d" % node_id
-		var g_feasible: bool = AgentAiApi.can_retry_wait(ai_wait_state, g_key, int(controller.surface_version))
-		normal_cands.append({
-			"id": "gather_res",
-			"label": "采集资源",
-			"need_gain": 24.0 if not pref_res.is_empty() else 20.0,
-			"preference": 8.0 if not pref_res.is_empty() else 4.0,
-			"travel_cost": clampf(position.distance_to(gpos) / 48.0, 0.0, 18.0),
-			"feasible": g_feasible,
-			"blocked_reason": "" if g_feasible else "waiting_condition_change",
-		})
-
-	normal_cands.append({
-		"id": "stroll",
-		"label": "巡逻",
-		"need_gain": 4.0,
-		"preference": 2.0,
-		"travel_cost": 1.0,
-		"feasible": true,
-	})
-
-	var dec: Dictionary = AgentAiApi.decide_normal_work({
-		"current_task_id": ai_current_task_id,
-		"known_messages": ai_known_messages,
-		"commitments": ai_commitments,
-		"wait_state": ai_wait_state,
-		"condition_version": int(controller.surface_version),
-	}, normal_cands, ai_sim_clock_sec)
-	decision_count += 1
-	last_ai_decision = dec
-	ai_next_reeval_time = float(dec.get("next_reeval_time", ai_sim_clock_sec + AgentAiApi.NORMAL_REEVAL_SEC))
-	var chosen_id: String = str(dec.get("chosen_id", ""))
-	if not chosen_id.is_empty():
-		ai_current_task_id = chosen_id
-
-	if chosen_id == "work_tend" and not tend_jb.is_empty():
-		target_pos = tend_pos + Vector2(randf_range(-34.0, 34.0), randf_range(-20.0, 26.0))
-		state = State.MOVING
-		_set_status(get_job_title() + "值守")
-		return
-
-	if chosen_id == "gather_res" and node_id != -1:
-		target_node_id = node_id
-		work_timer = 0.0
-		state = State.GATHERING
-		var rtype := str(gather_node.get("type", "wood"))
-		match rtype:
-			"wood": _set_status("伐木")
-			"stone": _set_status("采石")
-			"ore": _set_status("采铁矿")
-			"gold_ore": _set_status("采金矿")
-			"crystal": _set_status("采晶石")
-			"berry": _set_status("采浆果")
-			_: _set_status("采集")
-		return
-
-	# Fallback stroll near workplace or campfire/town center
-	var anchor: Vector2 = controller.get_town_center_pos()
-	if job_building_id != -1:
-		var jb3: Dictionary = controller.get_building_by_id(job_building_id)
-		if not jb3.is_empty():
-			anchor = jb3["world_pos"]
-	target_pos = anchor + Vector2(randf_range(-110, 110), randf_range(-90, 90))
-	state = State.MOVING
-	_set_status("巡逻")
+	ResidentSimulation.pick_next_task(self, controller)
 
 
 func _move_towards(dest: Vector2, dt: float) -> void:

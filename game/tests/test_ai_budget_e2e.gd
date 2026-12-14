@@ -47,6 +47,16 @@ func _run_all() -> void:
 	var after_hr: Dictionary = budget.can_consume("character_dialogue", t0 + AiBudget.WINDOW_MSEC + 10000)
 	_assert_eq("LLM05_window_resets_after_real_hour", bool(after_hr["ok"]), true)
 
+	# Last-slot race: two different requests pre-check at 99 used, but only one reservation may win.
+	var b_race := AiBudget.new()
+	for i in range(99):
+		b_race.record_attempt("other", 7000 + i, true)
+	var race_a: Dictionary = b_race.record_attempt("character_dialogue", 7100)
+	var race_b: Dictionary = b_race.record_attempt("planning", 7101)
+	_assert_eq("LLM05_last_slot_first_reservation_ok", bool(race_a["ok"]), true)
+	_assert_eq("LLM05_last_slot_second_reservation_blocked", bool(race_b["ok"]), false)
+	_assert_eq("LLM05_last_slot_exactly_100_used", int(b_race.get_snapshot(7102)["used_total"]), 100)
+
 	# Category cap + retry counting (15 planning attempts including retries -> 16th planning fails)
 	var b2 := AiBudget.new()
 	for r in range(15):
@@ -69,6 +79,14 @@ func _run_all() -> void:
 	var sel1: Dictionary = router.select_model({"require_structured": true}, true, 1000)
 	_assert_eq("LLM05_router_picks_only_auth_free", str(sel1.get("model_id", "")), "muse-ember-1.1-free")
 	_assert_eq("LLM05_router_rejected_3_invalid", (sel1["rejected"] as Array).size(), 3)
+
+	# The caller can pin the adapter's declared identity; a model that is not in the authorized
+	# list must not be selectable, even if the adapter claims to have credentials.
+	var sel_pin: Dictionary = router.select_model({"model_id": "muse-ember-1.1-free", "provider_id": "opencode"}, true, 1000)
+	_assert_eq("LLM05_router_identity_pin_ok", str(sel_pin.get("model_id", "")), "muse-ember-1.1-free")
+	var sel_missing: Dictionary = router.select_model({"model_id": "not-installed-model"}, true, 1000)
+	_assert_eq("LLM05_router_unknown_identity_blocked", bool(sel_missing.get("ok", false)), false)
+	_assert_eq("LLM05_router_unknown_identity_reason", str(sel_missing.get("reason", "")), "requested_model_not_configured")
 
 	# Rate limit pauses primary -> NO fallback to paid model in free_only mode!
 	router.mark_rate_limited("opencode", "muse-ember-1.1-free", 1000, 60000)
@@ -96,6 +114,8 @@ func _run_all() -> void:
 	var hit1: Dictionary = cache.lookup(req_base, "facts_flour18_bread6", "muse-ember-1.1-free")
 	_assert_eq("LLM05_cache_hit_same_all", bool(hit1["hit"]), true)
 	_assert_eq("LLM05_cache_hit_never_reexecutes_proposal", bool(hit1["response"]["can_execute_proposal"]), false)
+	_assert_eq("LLM05_cache_hit_candidates_empty", (hit1["response"]["candidates"] as Array).size(), 0)
+	_assert_eq("LLM05_cache_stats_hits_1", int(cache.get_stats()["hits"]), 1)
 
 	var miss_facts: Dictionary = cache.lookup(req_base, "facts_flour10_bread2", "muse-ember-1.1-free")
 	_assert_eq("LLM05_cache_miss_on_fact_change", bool(miss_facts["hit"]), false)

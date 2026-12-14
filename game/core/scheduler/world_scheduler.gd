@@ -6,6 +6,7 @@ const PHASE_ORDER: Array[String] = [
 	"welfare",
 	"taxes",
 	"buildings",
+	"residents",
 	"research",
 	"hero",
 	"projectiles",

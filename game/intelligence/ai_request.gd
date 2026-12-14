@@ -74,6 +74,7 @@ static func build_request(caller_input: Dictionary, gateway_meta: Dictionary) ->
 		"context_version": int(gateway_meta.get("context_version", 1)),
 		"prompt_version": str(copied_input.get("prompt_version", gateway_meta.get("prompt_version", "v1"))),
 		"schema_version": str(copied_input.get("schema_version", gateway_meta.get("schema_version", "v1"))),
+		"target_version": int(copied_input.get("target_version", gateway_meta.get("target_version", -1))),
 		"created_msec": now_msec,
 		"deadline_msec": now_msec + timeout_ms,
 		"strict_context": bool(copied_input.get("strict_context", false)),

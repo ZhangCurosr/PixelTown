@@ -34,6 +34,8 @@ func _ready() -> void:
 
 
 func _run_all() -> void:
+	SfxManager.set_muted(true)
+	SfxManager.stop_all()
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	GameData.pending_load_save = false
 	GameData.cached_save_data = {}
@@ -91,6 +93,48 @@ func _run_all() -> void:
 	_assert_eq("LLM11_chronicle_reuses_issue_1", chron["reused_issue_nos"], [1])
 	_assert_true("LLM11_chronicle_contains_history", str(chron["text"]).contains("发现古驿站"))
 
+	# 2a. Acceptance sample: yield 100->120 (+20%), revenue 500->480 (-4%).
+	var sample_facts := {
+		"day": 14,
+		"season_name": "秋季",
+		"financial_report_available": false,
+		"market_metrics": {
+			"item_name": "金穗麦",
+			"prev_yield": 100,
+			"cur_yield": 120,
+			"prev_revenue": 500,
+			"cur_revenue": 480,
+		},
+	}
+	var iss_sample := NewspaperTask.publish_or_get_issue(c0.ai_press_state, 4, sample_facts)
+	_assert_true("LLM11_sample_yield_plus20", str(iss_sample["facts_column"]).contains("100→120（+20.0%）"))
+	_assert_true("LLM11_sample_revenue_minus4", str(iss_sample["facts_column"]).contains("500→480 金币（-4.0%）"))
+
+	# 2b. Zero baseline MUST report absolute change only (no fake +12000%).
+	var zero_facts := {
+		"day": 16,
+		"season_name": "秋季",
+		"town_name": "无尽边境镇",
+		"financial_report_available": false,
+		"market_metrics": {
+			"item_name": "金穗麦",
+			"prev_yield": 0,
+			"cur_yield": 120,
+			"prev_revenue": 0,
+			"cur_revenue": 480,
+			"source_tx_ids": ["TX-000013"],
+		},
+	}
+	var iss_zero := NewspaperTask.publish_or_get_issue(c0.ai_press_state, 2, zero_facts)
+	_assert_true("LLM11_zero_baseline_absolute_yield", str(iss_zero["facts_column"]).contains("0→120") and str(iss_zero["facts_column"]).contains("仅报绝对变化 +120") and not str(iss_zero["facts_column"]).contains("12000"))
+	_assert_true("LLM11_zero_baseline_absolute_revenue", str(iss_zero["facts_column"]).contains("0→480") and str(iss_zero["facts_column"]).contains("仅报绝对变化 +480") and not str(iss_zero["facts_column"]).contains("48000"))
+	_assert_true("LLM11_zero_baseline_no_percent", not str(iss_zero["facts_column"]).contains("+100.0%") and not str(iss_zero["facts_column"]).contains("%"))
+
+	# 2c. Missing trade records must say unknown instead of implying zero.
+	var missing_facts := {"day": 17, "season_name": "冬季", "financial_report_available": false}
+	var iss_missing := NewspaperTask.publish_or_get_issue(c0.ai_press_state, 3, missing_facts)
+	_assert_true("LLM11_missing_trade_metrics_unknown", str(iss_missing["facts_column"]).contains("本期未收到产量与成交记录") and str(iss_missing["facts_column"]).contains("未知"))
+
 	# 3. Long-term archive volume check (simulate 30 issues -> capped at 24 & stays well under 64 KiB Web budget!)
 	for extra_i in range(2, 32):
 		NewspaperTask.publish_or_get_issue(c0.ai_press_state, extra_i, facts_in)
@@ -119,6 +163,10 @@ func _run_all() -> void:
 	c_rel.queue_free()
 	await get_tree().process_frame
 
+	SfxManager.set_muted(true)
+	SfxManager.stop_all()
+	for _i in range(5):
+		await get_tree().process_frame
 	if _failures.is_empty():
 		print("ALL_AI_NEWS_TESTS_PASSED")
 		get_tree().quit(0)

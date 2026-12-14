@@ -129,6 +129,21 @@ const LOD_L2_OFFSCREEN_TOWN := "L2"
 const LOD_L3_OUTPOST := "L3"
 const LOD_L4_DISTANT := "L4"
 const L2_INTERVAL_SEC: float = 0.40
+const L3_INTERVAL_SEC: float = 5.0
+const L4_INTERVAL_SEC: float = 10.0
+const MAIN_TOWN_RADIUS: float = 1800.0
+
+
+## Returns the low-frequency settlement interval for a LOD tier (0 means settle every step).
+static func settle_interval_sec(tier: String) -> float:
+	match tier:
+		LOD_L2_OFFSCREEN_TOWN:
+			return L2_INTERVAL_SEC
+		LOD_L3_OUTPOST:
+			return L3_INTERVAL_SEC
+		LOD_L4_DISTANT:
+			return L4_INTERVAL_SEC
+	return 0.0
 
 
 ## Classifies a resident into L0..L4 according to focus, camera viewport, town membership, or outpost/distant location.
@@ -159,7 +174,10 @@ static func build_lod_handoff(
 	carry_amount: int,
 	task_state: String,
 	job_building_id: int = -1,
-	unsettled_dt: float = 0.0
+	unsettled_dt: float = 0.0,
+	sim_clock_sec: float = 0.0,
+	settle_interval_sec: float = 0.0,
+	lod_transition_count: int = 0
 ) -> Dictionary:
 	return {
 		"resident_id": rid,
@@ -171,4 +189,7 @@ static func build_lod_handoff(
 		"task_state": task_state,
 		"job_building_id": job_building_id,
 		"unsettled_dt": maxf(0.0, unsettled_dt),
+		"sim_clock_sec": maxf(0.0, sim_clock_sec),
+		"settle_interval_sec": maxf(0.0, settle_interval_sec),
+		"lod_transition_count": maxi(0, lod_transition_count),
 	}

@@ -144,7 +144,7 @@ static func _cycle_selected_turret_target(scene: TownScene) -> void:
 
 
 static func _refresh_inspector(scene: TownScene) -> void:
-	if scene.inspector_panel == null:
+	if scene.is_headless_sim or scene.inspector_panel == null:
 		return
 	if scene.selected_building_id == -1 or not scene.buildings.has(scene.selected_building_id):
 		scene.inspector_panel.visible = false

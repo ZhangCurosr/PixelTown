@@ -8,8 +8,20 @@ extends Node
 const OfflineProvider = preload("res://intelligence/providers/offline_provider.gd")
 const AiFallback = preload("res://intelligence/ai_fallback.gd")
 const AiResponse = preload("res://intelligence/ai_response.gd")
+const DialogueTask = preload("res://intelligence/tasks/dialogue.gd")
 
 var _failures: Array[String] = []
+
+
+class NoCredentialAdapter extends RefCounted:
+	var calls: int = 0
+
+	func get_capabilities() -> Dictionary:
+		return {"provider_id": "probe", "model_id": "probe-free", "has_credentials": false}
+
+	func invoke(_ctx: Dictionary) -> Dictionary:
+		calls += 1
+		return {"ok": true, "text": "不应被调用"}
 
 
 func _assert_eq(label: String, actual: Variant, expected: Variant) -> void:
@@ -66,6 +78,29 @@ func _run_all() -> void:
 	_assert_eq("LLM08_resend_queue_empty", fb.get_pending_resend_count(), 0)
 	var dup_retry := fb.handle_fallback({"request_id": "fb_1", "task": "character_dialogue"}, "retry", ctx)
 	_assert_eq("LLM08_settled_request_not_retried", str(dup_retry["status"]), AiResponse.STATUS_STALE)
+
+	# 2b. Real dialogue path with no credentials: zero provider calls, grounded local line, no resend.
+	var dlg := DialogueTask.new()
+	dlg.reset_session("offline_probe", 1, 1)
+	dlg.remote_enabled = true
+	var no_cred := NoCredentialAdapter.new()
+	dlg.remote_adapter = no_cred
+	dlg.router.set_models([
+		{"provider_id": "probe", "model_id": "probe-free", "authorized": true, "price_input": 0.0, "price_output": 0.0, "supports_structured_output": false},
+	])
+	var dlg_snap: Dictionary = {
+		"day": 2,
+		"season_name": "春季",
+		"residents": {"1": {"name": "阿木", "job_type": "farm", "known_facts": {"food": 40, "weather": "小雨"}}},
+		"events": [],
+	}
+	var dlg_res: Dictionary = dlg.ask_async(1, "你为什么去河边？", dlg_snap, Callable(), 1000)
+	_assert_eq("LLM08_dialogue_no_credentials_fallback", str(dlg_res["status"]), AiResponse.STATUS_FALLBACK)
+	_assert_eq("LLM08_dialogue_no_credentials_calls_0", no_cred.calls, 0)
+	_assert_eq("LLM08_dialogue_no_credentials_reason", str(dlg_res["reason"]), "adapter_identity_or_credentials_missing")
+	_assert_true("LLM08_dialogue_grounded_name", str(dlg_res["text"]).contains("阿木"))
+	dlg.fallback.set_online(true)
+	_assert_eq("LLM08_dialogue_no_resend_after_reconnect", dlg.fallback.get_pending_resend_count(), 0)
 
 	# 3. Real scene 1-day operation parity: AI-disabled baseline vs all 7 failure scenarios
 	var packed: PackedScene = load("res://scenes/main.tscn")

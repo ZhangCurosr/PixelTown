@@ -62,6 +62,27 @@ func _run_all() -> void:
 	var r_occ := ActionValidator.validate_proposal(req_plan, '{"action":"open_branch","cell":"(3, 3)"}', ctx, live_world)
 	_assert_eq("LLM07_occupied_cell_rejected", bool(r_occ["ok"]), false)
 	_assert_eq("LLM07_occupied_reason", str(r_occ["reason"]), "target_cell_occupied")
+	_assert_eq("LLM07_occupied_stage", str(r_occ["stage"]), "live_state")
+
+	# 4b. Target version changed while waiting -> stale even though JSON and action are valid.
+	var req_ver: Dictionary = req_plan.duplicate(true)
+	req_ver["request_id"] = "val_req_ver"
+	req_ver["target_version"] = 7
+	var live_ver: Dictionary = live_world.duplicate(true)
+	live_ver["target_version"] = 8
+	var r_ver := ActionValidator.validate_proposal(req_ver, '{"action":"propose_goal"}', ctx, live_ver)
+	_assert_eq("LLM07_target_version_stale", bool(r_ver["ok"]), false)
+	_assert_eq("LLM07_target_version_reason", str(r_ver["reason"]), "target_version_stale")
+	_assert_eq("LLM07_target_version_stage", str(r_ver["stage"]), "target_version")
+	_assert_eq("LLM07_target_version_zero_side_effect_gold", int(ctrl.resources["gold"]), init_gold)
+	_assert_eq("LLM07_target_version_zero_side_effect_policy", str(ctrl.policy_state.get("route_id", "")), "")
+	var live_same: Dictionary = live_world.duplicate(true)
+	live_same["target_version"] = 7
+	var r_same := ActionValidator.validate_proposal(req_ver, '{"action":"propose_goal"}', ctx, live_same)
+	_assert_eq("LLM07_target_version_same_ok", bool(r_same["ok"]), true)
+	_assert_eq("LLM07_target_version_same_stage", str(r_same["stage"]), "ready")
+	_assert_eq("LLM07_bad_json_stage", str(r_bad.get("stage", "")), "parse")
+	_assert_eq("LLM07_unknown_action_stage", str(r_unk.get("stage", "")), "rules")
 
 	# 5. Cancelled request & duplicate reply -> rejected
 	var r_can := ActionValidator.validate_proposal({"request_id": "val_c", "task": "planning", "character_id": 2, "cancelled": true}, '{"action":"propose_goal"}', ctx, live_world)

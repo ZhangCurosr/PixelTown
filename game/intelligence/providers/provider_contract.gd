@@ -10,6 +10,8 @@ const ERR_TIMEOUT: String = "timeout"
 const ERR_BAD_RESPONSE: String = "bad_response"
 const ERR_UNAVAILABLE: String = "service_unavailable"
 const ERR_NO_STRUCTURED_OUTPUT: String = "no_structured_output"
+const ERR_ASYNC_REQUIRED: String = "async_required"
+const ERR_CANCELLED: String = "cancelled"
 
 
 static func redact_secrets(raw_text: String) -> String:

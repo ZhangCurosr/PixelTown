@@ -35,21 +35,28 @@ flowchart LR
 |建筑索引、生成与放置预览|`building_index`、`construction`、`placement`|
 |资源贴图、采集与位置查询|`resource_views`、`gathering`、`queries`|
 |库存、士气、税率与幸福度|`inventory`、`welfare`|
-|居民生成、岗位、家庭|`residents`、`assignments`、`families`|
+|居民生成、需求与工作决策、岗位、家庭|`residents`、`resident_simulation`、`assignments`、`families`|
 |英雄、驻防、遭遇、灾害和特效|`garrison`、`encounters`、`hazards`、`effects`|
 |日历、天气、节日|`calendar`、`weather`、`festivals`|
-|生产、灌溉、作物、赠礼和委托|`production`、`farming`、`commissions`|
+|生产、产量倍率、灌溉、作物、赠礼和委托|`production`、`assignments`、`farming`、`commissions`|
 |研究、爵位、政策和里程碑|`research`、`rank`、`policy`、`milestones`|
 |商队、外交、分镇运输|`market`、`diplomacy`、`outpost`|
 |远征、遗迹、洞穴和藏品|`expedition`、`landmarks`、`cave`、`museum`|
 |道路、桥、邻里和宠物|`surfaces`、`neighborhood`、`pets`|
-|每日结算、信箱、导演与存读档|`events`、`director`、`persistence`|
+|每日结算、信箱、导演与存读档|`events`、`director`、`persistence`、`resource_snapshot`|
+|快速模拟断点|`sim_checkpoint`（只服务 `perf/fast_sim`）|
 |输入、建筑检视与通用弹窗|`input`、`inspector`、`dialogs`|
 |HUD 装配、面板、状态区和刷新|`hud_build`、`hud_panels`、`hud_status`、`hud_refresh`|
+
+`resident_simulation` 管镇民需求、工作决策、任务租约和搬运；`residents.tick_residents` 按世界秒统一驱动，`villager.sim_step` 只转发，不持节点。`sim_checkpoint` 只给 `perf/fast_sim` 读写断点，常规存档不经过它。`resource_snapshot` 由 `persistence` 在存读档时调用，只存资源节点与区块生成的差异；尚未生成的区块由 `chunks` 延后应用。
 
 ### `game/content/` 静态表
 
 `buildings` 管建筑。`town` 管难度、税率、分类、四季、远征和里程碑。`trade` 管贸易、季节提示、行情和订单。`research` 管分支和科技。`people` 管姓名、关系称号、礼物和特质。`encounters` 管敌人。`garrison` 管英雄与驻防。`icons` 管资源图标。`crops` 管作物。`ranks` 管爵位。仍通过 `GameData.BUILDINGS` 等原名读取。修改数值只改源表，避免两份数据漂移。
+
+### `game/app/` 模型运行时
+
+`game/app/ai_runtime.gd` 读 `user://ai_config.json`，查授权、免费价、额度和功能开关，装可取消的远端适配器；失败回退离线。`game_controller`、田园弹窗和设置弹窗只调它；它只写对话任务的适配器状态，不写世界存档。`game/app/ai_config_store.gd` 只读写这份设备配置。
 
 ## 模块交接模板（政策试点与库存示例）
 
@@ -61,7 +68,7 @@ flowchart LR
   - 提交命令：`Policy.choose(state, route_id, rank, day, gold, debit: Callable) -> Dictionary`、`Policy.build(state, route_id, resources, debit: Callable) -> Dictionary`。
   - 对局订阅与释放（[policy.gd](../../game/scripts/controller/policy.gd)）：`PolicyOps.subscribe_policy_changed(scene, cb) -> Callable`、`PolicyOps.clear_policy_listeners(scene)`（随 `game_controller.gd::_exit_tree` 及弹窗 `tree_exiting` 自动释放）。通知载荷：`{"route_id": String, "projects": Array, "affected": ["production", "commerce", "scholarship"]}`。
 - **状态归属与存档键**：状态归对局实例 `scene.policy_state`（[scene_state.gd](../../game/scripts/controller/scene_state.gd)），模块不持有节点。存档只读写 `extensions.policy`（字段 `route_id`、`chosen_day`、`last_switch_day`、`projects`），写入时保留 `extensions` 下其余未知同级键。读档与新局初始化分开，不依赖 `persistence.gd::_hydrate_people_state_from_data` 顺序。
-- **调用方与消费方**：命令入口 `game_controller.gd::choose_town_policy` / `build_policy_project` → `controller/policy.gd` → `policy_api.gd`；订阅刷新方为 [noble_rank_modal.gd](../../game/scripts/noble_rank_modal.gd) 与 [caravan_market_modal.gd](../../game/scripts/caravan_market_modal.gd)；只读倍率消费方在 `assignments.gd::production_info`、`market.gd::complete_caravan_order`、`research.gd::get_research_speed_mult`。
+- **调用方与消费方**：命令入口 `game_controller.gd::choose_town_policy` / `build_policy_project` → `controller/policy.gd` → `policy_api.gd`；订阅刷新方为 [noble_rank_modal.gd](../../game/scripts/noble_rank_modal.gd) 与 [caravan_market_modal.gd](../../game/scripts/caravan_market_modal.gd)；只读倍率消费方在 `assignments.gd::production_factors`（检视面板经 `production_info`）、`market.gd::complete_caravan_order`、`research.gd::get_research_speed_mult`。
 - **失败行为**：前置条件不足或 `debit` 回调返回 `false` 时，返回 `{"ok": false, "reason": String}`；`policy_state`、库存、HUD 与已建工程保持原状，不发成功通知、不触发 `_save_checkpoint`。
 - **依赖边与约束**：`controller/policy.gd` → `modules/governance/policy_api.gd` → `scripts/town_policy.gd`。模块不引用 `game_controller.gd`、`scene_state.gd`、`*_modal.gd` 或 `pillowfort/storage.gd`。
 - **怎么跑测试**：
@@ -83,7 +90,7 @@ flowchart LR
 
 **政策切换**　旧入口 `choose_town_policy` → `controller/policy.gd` → `Policy.choose` 更新 `policy_state` → `scene._refresh_hud()` → `_notify_policy_changed` 刷新打开的订阅面板 → `scene._save_checkpoint()`。失败返回 `ok=false` 与 `reason`，不发通知不写盘。
 
-**生产取工人**　岗位同步后，`assignments.index_workers` 按居民列表顺序选每栋首名有效工人。索引只在当前同步生产遍历内有效，不入档。检视面板仍按实时岗位查询。两边调用 `production_info`，共用工作状态、天赋、熟练度、政策和邻里倍率。未来若在遍历中途重新分配工人，要重建索引或推迟改派。
+**生产取工人**　岗位同步后，`assignments.index_workers` 按居民列表顺序选每栋首名有效工人。索引只在当前同步生产遍历内有效，不入档。`production.gd` 的生产遍历开头用 `Assignments.get_production_speed_context(scene)` 取一次士气、庆典、爵位和科技倍率；风车和产出类建筑都调 `Assignments.production_factors` 并传同一份上下文，产出类建筑的计时直接乘 `total_mult`。检视面板调 `production_info`，它复用 `production_factors`，再补 `is_manual`、天赋和熟练度的名称/加成等展示字段；`total_mult` 也由 `production_factors` 返回。未来若在遍历中途重新分配工人，要重建索引或推迟改派。
 
 ## 验证命令
 
@@ -132,4 +139,4 @@ godot --headless --path $testGame --fixed-fps 60 res://perf/profile.tscn -- --vi
 
 ### 行为变更记录（ARCH-22）
 
-- 旧档未保存 `active_expedition` 时，读档后保持空远征列表；新档在 `extensions.exploration` 中保存进行中的远征（含 `resident_ids` 稳定编号与剩余时间）及在 `extensions.history` 中保存去重发现与历史记录。
+- 旧档缺少 `active_expedition` 时，远征列表为空。新档把未结束的远征写入 `extensions.exploration`，保留 `resident_ids` 和剩余时间。`extensions.history` 保存去重后的发现与历史记录。

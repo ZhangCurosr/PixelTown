@@ -2,6 +2,7 @@ class_name PastoralModal
 extends RefCounted
 
 const DialogueTask = preload("res://intelligence/tasks/dialogue.gd")
+const AiRuntime = preload("res://app/ai_runtime.gd")
 
 var controller: Node
 var modal_root: ColorRect
@@ -561,6 +562,11 @@ func _get_selected_villager() -> Node2D:
 		for v in valid_list:
 			if int(v.resident_id) == selected_resident_id:
 				return v
+		# The outpost list shares the selection. A main-town fallback would replace it.
+		if controller.outpost_state.get("exists", false):
+			for record in controller.outpost_state.get("residents", []):
+				if record is Dictionary and int(record.get("resident_id", 0)) == selected_resident_id:
+					return null
 	for v in valid_list:
 		if str(v.villager_name) == selected_villager_name:
 			selected_resident_id = int(v.resident_id)
@@ -797,16 +803,21 @@ func _refresh_family_detail_box(sel_v: Node2D) -> void:
 		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead):
 			live_map[int(v.resident_id)] = v
 	_populate_family_links_for_rid(rid, fam, live_map)
+	_refresh_family_memories_label(rid, fam)
 
+
+func _refresh_family_memories_label(rid: int, fam: Dictionary) -> void:
+	if detail_memories_lbl == null:
+		return
 	var raw_mems: Array = (fam.get("memories", {}) as Dictionary).get(str(rid), [])
 	if raw_mems.is_empty():
 		detail_memories_lbl.text = "往事：暂无重要记录"
-	else:
-		var lines: PackedStringArray = []
-		for item in raw_mems:
-			if item is Dictionary:
-				lines.append("• " + Households.format_memory_line(fam, item))
-		detail_memories_lbl.text = "往事（最多记 %d 条）：\n%s" % [Households.MEMORY_CAP, "\n".join(lines)]
+		return
+	var lines: PackedStringArray = []
+	for item in raw_mems:
+		if item is Dictionary:
+			lines.append("• " + Households.format_memory_line(fam, item))
+	detail_memories_lbl.text = "往事（最多记 %d 条）：\n%s" % [Households.MEMORY_CAP, "\n".join(lines)]
 
 
 func _render_outpost_resident_detail(ores: Dictionary) -> void:
@@ -831,12 +842,17 @@ func _render_outpost_resident_detail(ores: Dictionary) -> void:
 	detail_quote_lbl.text = "「%s」目前正在分镇驻守，无法直接在主镇送礼。" % vname
 	if detail_family_stage_lbl != null:
 		detail_family_stage_lbl.text = "阶段：成年 · 驻分镇"
+	if detail_portrait_rect != null:
+		var o_job: String = str(ores.get("job_type", ""))
+		var o_variant: int = int(ores.get("appearance_variant", 0))
+		detail_portrait_rect.texture = VillagerAppearance.get_custom_sprite_texture(o_job, o_variant)
 	var fam: Dictionary = controller.family_state if controller.family_state is Dictionary else {}
 	var live_map: Dictionary = {}
 	for v in controller.villagers:
 		if is_instance_valid(v) and not v.is_queued_for_deletion() and not bool(v.is_dead):
 			live_map[int(v.resident_id)] = v
 	_populate_family_links_for_rid(rid, fam, live_map)
+	_refresh_family_memories_label(rid, fam)
 
 
 func _populate_family_links_for_rid(rid: int, fam: Dictionary, live_map: Dictionary) -> void:
@@ -870,10 +886,14 @@ func _populate_family_links_for_rid(rid: int, fam: Dictionary, live_map: Diction
 	for spec in link_specs:
 		var trid: int = int(spec["rid"])
 		var role: String = str(spec["role"])
+		var rel_txt: String = " · 关系分 %d/100" % Households.get_bond_score(fam, rid, trid)
+		var rel_day: int = _latest_family_memory_day(fam, rid, trid)
+		if rel_day > 0:
+			rel_txt += " · 最近第 %d 天" % rel_day
 		var target_v: Node2D = live_map.get(trid, null)
 		if target_v != null:
 			var jbtn := Button.new()
-			jbtn.text = "%s: #%d %s" % [role, trid, str(target_v.villager_name)]
+			jbtn.text = "%s: #%d %s%s" % [role, trid, str(target_v.villager_name), rel_txt]
 			jbtn.focus_mode = Control.FOCUS_NONE
 			jbtn.add_theme_font_size_override("font_size", 11)
 			UITheme.style_button(jbtn, "compact")
@@ -889,7 +909,7 @@ func _populate_family_links_for_rid(rid: int, fam: Dictionary, live_map: Diction
 		elif outpost_map.has(trid):
 			var ores_d: Dictionary = outpost_map[trid]
 			var obtn := Button.new()
-			obtn.text = "%s: #%d %s（驻分镇）" % [role, trid, str(ores_d.get("name", ""))]
+			obtn.text = "%s: #%d %s（驻分镇）%s" % [role, trid, str(ores_d.get("name", "")), rel_txt]
 			obtn.focus_mode = Control.FOCUS_NONE
 			obtn.add_theme_font_size_override("font_size", 11)
 			UITheme.style_button(obtn, "compact")
@@ -905,20 +925,20 @@ func _populate_family_links_for_rid(rid: int, fam: Dictionary, live_map: Diction
 		else:
 			var old_name: String = str(names_map.get(str(trid), "#%d" % trid))
 			var dead_lbl := Label.new()
-			dead_lbl.text = "%s: %s（已故/离开）" % [role, old_name]
+			dead_lbl.text = "%s: %s（已故/离开）%s" % [role, old_name, rel_txt]
 			dead_lbl.add_theme_font_size_override("font_size", 11)
 			dead_lbl.add_theme_color_override("font_color", Color(0.72, 0.72, 0.76))
 			detail_family_links_flow.add_child(dead_lbl)
-	var raw_mems: Array = (fam.get("memories", {}) as Dictionary).get(str(rid), [])
-	if detail_memories_lbl != null:
-		if raw_mems.is_empty():
-			detail_memories_lbl.text = "往事：暂无重要记录"
-		else:
-			var lines: PackedStringArray = []
-			for item in raw_mems:
-				if item is Dictionary:
-					lines.append("• " + Households.format_memory_line(fam, item))
-			detail_memories_lbl.text = "往事（最多记 %d 条）：\n%s" % [Households.MEMORY_CAP, "\n".join(lines)]
+
+
+func _latest_family_memory_day(fam: Dictionary, rid: int, other_rid: int) -> int:
+	var best_day: int = 0
+	var mems: Variant = (fam.get("memories", {}) as Dictionary).get(str(rid), [])
+	if mems is Array:
+		for item in mems:
+			if item is Dictionary and int((item as Dictionary).get("other_rid", 0)) == other_rid:
+				best_day = maxi(best_day, int((item as Dictionary).get("day", 0)))
+	return best_day
 
 
 func _refresh_commissions_tab() -> void:
@@ -1265,12 +1285,25 @@ func _build_dialogue_snapshot() -> Dictionary:
 	}
 
 
+## Refresh device settings for managed dialogue without replacing an injected adapter.
+func _configure_dialogue_runtime() -> void:
+	if dialogue_task == null:
+		return
+	if dialogue_task.remote_adapter != null and AiRuntime.get_active_adapter(dialogue_task) != dialogue_task.remote_adapter:
+		return
+	AiRuntime.configure_dialogue(controller, dialogue_task)
+
+
 ## Submits a dialogue question for the currently selected resident; supports deferred remote or offline fallback.
 func submit_resident_question(question: String, defer_remote: bool = false) -> Dictionary:
 	var q_txt: String = question.strip_edges()
 	if q_txt.is_empty():
 		return {"ok": false, "reason": "empty_question"}
+	# One reply slot per panel. A late answer must not replace the latest question.
+	if not _active_chat_req_id.is_empty():
+		cancel_resident_question()
 	_sync_dialogue_target(selected_resident_id)
+	_configure_dialogue_runtime()
 	var rid_at_send: int = selected_resident_id
 	if chat_status_lbl != null:
 		chat_status_lbl.text = "等待回应中…"

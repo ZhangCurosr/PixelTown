@@ -1,12 +1,19 @@
 ## Godot 4.5+ · res://tests/test_ai_memory_e2e.tscn
 ## Resident reflection, capped recent memories (8), traceable important summaries, and adopted life goals.
-## Never mutates or replaces Households.memories or original town event logs; prevents rumor->firsthand promotion.
+## Family events use one "family:<rid>:<day>:<kind>:<other_rid>" ID for live hooks and legacy
+## backfill, so replaying the same event ID never records a second copy. Never mutates or replaces
+## Households.memories or original town event logs; prevents rumor->firsthand promotion.
 extends RefCounted
 
 const RECENT_CAP: int = 8
 const IMPORTANT_CAP: int = 16
 const GOAL_CAP: int = 8
 const SUMMARY_MAX_LEN: int = 140
+
+
+## Stable family-event ID shared with household memory writers so backfill and live hooks deduplicate.
+static func family_event_id(resident_id: int, day_num: int, kind: String, other_rid: int) -> String:
+	return "family:%d:%d:%s:%d" % [resident_id, day_num, kind, other_rid]
 
 
 static func make_default_state() -> Dictionary:
@@ -58,6 +65,7 @@ static func record_experience(
 	if not (mem_state.get("seen_keys") is Dictionary):
 		mem_state["seen_keys"] = {}
 	var seen: Dictionary = mem_state["seen_keys"]
+	# Dedup strictly by event ID for this resident; other residents keep their own provenance.
 	var dedup_key: String = "%d:%s" % [resident_id, evt_id]
 	if seen.has(dedup_key):
 		return {"ok": true, "duplicate": true, "reason": "already_recorded"}

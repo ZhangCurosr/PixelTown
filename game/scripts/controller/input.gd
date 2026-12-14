@@ -22,6 +22,10 @@ static func _handle_camera_keyboard(scene: TownScene, delta: float) -> void:
 static func _unhandled_input(scene: TownScene, event: InputEvent) -> void:
 	if scene.is_game_over:
 		return
+	if _is_journal_open(scene):
+		if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_ESCAPE or event.keycode == KEY_J):
+			_close_journal(scene)
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_ESCAPE:
@@ -78,7 +82,7 @@ static func _unhandled_input(scene: TownScene, event: InputEvent) -> void:
 				scene._toggle_hero_garrison_modal()
 			KEY_V:
 				scene._open_pastoral_modal(0)
-			KEY_B:
+			KEY_N:
 				scene._open_pastoral_modal(1)
 			KEY_Q:
 				scene.cast_hero_whirlwind()
@@ -91,6 +95,8 @@ static func _unhandled_input(scene: TownScene, event: InputEvent) -> void:
 			KEY_3: scene._set_time_scale(3.0)
 			KEY_H:
 				scene.camera.position = scene.get_town_center_pos()
+			KEY_J:
+				_open_journal(scene)
 
 	elif event is InputEventMouseMotion:
 		var wpos := scene.get_global_mouse_position()
@@ -233,7 +239,7 @@ static func _unhandled_input(scene: TownScene, event: InputEvent) -> void:
 
 
 static func _handle_world_click(scene: TownScene, wpos: Vector2) -> void:
-	if scene._is_any_blocking_modal_open() or Engine.get_process_frames() == scene._modal_closed_frame:
+	if _is_journal_open(scene) or scene._is_any_blocking_modal_open() or Engine.get_process_frames() == scene._modal_closed_frame:
 		return
 	var cell := scene._world_to_cell(wpos)
 
@@ -296,8 +302,7 @@ static func _handle_world_click(scene: TownScene, wpos: Vector2) -> void:
 	if occ_id > 0 and scene.buildings.has(occ_id):
 		var b: Dictionary = scene.buildings[occ_id]
 		if bool(b["on_fire"]):
-			if int(scene.resources["water"]) >= 5:
-				scene.resources["water"] -= 5
+			if scene._consume_resources({"water": 5}):
 				scene.extinguish_building(occ_id, false)
 			else:
 				scene.show_alert("水源不足（需要 5 水源）！快建水井或通过集市换水！", Color(1.0, 0.45, 0.3), 3.0)
@@ -322,3 +327,36 @@ static func _handle_world_click(scene: TownScene, wpos: Vector2) -> void:
 		if scene.landmark_cell_index.has(cell) and scene.is_cell_unlocked(cell):
 			scene.open_landmark_modal(str(scene.landmark_cell_index[cell]))
 			return
+
+
+static func _journal(scene: TownScene) -> Variant:
+	return scene.get_meta("town_journal_modal", null)
+
+
+static func _is_journal_open(scene: TownScene) -> bool:
+	var journal: Variant = _journal(scene)
+	return journal != null and journal.is_open()
+
+
+static func _open_journal(scene: TownScene) -> void:
+	var journal: Variant = _journal(scene)
+	if journal == null or not _can_open_journal(scene):
+		return
+	SfxManager.play_sfx("click", 0.04, -3.0)
+	if not journal.is_open():
+		journal.open(0)
+
+
+static func _can_open_journal(scene: TownScene) -> bool:
+	if scene.is_game_over:
+		return false
+	if scene._is_any_blocking_modal_open():
+		return false
+	var tree: SceneTree = scene.get_tree()
+	return tree == null or not tree.paused
+
+
+static func _close_journal(scene: TownScene) -> void:
+	var journal: Variant = _journal(scene)
+	if journal != null and journal.is_open():
+		journal.close()

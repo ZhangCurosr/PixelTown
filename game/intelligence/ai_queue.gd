@@ -96,6 +96,11 @@ func pump(now_msec: int = -1) -> Array[Dictionary]:
 	while idx < _pending.size() and _in_flight.size() < MAX_CONCURRENCY:
 		var cand: Dictionary = _pending[idx]
 		var c_req: Dictionary = cand["req"]
+		var rid: String = str(c_req["request_id"])
+		# A request may have been settled through the gateway directly while it sat in this queue.
+		if gateway.get_queued_request(rid).is_empty():
+			_pending.remove_at(idx)
+			continue
 		var prio: int = int(c_req.get("priority", 3))
 		var bg_running: int = 0
 		for fl_v in _in_flight.values():
@@ -106,7 +111,6 @@ func pump(now_msec: int = -1) -> Array[Dictionary]:
 			continue
 
 		_pending.remove_at(idx)
-		var rid: String = str(c_req["request_id"])
 		_in_flight[rid] = {"req": c_req, "cb": cand["cb"], "started_msec": t_ms}
 		peak_concurrency = maxi(peak_concurrency, _in_flight.size())
 		var now_bg: int = 0
@@ -144,15 +148,43 @@ func complete_in_flight(request_id: String, raw_outcome: Dictionary, now_msec: i
 	return resp
 
 
-## Cancels an active/pending request cleanly and drops UI callback so closing dialog never reopens it.
-func cancel(request_id: String, reason: String = "modal_closed", now_msec: int = -1) -> Dictionary:
+## Cancels an active/pending request cleanly. By default the UI callback is dropped so closing a
+## dialog never reopens it; pass notify_caller=true when a caller needs exactly one cancelled result.
+func cancel(request_id: String, reason: String = "modal_closed", now_msec: int = -1, notify_caller: bool = false) -> Dictionary:
+	var cb: Callable = Callable()
+	if _in_flight.has(request_id):
+		cb = (_in_flight[request_id] as Dictionary).get("cb", Callable())
 	_in_flight.erase(request_id)
 	for i in range(_pending.size() - 1, -1, -1):
 		if str((_pending[i]["req"] as Dictionary).get("request_id", "")) == request_id:
+			if not cb.is_valid():
+				cb = _pending[i].get("cb", Callable())
 			_pending.remove_at(i)
 	var resp: Dictionary = gateway.cancel(request_id, reason)
+	if notify_caller and cb.is_valid() and str(resp.get("status", "")) == AiResponse.STATUS_CANCELLED:
+		cb.call(resp)
 	pump(now_msec)
 	return resp
+
+
+## Drives deadline sweeps and eligible dispatches from the caller's timer/_process tick.
+## It never waits for a network reply and can safely be called every frame.
+func tick(now_msec: int = -1) -> Array[Dictionary]:
+	return pump(now_msec)
+
+
+## True while a request is queued or in flight in this queue.
+func is_active_request(request_id: String) -> bool:
+	if _in_flight.has(request_id):
+		return true
+	for entry in _pending:
+		if str((entry["req"] as Dictionary).get("request_id", "")) == request_id:
+			return true
+	return false
+
+
+func get_terminal_counts() -> Dictionary:
+	return gateway.get_terminal_counts()
 
 
 ## Switches session/save: cancels all queued/in-flight work and guarantees late replies resolve stale.

@@ -1,6 +1,8 @@
 ## Godot 4.5+ · res://tests/test_people_e2e.tscn
 ## Pure simulation rules for building recipes (e.g., windmill wheat -> flour), multipliers,
 ## seasonal dormancy, and halt diagnostics. Delegates all inventory mutations to InventoryApi.
+## A batch only starts when the whole output fits, so a near-full warehouse cannot silently
+## discard overflow that was already paid for in inputs.
 ## No scene, UI, persistence, or Node dependencies.
 extends RefCounted
 
@@ -103,19 +105,21 @@ static func tick_building_recipe(
 	var yield_mult: float = float(multipliers.get("yield_mult", 1.0))
 	var target_amt: int = maxi(1, int(round(float(recipe.get("produce_amount", 1)) * lv_mult * yield_mult)))
 
-	if not ptype.is_empty() and not InventoryApi.is_uncapped(ptype) and int(resources.get(ptype, 0)) >= resource_cap:
-		return {
-			"ok": false,
-			"timer": 0.0,
-			"progress_ratio": 0.0,
-			"effective_mult": eff_mult,
-			"produced": {},
-			"overflow": {ptype: target_amt},
-			"consumed": {},
-			"halted_reason": "warehouse_full",
-			"status_note": "仓库已满，暂停产出",
-			"grant_worker_xp": 0,
-		}
+	if not ptype.is_empty() and not InventoryApi.is_uncapped(ptype):
+		var space: int = maxi(0, resource_cap - int(resources.get(ptype, 0)))
+		if space < target_amt:
+			return {
+				"ok": false,
+				"timer": 0.0,
+				"progress_ratio": 0.0,
+				"effective_mult": eff_mult,
+				"produced": {},
+				"overflow": {ptype: target_amt},
+				"consumed": {},
+				"halted_reason": "warehouse_full",
+				"status_note": "仓库已满，暂停产出",
+				"grant_worker_xp": 0,
+			}
 
 	var icost: Dictionary = recipe.get("input_cost", {})
 	var consumed: Dictionary = {}

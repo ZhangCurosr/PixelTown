@@ -2,7 +2,6 @@
 extends RefCounted
 
 const PolicyApi = preload("res://modules/governance/policy_api.gd")
-const TownPolicy = preload("res://scripts/town_policy.gd")
 
 
 ## Returns a deep-copied read-only snapshot of the current settlement policy & resources.
@@ -18,7 +17,7 @@ static func get_policy_snapshot(
 	var switched_day: int = int(pcopy.get("last_switch_day", pcopy.get("chosen_day", 0)))
 	var cooldown_rem: int = 0
 	if not cur_route.is_empty():
-		cooldown_rem = maxi(0, TownPolicy.SWITCH_COOLDOWN_DAYS - maxi(0, total_days_survived - switched_day))
+		cooldown_rem = maxi(0, PolicyApi.SWITCH_COOLDOWN_DAYS - maxi(0, total_days_survived - switched_day))
 	var projs: Array = (pcopy.get("projects", []) as Array).duplicate()
 	return {
 		"policy_state": pcopy,
@@ -30,7 +29,7 @@ static func get_policy_snapshot(
 		"gold": int(rcopy.get("gold", 0)),
 		"resources": rcopy,
 		"cooldown_remaining": cooldown_rem,
-		"switch_cost": 0 if cur_route.is_empty() else TownPolicy.SWITCH_GOLD_COST,
+		"switch_cost": 0 if cur_route.is_empty() else PolicyApi.SWITCH_GOLD_COST,
 	}
 
 

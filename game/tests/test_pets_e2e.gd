@@ -6,6 +6,11 @@
 # Does not: Overwrite player saves when launched from an isolated test project copy.
 extends Node
 
+const TEST_WORLD_SEED: int = 9901
+const TEST_HOUSE_CELL: Vector2i = Vector2i(-3, 4)
+const TEST_OWNER_CELL: Vector2i = Vector2i(-3, 2)
+const ACCEPTED_HOME_RADIUS_TILES: float = 3.0
+
 var _failures: Array[String] = []
 var _capture_dir: String = ""
 
@@ -26,6 +31,38 @@ func _assert_true(label: String, cond: bool, detail: String = "") -> void:
 		var msg := "FAIL | %s | %s" % [label, detail]
 		print(msg)
 		_failures.append(msg)
+
+
+func _clear_test_world(ctrl: Node) -> void:
+	for r_id in ctrl.resource_nodes.keys().duplicate():
+		var rn: Dictionary = ctrl.resource_nodes[r_id]
+		ctrl.occupancy.erase(rn["cell"])
+		if is_instance_valid(rn["node"]):
+			(rn["node"] as Node).queue_free()
+	ctrl.resource_nodes.clear()
+	ctrl.chunk_resource_ids.clear()
+	ctrl._unlocked_res_ids.clear()
+	# This scene does not assert landmarks; random chunk landmarks must not block the cat or pad.
+	ctrl._reset_landmarks_state()
+	for x in range(-6, 1):
+		for y in range(0, 8):
+			ctrl.surfaces.erase(Vector2i(x, y))
+
+
+func _pad_blockers(ctrl: Node) -> Array[String]:
+	var blockers: Array[String] = []
+	for cell in [TEST_HOUSE_CELL, TEST_OWNER_CELL]:
+		if not ctrl.is_cell_unlocked(cell):
+			blockers.append("locked@%s" % str(cell))
+		if ctrl.get_terrain_at(cell) == SurfaceRules.TERRAIN_WATER:
+			blockers.append("water@%s" % str(cell))
+		if ctrl.occupancy.has(cell):
+			blockers.append("occ@%s" % str(cell))
+		if ctrl.landmark_cell_index.has(cell):
+			blockers.append("landmark@%s" % str(cell))
+		if not ctrl.surface_at(cell).is_empty():
+			blockers.append("surface@%s" % str(cell))
+	return blockers
 
 
 func _ready() -> void:
@@ -61,6 +98,7 @@ func _capture(path: String) -> void:
 
 
 func _run_all() -> void:
+	GameData.force_world_seed = TEST_WORLD_SEED
 	var packed: PackedScene = load("res://scenes/main.tscn")
 
 	# --- 07-A: 0 houses -> 0 cats; 0 water -> 0 ducks; house spawns 1 cat; camera pan 10x keeps max 1 cat ---
@@ -95,14 +133,12 @@ func _run_all() -> void:
 	_assert_eq("07A_ducks_do_not_change_villagers", ctrl.villagers.size(), v_count_before)
 	_assert_eq("07A_ducks_do_not_change_enemies", ctrl.enemies.size(), e_count_before)
 
-	# Spawn first house -> 1 cat spawns near house
-	var hcell := Vector2i(0, 2)
-	for dy in range(1, 5):
-		for dx in range(-3, 4):
-			var cand := Vector2i(dx, dy)
-			if ctrl.can_place_building_terrain_only("house", cand):
-				hcell = cand
-				break
+	# Spawn first house -> 1 cat spawns near house (fixed dry cell; random blockers cleared first)
+	_clear_test_world(ctrl)
+	var pad_blockers: Array[String] = _pad_blockers(ctrl)
+	_assert_true("07A_test_pad_clear", pad_blockers.is_empty(), str(pad_blockers))
+	_assert_eq("07A_test_house_cell_placeable", ctrl.can_place_building_terrain_only("house", TEST_HOUSE_CELL), true)
+	var hcell: Vector2i = TEST_HOUSE_CELL
 	var hbid: int = ctrl._spawn_building("house", hcell, true)
 	_assert_true("07A_house_placed", hbid != -1)
 	_assert_eq("07A_first_house_spawns_1_cat", ctrl.town_cats.size(), 1)
@@ -116,6 +152,36 @@ func _run_all() -> void:
 	_assert_eq("07A_pan_10x_still_1_cat", ctrl.town_cats.size(), 1)
 
 	var cat: Node2D = ctrl.town_cats[0]
+	# Home wander boundary: 3.0 tiles includes axis (3,0), excludes diagonal (3,1)=sqrt(10).
+	var cat_spawn_pos: Vector2 = cat.position
+	var cat_rng_state: int = cat._rng.state
+	var sampled_targets: int = 0
+	var max_wander_tiles: float = 0.0
+	for seed_i in range(64):
+		cat.position = ctrl._cell_to_world(cat.home_cell)
+		cat.path_cells.clear()
+		cat.path_index = 0
+		cat.is_moving = false
+		cat._blocked_retry_timer = 0.0
+		cat._blocked_surf_ver = -1
+		cat._rng.seed = seed_i
+		cat._pick_home_wander_target(cat.home_cell)
+		if cat.path_cells.is_empty():
+			continue
+		var goal_cell: Vector2i = cat.path_cells[cat.path_cells.size() - 1]
+		max_wander_tiles = maxf(max_wander_tiles, Vector2(goal_cell - cat.home_cell).length())
+		sampled_targets += 1
+	cat._rng.state = cat_rng_state
+	cat.position = cat_spawn_pos
+	cat.path_cells.clear()
+	cat.path_index = 0
+	cat.is_moving = false
+	cat._blocked_retry_timer = 0.0
+	cat._blocked_surf_ver = -1
+	_assert_true("07B_home_radius_constant_matches_acceptance", is_equal_approx(float(cat.HOME_RADIUS_TILES), ACCEPTED_HOME_RADIUS_TILES), "radius=%.2f" % float(cat.HOME_RADIUS_TILES))
+	_assert_true("07B_home_wander_targets_within_3_tiles", sampled_targets > 0 and max_wander_tiles <= ACCEPTED_HOME_RADIUS_TILES + 0.001, "sampled=%d max=%.4f" % [sampled_targets, max_wander_tiles])
+	_assert_true("07B_home_radius_excludes_diagonal_3_1", Vector2(3, 1).length() > ACCEPTED_HOME_RADIUS_TILES, "diag=%.4f radius=%.1f" % [Vector2(3, 1).length(), ACCEPTED_HOME_RADIUS_TILES])
+	_assert_true("07B_home_radius_includes_axis_3_0", Vector2(3, 0).length() <= ACCEPTED_HOME_RADIUS_TILES, "axis=%.1f radius=%.1f" % [Vector2(3, 0).length(), ACCEPTED_HOME_RADIUS_TILES])
 	ctrl.camera.position = cat.position
 	ctrl.camera.zoom = Vector2(1.4, 1.4)
 	await _capture("07b_cat_at_house.png")
@@ -240,7 +306,7 @@ func _run_all() -> void:
 	_assert_eq("07D_assigned_exact_rid", int(ctrl.pet_state["companion_rid"]), dup_amu_rid)
 
 	# Move dup_amu far on land -> cat follows dup_amu within <= 84px, NOT first_amu!
-	var owner_goal: Vector2 = ctrl._cell_to_world(Vector2i(-3, 2))
+	var owner_goal: Vector2 = ctrl._cell_to_world(TEST_OWNER_CELL)
 	dup_amu.position = owner_goal
 	ctrl.villagers[0].position = ctrl._cell_to_world(Vector2i(4, -3))
 	cat.position = ctrl._cell_to_world(hcell)
@@ -248,13 +314,34 @@ func _run_all() -> void:
 		ctrl._tick_town_animals(0.1)
 	_assert_true("07D_follows_selected_dup_amu", cat.position.distance_to(dup_amu.position) <= 84.0, "d=%.1f" % cat.position.distance_to(dup_amu.position))
 
+	# Owner walks onto the cat -> it backs off and keeps 1-2 tiles, stable while the owner stands still.
+	cat.position = dup_amu.position
+	cat.path_cells.clear()
+	cat.path_index = 0
+	for _step in range(80):
+		ctrl._tick_town_animals(0.1)
+	var steady_min_d: float = INF
+	var steady_max_d: float = 0.0
+	for _step in range(40):
+		ctrl._tick_town_animals(0.1)
+		var d: float = cat.position.distance_to(dup_amu.position)
+		steady_min_d = minf(steady_min_d, d)
+		steady_max_d = maxf(steady_max_d, d)
+	_assert_true("07D_follow_keeps_min_1_tile", steady_min_d >= 48.0 and steady_max_d <= 96.0, "min=%.1f max=%.1f" % [steady_min_d, steady_max_d])
+
 	# Owner departs on expedition -> cat heads home; returns -> cat follows again
 	dup_amu.state = dup_amu.State.ON_EXPEDITION
 	dup_amu.visible = false
+	var route_violations: Array[String] = []
 	for _step in range(120):
 		ctrl._tick_town_animals(0.1)
+		if not cat.path_cells.is_empty():
+			var goal_cell: Vector2i = cat.path_cells[cat.path_cells.size() - 1]
+			if Vector2(goal_cell - cat.home_cell).length() > ACCEPTED_HOME_RADIUS_TILES + 0.001:
+				route_violations.append(str(goal_cell))
 	var home_w: Vector2 = ctrl._cell_to_world(cat.home_cell)
 	_assert_true("07D_owner_expedition_cat_returns_home", cat.position.distance_to(home_w) <= 144.0, "d_home=%.1f" % cat.position.distance_to(home_w))
+	_assert_true("07D_expedition_routes_within_home_radius", route_violations.is_empty(), str(route_violations))
 	dup_amu.state = dup_amu.State.IDLE
 	dup_amu.visible = true
 	for _step in range(120):
@@ -296,6 +383,7 @@ func _run_all() -> void:
 	ctrl_rel.queue_free()
 	GameData.pending_load_save = false
 	GameData.cached_save_data = {}
+	GameData.force_world_seed = -1
 
 	if _failures.is_empty():
 		print("ALL_07_TESTS_PASSED")

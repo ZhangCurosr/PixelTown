@@ -123,6 +123,29 @@ func _run_all() -> void:
 	q.complete_in_flight(str(r_ui["request_id"]), {"status": AiResponse.STATUS_OK, "text": "不应弹回"}, 22100)
 	_assert_eq("LLM04_modal_close_no_callback", int(late_cb["count"]), 0)
 
+	# Explicit caller notification: exactly one cancelled callback, then a late reply stays stale.
+	var notified: Dictionary = {"count": 0, "status": ""}
+	var r_notify: Dictionary = q.enqueue({
+		"task": "character_dialogue",
+		"character_id": 1,
+		"priority": "interactive",
+		"message": "通知取消",
+	}, func(resp: Dictionary) -> void:
+		notified["count"] = int(notified["count"]) + 1
+		notified["status"] = str(resp["status"])
+	, 23000)
+	var rid_notify: String = str(r_notify["request_id"])
+	_assert_eq("LLM04_notify_caller_active", q.is_active_request(rid_notify), true)
+	var can_notify: Dictionary = q.cancel(rid_notify, "caller_cancelled", 23050, true)
+	_assert_eq("LLM04_notify_caller_cancelled", str(can_notify["status"]), AiResponse.STATUS_CANCELLED)
+	_assert_eq("LLM04_notify_caller_exactly_once", int(notified["count"]), 1)
+	_assert_eq("LLM04_notify_caller_status", str(notified["status"]), AiResponse.STATUS_CANCELLED)
+	var late_notify: Dictionary = q.complete_in_flight(rid_notify, {"status": AiResponse.STATUS_OK, "text": "late"}, 23100)
+	_assert_eq("LLM04_notify_caller_late_stale", str(late_notify["status"]), AiResponse.STATUS_STALE)
+	_assert_eq("LLM04_notify_caller_still_once", int(notified["count"]), 1)
+	_assert_eq("LLM04_notify_caller_not_active", q.is_active_request(rid_notify), false)
+	_assert_true("LLM04_terminal_counts_cancelled", int(q.get_terminal_counts()["cancelled"]) >= 2, str(q.get_terminal_counts()))
+
 	ctrl.queue_free()
 	await get_tree().process_frame
 

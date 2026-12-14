@@ -49,6 +49,7 @@ const CaveOps = preload("res://scripts/controller/cave.gd")
 const OutpostOps = preload("res://scripts/controller/outpost.gd")
 const SimClock = preload("res://core/clock/sim_clock.gd")
 const WorldScheduler = preload("res://core/scheduler/world_scheduler.gd")
+const AiRuntime = preload("res://app/ai_runtime.gd")
 
 
 func _ready() -> void:
@@ -58,7 +59,12 @@ func _ready() -> void:
 	fx_root.controller = self
 	_init_world_scheduler()
 
-	_build_hud()
+	# Fast-forward callers set is_headless_sim before add_child(): keep only an empty
+	# HUD layer so existing hide calls work, and skip building the full control tree.
+	if is_headless_sim:
+		_init_headless_hud_layer()
+	else:
+		_build_hud()
 
 	if GameData.pending_load_save and not GameData.cached_save_data.is_empty():
 		_hydrate_from_save(GameData.cached_save_data)
@@ -69,9 +75,10 @@ func _ready() -> void:
 	_prepare_upcoming_wave_preview()
 	_init_weather_particles()
 	_setup_auto_save()
-	_refresh_hud()
-	_refresh_build_bar()
-	_update_milestone_ui()
+	if not is_headless_sim:
+		_refresh_hud()
+		_refresh_build_bar()
+		_update_milestone_ui()
 
 	camera.position = get_town_center_pos()
 	camera.zoom = Vector2(1.0, 1.0)
@@ -80,7 +87,19 @@ func _ready() -> void:
 	_sync_visible_resource_chunks(true)
 
 
+## Headless fast-forward keeps no HUD controls. The empty layer preserves the node
+## contract used by perf/fast_sim.gd and tests that hide the HUD.
+func _init_headless_hud_layer() -> void:
+	hud_layer = CanvasLayer.new()
+	hud_layer.name = "HeadlessHudLayer"
+	hud_layer.layer = 10
+	hud_layer.visible = false
+	add_child(hud_layer)
+
+
 func _exit_tree() -> void:
+	if pastoral_modal != null:
+		AiRuntime.release_dialogue(pastoral_modal.dialogue_task)
 	if _unsub_auto_save.is_valid():
 		_unsub_auto_save.call()
 	PolicyOps.clear_policy_listeners(self)
@@ -97,6 +116,7 @@ func _init_world_scheduler() -> void:
 	ws.register_phase("welfare", func(s_dt: float) -> void: _tick_happiness(s_dt))
 	ws.register_phase("taxes", func(s_dt: float) -> void: _tick_taxes(s_dt))
 	ws.register_phase("buildings", func(s_dt: float) -> void: _tick_buildings(s_dt))
+	ws.register_phase("residents", func(s_dt: float) -> void: _tick_residents(s_dt))
 	ws.register_phase("research", func(s_dt: float) -> void: _tick_research(s_dt))
 	ws.register_phase("hero", func(s_dt: float) -> void: _tick_hero_and_abilities(s_dt))
 	ws.register_phase("projectiles", func(s_dt: float) -> void: _tick_projectiles(s_dt))
@@ -112,6 +132,10 @@ func step_world_simulation(sim_dt: float, measure_perf: bool = false) -> Diction
 	if world_scheduler == null or not (world_scheduler is WorldScheduler):
 		_init_world_scheduler()
 	return (world_scheduler as WorldScheduler).run_step(sim_dt, measure_perf)
+
+
+func _tick_residents(sim_dt: float) -> void:
+	ResidentsOps.tick_residents(self, sim_dt)
 
 
 func get_town_center_pos() -> Vector2:
@@ -560,6 +584,7 @@ func _process(delta: float) -> void:
 	var cal_us: int = 0
 	var wel_us: int = 0
 	var prod_us: int = 0
+	var resident_us: int = 0
 	var evt_us: int = 0
 	var other_us: int = 0
 	var sim_dt: float = SimClock.compute_sim_dt(delta, time_scale)
@@ -570,6 +595,7 @@ func _process(delta: float) -> void:
 			cal_us = int(tmap.get("calendar", 0))
 			wel_us = int(tmap.get("welfare", 0)) + int(tmap.get("taxes", 0))
 			prod_us = int(tmap.get("buildings", 0))
+			resident_us = int(tmap.get("residents", 0))
 			evt_us = int(tmap.get("events", 0))
 			other_us = (
 				int(tmap.get("research", 0)) + int(tmap.get("hero", 0))
@@ -577,7 +603,6 @@ func _process(delta: float) -> void:
 				+ int(tmap.get("expedition", 0)) + int(tmap.get("caravan", 0))
 				+ int(tmap.get("weather", 0)) + int(tmap.get("animals", 0))
 			)
-
 	if is_headless_sim:
 		return
 
@@ -611,6 +636,7 @@ func _process(delta: float) -> void:
 		perf_frame_stats["calendar_us"] = cal_us
 		perf_frame_stats["welfare_us"] = wel_us
 		perf_frame_stats["production_us"] = prod_us
+		perf_frame_stats["residents_us"] = resident_us
 		perf_frame_stats["events_us"] = evt_us
 		perf_frame_stats["other_ticks_us"] = other_us
 		perf_frame_stats["hud_us"] = hud_us
@@ -1074,6 +1100,13 @@ func get_market_quote(item_id: String) -> Dictionary:
 	return MarketOps.get_market_quote(self, item_id)
 
 
+## Execute the exact quote displayed by the market panel through the current session.
+func submit_market_quote(item_id: String, request_id: String, quote: Dictionary, buying: bool) -> Dictionary:
+	if buying:
+		return MarketOps.try_market_buy(self, item_id, request_id, quote)
+	return MarketOps.try_market_sell(self, item_id, request_id, quote)
+
+
 func market_buy_item(item_id: String, request_id: String = "") -> bool:
 	return MarketOps.market_buy_item(self, item_id, request_id)
 
@@ -1355,6 +1388,10 @@ func _on_modal_closed() -> void:
 
 
 func _is_any_blocking_modal_open() -> bool:
+	if ai_settings_modal != null and ai_settings_modal.is_open():
+		return true
+	if has_meta("town_journal_modal") and get_meta("town_journal_modal").is_open():
+		return true
 	return EventsOps._is_any_blocking_modal_open(self)
 
 

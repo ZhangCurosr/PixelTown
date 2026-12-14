@@ -1,3 +1,5 @@
+## Godot 4.8 autoload. Play packaged town audio without changing simulation randomness.
+## Reads res://assets/audio on startup and keeps playback settings in memory.
 extends Node
 
 var muted: bool = false
@@ -6,6 +8,7 @@ var _sfx_players: Array[AudioStreamPlayer] = []
 var _sfx_cache: Dictionary = {}
 var _sfx_index: int = 0
 var _bgm_started: bool = false
+var _pitch_rng := RandomNumberGenerator.new()
 
 const SFX_PATHS: Dictionary = {
 	"click": "res://assets/audio/sfx_click.wav",
@@ -75,7 +78,7 @@ func play_sfx(sfx_name: String, pitch_jitter: float = 0.08, vol_offset: float = 
 	var p: AudioStreamPlayer = _sfx_players[_sfx_index]
 	_sfx_index = (_sfx_index + 1) % _sfx_players.size()
 	p.stream = _sfx_cache[sfx_name]
-	p.pitch_scale = randf_range(1.0 - pitch_jitter, 1.0 + pitch_jitter)
+	p.pitch_scale = _pitch_rng.randf_range(1.0 - pitch_jitter, 1.0 + pitch_jitter)
 	p.volume_db = -6.0 + vol_offset
 	p.play()
 

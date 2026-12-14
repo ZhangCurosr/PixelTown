@@ -107,6 +107,45 @@ func _run_all() -> void:
 	var resp_old: Dictionary = gw.resolve_completion(rid_old, {"status": AiResponse.STATUS_OK, "text": "old_save"}, 4100)
 	_assert_eq("LLM01_session_switch_late_is_stale", str(resp_old["status"]), AiResponse.STATUS_STALE)
 
+	# 6. Context version is checked by default (no strict_context flag) -> late reply is stale.
+	var gw_ver := AiGateway.new()
+	gw_ver.reset_session("ver_s1", 1, 3)
+	var sub_ver: Dictionary = gw_ver.submit({"task": "character_dialogue", "character_id": 4, "message": "版本测试"}, 5000)
+	var rid_ver: String = str(sub_ver["request_id"])
+	gw_ver.advance_context(2, 4)
+	var resp_ver: Dictionary = gw_ver.resolve_completion(rid_ver, {"status": AiResponse.STATUS_OK, "text": "旧版本回复"}, 5100)
+	_assert_eq("LLM01_default_context_version_stale", str(resp_ver["status"]), AiResponse.STATUS_STALE)
+	_assert_eq("LLM01_default_context_version_reason", str(resp_ver["reason"]), "context_version_stale")
+	_assert_eq("LLM01_default_version_counts_stale_1", int(gw_ver.get_terminal_counts()["stale"]), 1)
+	_assert_eq("LLM01_default_version_counts_ok_0", int(gw_ver.get_terminal_counts()["ok"]), 0)
+
+	# 7. Terminal counters: one terminal event per request; late replies stay stale but are not recounted.
+	var gw_cnt := AiGateway.new()
+	gw_cnt.reset_session("cnt_s1", 1, 1)
+	var sub_c: Dictionary = gw_cnt.submit({"task": "character_dialogue", "character_id": 5, "message": "计数取消"}, 6000)
+	var rid_c: String = str(sub_c["request_id"])
+	var can_c: Dictionary = gw_cnt.cancel(rid_c, "dialog_closed")
+	_assert_eq("LLM01_counter_cancel_status", str(can_c["status"]), AiResponse.STATUS_CANCELLED)
+	var late_c: Dictionary = gw_cnt.resolve_completion(rid_c, {"status": AiResponse.STATUS_OK, "text": "迟到成功"}, 6100)
+	_assert_eq("LLM01_counter_late_status", str(late_c["status"]), AiResponse.STATUS_STALE)
+	var cnt_c: Dictionary = gw_cnt.get_terminal_counts()
+	_assert_eq("LLM01_counter_cancelled_1", int(cnt_c["cancelled"]), 1)
+	_assert_eq("LLM01_counter_late_not_recounted", int(cnt_c["stale"]), 0)
+	_assert_eq("LLM01_counter_late_no_ok", int(cnt_c["ok"]), 0)
+	var unk_c: Dictionary = gw_cnt.cancel("ai_req_missing", "unknown")
+	_assert_eq("LLM01_cancel_unknown_is_stale", str(unk_c["status"]), AiResponse.STATUS_STALE)
+	_assert_eq("LLM01_cancel_unknown_no_terminal", int(gw_cnt.get_terminal_counts()["cancelled"]), 1)
+	var bad_c: Dictionary = gw_cnt.submit({"task": "character_dialogue", "message": "缺角色"}, 6200)
+	_assert_eq("LLM01_counter_invalid_request_fallback", str(bad_c["response"]["status"]), AiResponse.STATUS_FALLBACK)
+	var sub_ok2: Dictionary = gw_cnt.submit({"task": "character_dialogue", "character_id": 6, "message": "正常"}, 6300)
+	var rid_ok2: String = str(sub_ok2["request_id"])
+	gw_cnt.resolve_completion(rid_ok2, {"status": AiResponse.STATUS_OK, "text": "正常回复"}, 6400)
+	_assert_eq("LLM01_counter_ok_1", int(gw_cnt.get_terminal_counts()["ok"]), 1)
+	var dup_ok2: Dictionary = gw_cnt.resolve_completion(rid_ok2, {"status": AiResponse.STATUS_OK, "text": "重复"}, 6500)
+	_assert_eq("LLM01_counter_duplicate_stale", str(dup_ok2["status"]), AiResponse.STATUS_STALE)
+	_assert_eq("LLM01_counter_total_terminal_3", int(gw_cnt.get_terminal_counts()["cancelled"]) + int(gw_cnt.get_terminal_counts()["fallback"]) + int(gw_cnt.get_terminal_counts()["ok"]), 3)
+	_assert_eq("LLM01_counter_still_zero_stale", int(gw_cnt.get_terminal_counts()["stale"]), 0)
+
 	# Confirm all 4 terminal statuses are pairwise distinct
 	var statuses: Dictionary = {
 		AiResponse.STATUS_OK: true,

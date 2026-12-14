@@ -8,6 +8,8 @@ const TownScene = preload("res://scripts/controller/scene_state.gd")
 # --- HUD & Modals Construction ---
 
 static func _build_milestones(scene: TownScene, root: Control) -> void:
+	if scene.is_headless_sim:
+		return
 	# --- 6C. BOTTOM-LEFT COMPACT MILESTONE CHIP + MINI HERO SKILL POD ---
 	var bl_col := VBoxContainer.new()
 	bl_col.anchor_left = 0.0
@@ -146,6 +148,8 @@ static func _build_milestones(scene: TownScene, root: Control) -> void:
 
 
 static func _build_modals(scene: TownScene, ui_theme: Theme) -> void:
+	if scene.is_headless_sim:
+		return
 	# --- MODAL LAYER ---
 	scene.modal_layer = CanvasLayer.new()
 	scene.modal_layer.layer = 20

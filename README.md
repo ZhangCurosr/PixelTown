@@ -14,8 +14,8 @@
 | 语言 | GDScript，没有插件依赖 |
 | 入口 | `game/project.godot` 的主场景定为 `scenes/title_screen.tscn`，窗口 1280×720 |
 | 渲染 | gl_compatibility，贴图最近过滤关（`textures/canvas_textures/default_texture_filter=0`） |
-| 存档 | 本机 JSON，每 10 秒自动存一次，关窗口再落一次盘 |
-| 测试 | 没有自动测试套件。改完跑导入命令，再开主场景看一遍 |
+| 存档 | 本机 JSON，每 15 秒自动存一次，关窗口或退出时再存 |
+| 测试 | `game/tests/` 有 headless 场景测试，`python tools/run_scenes.py` 可批量跑；改完再开主场景看一遍 |
 
 ## 玩法循环
 
@@ -222,6 +222,8 @@ godot --headless --path game --import   # 导入素材，刷缓存
 godot --path game                       # 按 project.godot 开标题画面
 ```
 
+标题画面可选新游戏难度；“继续存档”读到存档才可点，没有时显示“暂无存档”。
+
 无头验一遍主场景能不能跑：
 
 ```powershell
@@ -238,13 +240,16 @@ godot --headless --path game res://scenes/main.tscn --quit-after 120
 | --- | --- |
 | WASD / 方向键 | 移动镜头 |
 | 鼠标左键 | 选建筑、放建筑、拆建筑（拆除退 50% 造价）、拖拽批量建墙 |
-| 鼠标右键 / Esc | 取消选中、退出拆除，或依次关弹出层 |
+| 鼠标右键 | 拖拽镜头；有选中项或拆除状态时先取消 |
+| Esc | 依次关弹出层；空手时开营地菜单 |
 | B | 开关底部建造抽屉 |
 | R | 贵族军阶面板 |
 | M | 商队市场面板 |
 | T | 科技树面板 |
 | G | 英雄驻防面板 |
 | V | 田园面板 |
+| N | 田园面板的镇民委托页 |
+| J | 镇务所四页：晨报、居民记忆、理财课堂、镇务顾问 |
 | Q / E | 英雄旋风斩 / 战吼 |
 | 空格 | 暂停或恢复时间 |
 | 1 / 2 / 3 | 时间倍速 1× / 2× / 3× |
@@ -253,9 +258,22 @@ godot --headless --path game res://scenes/main.tscn --quit-after 120
 ## 存档
 
 桌面端写 `user://pillowfort_storage.json` 一个 JSON 文件，
-`game/pillowfort/storage.gd` 每 10 秒自动存，关窗口和退出时再存一次。
+`game/scripts/controller/persistence.gd` 每 15 秒自动存一次，
+`game/pillowfort/storage.gd` 在关窗口和退出时再落盘。
+自动存和手动存都先写临时文件、读回确认再替换；存档校验失败
+（版本不符、内容包缺失、建筑无法还原）时保留原档并禁止覆盖，界面弹提示。
 游戏进度键为 `frontier_town_save_v2`，最佳成绩键为 `frontier_town_best_v2`。
+营地菜单的“立即保存进度”失败时不关菜单，本局进度还在，可以再试。
 Web 端有上限（storage.gd 头注释：单键 64 KiB，至多 64 个键，总共 256 KiB）。
+
+## 模型（可选，默认离线）
+
+默认走本机离线规则，不联网也能玩，对话、晨报和经营建议都由本机生成。
+要开远端模型，在营地菜单的“本机模型与离线设置”里先看发送范围再授权；
+只允许已知免费模型，随时可撤销授权并切回离线。
+授权后只发送当前角色可见的脱敏事实、摘要或问题文本，
+不上传完整世界存档和密钥；配置存 `user://ai_config.json`，不进世界存档。
+远端失败或超时自动回退离线。
 
 ## 目录
 
@@ -305,8 +323,6 @@ game/LICENSES.txt       第三方包许可清单
   在 `_RESOURCE_ICON_PATHS` 里登记路径，不然图标拿不到。
 - 改图前读 `ART_STYLE_GUIDE.md`：新图要对基准图的视角、描边色
   （#2B1C14）、色板值和尺寸，换图后跑导入、截实机图、亲眼核白边。
-- 已知问题：`game/scripts/controller/input.gd` 的按键 match 里 KEY_B 出现两次，
-  第一个开关建造抽屉，第二个（田园面板变体）走不到。
 - `.godot/`、`builds/`、`.zip` 已在 `.gitignore` 里，别提交导出包。
 
 ## 许可

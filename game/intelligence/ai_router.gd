@@ -39,15 +39,26 @@ static func is_known_free_model(spec: Dictionary) -> bool:
 
 
 ## Selects the first eligible model honoring auth, free-only price checks, cooldowns, and required capability.
+## Optional req.provider_id / req.model_id pin the selection to one identity, so a caller can verify
+## that the adapter about to be invoked is the same model the router authorized.
 func select_model(req: Dictionary, free_only: bool = true, now_msec: int = -1) -> Dictionary:
 	var t_ms: int = now_msec if now_msec >= 0 else Time.get_ticks_msec()
 	var need_struct: bool = bool(req.get("require_structured", false))
+	var want_pid: String = str(req.get("provider_id", ""))
+	var want_mid: String = str(req.get("model_id", ""))
+	var identity_filtered: bool = not want_pid.is_empty() or not want_mid.is_empty()
+	var matched_identity: int = 0
 	var rejected: Array[Dictionary] = []
 
 	for m in _candidates:
 		var pid: String = str(m.get("provider_id", ""))
 		var mid: String = str(m.get("model_id", ""))
 		var key: String = _model_key(pid, mid)
+		if not want_pid.is_empty() and pid != want_pid:
+			continue
+		if not want_mid.is_empty() and mid != want_mid:
+			continue
+		matched_identity += 1
 		if not bool(m.get("authorized", false)):
 			rejected.append({"provider_id": pid, "model_id": mid, "reason": "unauthorized"})
 			continue
@@ -69,6 +80,8 @@ func select_model(req: Dictionary, free_only: bool = true, now_msec: int = -1) -
 		}
 
 	var top_reason: String = str(rejected[0]["reason"]) if not rejected.is_empty() else "no_models_configured"
+	if identity_filtered and matched_identity == 0:
+		top_reason = "requested_model_not_configured"
 	return {
 		"ok": false,
 		"reason": top_reason,

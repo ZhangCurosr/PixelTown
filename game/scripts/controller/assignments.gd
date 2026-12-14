@@ -3,6 +3,7 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const ProductionApi = preload("res://modules/production/production_api.gd")
 
 
 # --- Villager Profession, Assignment & Mastery Helpers (02-A..02-E) ---
@@ -121,40 +122,78 @@ static func index_workers(villagers: Array[Node2D]) -> Dictionary:
 	return workers
 
 
+## Morale and rank/tech factors shared by the production tick and the inspector display.
+static func get_production_speed_context(scene: TownScene) -> Dictionary:
+	var morale_mult: float = scene.get_happiness_work_mult()
+	if scene.celebration_buff_timer > 0.0:
+		morale_mult += 0.25
+	var rank_def: Dictionary = GameData.get_noble_rank_def(scene.noble_rank_index)
+	var tech_mult: float = 1.0 + float(rank_def.get("prod_mult", 0.0))
+	if scene.has_tech("tech_efficiency"):
+		tech_mult += 0.25
+	if scene.has_tech("tech_frontier_prosperity"):
+		tech_mult += 0.20
+	return {"morale_mult": morale_mult, "tech_mult": tech_mult}
+
+
+## Irrigation speed bonus; farms add their off-season penalty in production_factors.
+static func get_building_extra_speed_mult(b: Dictionary) -> float:
+	var btype: String = str(b.get("type", ""))
+	if (btype == "farm" or btype == "orchard") and bool(b.get("is_irrigated", false)):
+		return 1.35
+	return 1.0
+
+
 ## Use the same live duty and multiplier rules for inspection and production.
 static func production_info(scene: TownScene, bid: int, worker: Node2D) -> Dictionary:
 	if not scene.buildings.has(bid):
-		return {"mult": 1.0, "worker": null, "on_duty": false, "reason": "空岗", "talent_name": "", "talent_bonus": 0.0, "mastery_title": "", "mastery_bonus": 0.0, "batches": 0, "is_manual": false, "neighborhood_mult": 1.0, "policy_mult": 1.0}
+		return {"mult": 1.0, "total_mult": 1.0, "worker": null, "on_duty": false, "reason": "空岗", "talent_name": "", "talent_bonus": 0.0, "mastery_title": "", "mastery_bonus": 0.0, "batches": 0, "is_manual": false, "worker_mult": 1.0, "neighborhood_mult": 1.0, "policy_mult": 1.0}
+	var info := production_factors(scene, bid, worker, get_production_speed_context(scene))
+	info["is_manual"] = get_building_assignment_resident_id(scene, bid) > 0
+	var btype: String = str(scene.buildings[bid]["type"])
+	var talent: String = str(worker.talent_id) if worker != null else ""
+	var mastery: Dictionary = ProfessionRules.get_mastery_info(info["batches"]) if worker != null else {}
+	info["talent_name"] = str(ProfessionRules.get_talent_def(talent).get("name", "无")) if worker != null else ""
+	info["talent_bonus"] = ProfessionRules.get_talent_bonus(talent, btype) if worker != null else 0.0
+	info["mastery_title"] = str(mastery.get("title", ""))
+	info["mastery_bonus"] = float(mastery.get("bonus", 0.0))
+	return info
+
+
+## Calculate only live factors during a production pass, sharing town-wide bonuses.
+static func production_factors(scene: TownScene, bid: int, worker: Node2D, ctx: Dictionary) -> Dictionary:
 	var b: Dictionary = scene.buildings[bid]
 	var btype: String = str(b["type"])
+	var extra_mult: float = get_building_extra_speed_mult(b)
+	if btype == "farm":
+		var cid: String = str(b.get("crop_id", GameData.get_default_crop_for_season(scene.season_index)))
+		if not GameData.is_crop_suited_for_season(cid, scene.season_index):
+			# Unsuited crops crawl at 0.35x, and winter freezes them completely.
+			extra_mult = 0.0 if scene.season_index == 3 else extra_mult * 0.35
 	var nb_info: Dictionary = scene.get_building_neighborhood_info(bid)
 	var nb_mult: float = float(nb_info.get("prod_mult", 1.0))
 	var pol_mult: float = scene.get_policy_prod_mult(btype)
-	var is_manual: bool = get_building_assignment_resident_id(scene, bid) > 0
-	if worker == null:
-		return {"mult": nb_mult * pol_mult, "worker": null, "on_duty": false, "reason": "空岗", "talent_name": "", "talent_bonus": 0.0, "mastery_title": "", "mastery_bonus": 0.0, "batches": 0, "is_manual": is_manual, "worker_mult": 1.0, "neighborhood_mult": nb_mult, "policy_mult": pol_mult}
-
-	var duty: Dictionary = get_worker_duty_status(worker)
+	var duty: Dictionary = get_worker_duty_status(worker) if worker != null else {"on_duty": false, "reason": "空岗"}
 	var on_duty: bool = bool(duty["on_duty"])
-	var tid: String = str(worker.talent_id)
-	var tdef: Dictionary = ProfessionRules.get_talent_def(tid)
-	var tname: String = str(tdef.get("name", "无"))
-	var tbonus: float = ProfessionRules.get_talent_bonus(tid, btype)
-	var batches: int = int(worker.job_xp.get(btype, 0))
-	var minfo: Dictionary = ProfessionRules.get_mastery_info(batches)
+	var tid: String = str(worker.talent_id) if worker != null else ""
+	var batches: int = int(worker.job_xp.get(btype, 0)) if worker != null else 0
 	var worker_mult: float = ProfessionRules.compute_worker_speed_mult(tid, btype, batches) if on_duty else 1.0
 	var mult: float = worker_mult * nb_mult * pol_mult
+	var total_mult: float = ProductionApi.compute_effective_mult({
+		"worker_mult": worker_mult,
+		"neighborhood_mult": nb_mult,
+		"policy_mult": pol_mult,
+		"morale_mult": float(ctx["morale_mult"]),
+		"tech_mult": float(ctx["tech_mult"]),
+		"extra_speed": extra_mult,
+	})
 	return {
 		"mult": mult,
+		"total_mult": total_mult,
 		"worker": worker,
 		"on_duty": on_duty,
 		"reason": str(duty["reason"]),
-		"talent_name": tname,
-		"talent_bonus": tbonus,
-		"mastery_title": str(minfo["title"]),
-		"mastery_bonus": float(minfo["bonus"]),
 		"batches": batches,
-		"is_manual": is_manual,
 		"worker_mult": worker_mult,
 		"neighborhood_mult": nb_mult,
 		"policy_mult": pol_mult,
@@ -294,9 +333,9 @@ static func _refresh_inspector_worker_section(scene: TownScene, bid: int, btype:
 		var m_pct: int = int(round(float(info.get("mastery_bonus", 0.0)) * 100.0))
 		var batches: int = int(info.get("batches", 0))
 		var m_desc: String = "大师(已满级+%d%%)" % m_pct if m_title == "大师" else "%s(+%d%%,%d批)" % [m_title, m_pct, batches]
-		scene.insp_worker_line2.text = "天赋：%s(+%d%%) · %s · 产速×%.2f" % [tname, t_pct, m_desc, float(info.get("mult", 1.0))]
+		scene.insp_worker_line2.text = "天赋：%s(+%d%%) · %s · 岗位倍率×%.2f · 总产速×%.2f" % [tname, t_pct, m_desc, float(info.get("mult", 1.0)), float(info.get("total_mult", 1.0))]
 	else:
 		scene.insp_worker_line1.text = "当班[空岗]：无人值守（保留原产速）"
-		scene.insp_worker_line2.text = "天赋：无 · 熟练度：无 · 产速×1.00"
+		scene.insp_worker_line2.text = "天赋：无 · 熟练度：无 · 岗位倍率×%.2f · 总产速×%.2f" % [float(info.get("mult", 1.0)), float(info.get("total_mult", 1.0))]
 	if scene.insp_auto_assign_btn != null:
 		scene.insp_auto_assign_btn.disabled = not is_manual

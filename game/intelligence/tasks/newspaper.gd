@@ -59,6 +59,27 @@ static func sanitize_state(raw: Dictionary) -> Dictionary:
 	return out
 
 
+static func _format_number(value: float) -> String:
+	if absf(value - roundf(value)) < 0.001:
+		return "%d" % int(roundf(value))
+	return "%.1f" % value
+
+
+static func _format_signed(value: float) -> String:
+	if absf(value - roundf(value)) < 0.001:
+		return "%+d" % int(roundf(value))
+	return "%+.1f" % value
+
+
+## Reports a change without dividing by a zero baseline; zero or missing baselines stay absolute only.
+static func format_change(prev_value: float, cur_value: float, prev_known: bool = true) -> String:
+	if not prev_known:
+		return "上期无记录，仅报本期绝对值"
+	if absf(prev_value) < 0.001:
+		return "上期为 0，仅报绝对变化 %s" % _format_signed(cur_value - prev_value)
+	return "%+.1f%%" % (((cur_value - prev_value) / absf(prev_value)) * 100.0)
+
+
 ## Publishes issue_no once from verified public facts & ledger figures; subsequent opens return archived text.
 static func publish_or_get_issue(
 	press_state: Dictionary,
@@ -82,8 +103,13 @@ static func publish_or_get_issue(
 		return cached_issue
 
 	var day_num: int = int(world_facts.get("day", issue_no))
+	var year_num: int = int(world_facts.get("year", 1))
+	var day_in_season: int = int(world_facts.get("day_in_season", 0))
 	var season_name: String = str(world_facts.get("season_name", "春季"))
 	var town_name: String = str(world_facts.get("town_name", "无尽边境镇"))
+	var date_text: String = "第 %d 年 %s" % [year_num, season_name]
+	if day_in_season > 0:
+		date_text += " 第 %d 天" % day_in_season
 
 	# Select ONLY public event IDs
 	var public_sources: Array[String] = []
@@ -101,27 +127,49 @@ static func publish_or_get_issue(
 				public_sources.append(sid)
 			public_lines.append("%s（来源:%s）" % [str(ev.get("summary", "")), sid])
 
-	# Game-filled exact yield & revenue comparison (both relative % and raw values)
+	# Game-filled exact yield & revenue comparison; zero baselines never become percentages.
 	var market_metrics: Dictionary = world_facts.get("market_metrics", {}) if world_facts.get("market_metrics") is Dictionary else {}
 	var yield_line: String = ""
+	var metrics_note: String = ""
 	if market_metrics.has("prev_yield") and market_metrics.has("cur_yield"):
 		var py: float = float(market_metrics["prev_yield"])
 		var cy: float = float(market_metrics["cur_yield"])
 		var prev_rev: float = float(market_metrics.get("prev_revenue", 0.0))
 		var cur_rev: float = float(market_metrics.get("cur_revenue", 0.0))
-		var y_pct: float = ((cy - py) / maxf(1.0, py)) * 100.0
-		var r_pct: float = ((cur_rev - prev_rev) / maxf(1.0, prev_rev)) * 100.0
-		yield_line = "%s：产量 %.0f→%.0f（%+.1f%%），总收入 %.0f→%.0f 金币（%+.1f%%，谷贱伤农对照）" % [
-			str(market_metrics.get("item_name", "粮食")),
-			py,
-			cy,
-			y_pct,
-			prev_rev,
-			cur_rev,
-			r_pct,
-		]
+		var prev_y_known: bool = bool(market_metrics.get("prev_yield_known", true))
+		var cur_y_known: bool = bool(market_metrics.get("cur_yield_known", true))
+		var prev_r_known: bool = bool(market_metrics.get("prev_revenue_known", true))
+		var cur_r_known: bool = bool(market_metrics.get("cur_revenue_known", true))
+		var y_label: String = str(market_metrics.get("yield_label", "产量"))
+		var r_label: String = str(market_metrics.get("revenue_label", "总收入"))
+		var item_name: String = str(market_metrics.get("item_name", "粮食"))
+		if not cur_y_known:
+			yield_line = "%s：本期暂无成交记录，本期%s未知；上期记录 %s。" % [
+				item_name, y_label, _format_number(py) if prev_y_known else "无记录",
+			]
+		else:
+			yield_line = "%s：%s %s→%s（%s），%s %s→%s 金币（%s）" % [
+				item_name,
+				y_label,
+				_format_number(py) if prev_y_known else "无记录",
+				_format_number(cy),
+				format_change(py, cy, prev_y_known),
+				r_label,
+				_format_number(prev_rev) if prev_r_known else "无记录",
+				_format_number(cur_rev) if cur_r_known else "未知",
+				format_change(prev_rev, cur_rev, prev_r_known) if cur_r_known else "本期收入未知",
+			]
+		var metric_sources: Array[String] = []
 		for tx_v in market_metrics.get("source_tx_ids", []):
-			public_sources.append(str(tx_v))
+			var tx_sid: String = str(tx_v)
+			if tx_sid.is_empty() or metric_sources.has(tx_sid):
+				continue
+			metric_sources.append(tx_sid)
+			public_sources.append(tx_sid)
+		if not metric_sources.is_empty():
+			yield_line += "（成交来源:%s）" % ", ".join(metric_sources)
+	else:
+		metrics_note = "【成交记录】本期未收到产量与成交记录，相关数字未知。"
 
 	# Missing financial report -> MUST NOT publish profit figure!
 	var profit_published: bool = false
@@ -131,12 +179,16 @@ static func publish_or_get_issue(
 		if fin.has("net_profit"):
 			profit_published = true
 			fin_line = "【正式财报】本期净利润 %d 金币（营收 %d 金币）。" % [int(fin["net_profit"]), int(fin.get("revenue", 0))]
+		else:
+			fin_line = "【正式财报】本期财报缺少净利润科目，暂不刊登利润数字。"
 
 	var facts_lines: Array[String] = [
-		"第 %d 期 · 第 %d 天（%s）· %s" % [issue_no, day_num, season_name, town_name],
+		"第 %d 期 · %s（总第 %d 天）· %s" % [issue_no, date_text, day_num, town_name],
 	]
 	if not yield_line.is_empty():
 		facts_lines.append(yield_line)
+	if not metrics_note.is_empty():
+		facts_lines.append(metrics_note)
 	facts_lines.append(fin_line)
 	for pl in public_lines:
 		facts_lines.append("• " + pl)
@@ -206,7 +258,7 @@ static func compile_biography(
 	for t_row in timeline:
 		text_lines.append("• 第%d天：%s" % [int(t_row["day"]), str(t_row["summary"])])
 	if timeline.is_empty():
-		text_lines.append("• 踏实劳作，静待新篇。")
+		text_lines.append("• 本局暂无已核实的经历记录，来源未知，暂不撰写经历。")
 	var bio_text: String = "\n".join(text_lines)
 	if bio_fn.is_valid():
 		var custom_txt: String = str(bio_fn.call({"resident_id": resident_id, "timeline": timeline})).strip_edges()
@@ -243,6 +295,8 @@ static func compile_town_chronicle(press_state: Dictionary, history_state: Dicti
 		if h_v is Dictionary:
 			var h: Dictionary = h_v as Dictionary
 			chapter_lines.append("— 编年第%d天：%s（%s）" % [int(h.get("day", 1)), str(h.get("summary", "")), str(h.get("source_key", ""))])
+	if reused_nos.is_empty() and not (history_state.get("entries") is Array and not (history_state["entries"] as Array).is_empty()):
+		chapter_lines.append("— 尚无已发行晨报与镇志条目，来源未知。")
 
 	var vol := {
 		"ok": true,

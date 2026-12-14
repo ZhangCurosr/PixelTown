@@ -7,6 +7,19 @@
 # Does not: Overwrite player saves when launched from an isolated test project copy.
 extends Node
 
+class FakeDialogueAdapter:
+	extends RefCounted
+
+	func get_capabilities() -> Dictionary:
+		return {"has_credentials": true, "model_id": "fake-local"}
+
+	func invoke(_ctx: Dictionary) -> Dictionary:
+		return {"ok": true, "text": "受控回答", "provider_id": "fake", "model_id": "fake-local"}
+
+	func invoke_async(_ctx: Dictionary, _on_done: Callable) -> Dictionary:
+		return {"ok": true, "text": "受控回答", "provider_id": "fake", "model_id": "fake-local"}
+
+
 var _failures: Array[String] = []
 var _capture_dir: String = ""
 
@@ -36,6 +49,28 @@ func _assert_approx(label: String, actual: float, expected: float, eps: float = 
 		var msg := "FAIL | %s | actual=%.4f | expected=%.4f" % [label, actual, expected]
 		print(msg)
 		_failures.append(msg)
+
+
+func _pending_has_source_key(ctrl: Node, key: String) -> bool:
+	for item in ctrl.event_state.get("pending", []):
+		if item is Dictionary and str((item as Dictionary).get("source_key", "")) == key:
+			return true
+	return false
+
+
+func _history_cancelled_source(ctrl: Node, key: String) -> bool:
+	for item in ctrl.event_state.get("history", []):
+		if item is Dictionary and str((item as Dictionary).get("source_key", "")) == key and str((item as Dictionary).get("option_id", "")) == "cancelled":
+			return true
+	return false
+
+
+func _reflection_event_ids(ctrl: Node, rid: int) -> Array[String]:
+	var out: Array[String] = []
+	for item in (ctrl.ai_memory_state.get("recent_by_rid", {}) as Dictionary).get(str(rid), []):
+		if item is Dictionary:
+			out.append(str((item as Dictionary).get("event_id", "")))
+	return out
 
 
 func _ready() -> void:
@@ -110,6 +145,8 @@ func _run_all() -> void:
 	_assert_eq("10A_v2_affinity_untouched", int(v2.affinity), 0)
 	var mem1: Array = (ctrl.family_state.get("memories", {}) as Dictionary).get(str(r1), [])
 	_assert_true("10A_friend_memory_added", mem1.size() >= 1 and str((mem1[0] as Dictionary).get("type", "")) == "friend")
+	var refl_id := "family:%d:3:friend:%d" % [r1, r2]
+	_assert_true("10A_friend_reflection_mirrored", _reflection_event_ids(ctrl, r1).has(refl_id), refl_id)
 	ctrl.queue_free()
 	await get_tree().process_frame
 
@@ -154,6 +191,23 @@ func _run_all() -> void:
 	_assert_eq("10B_death_clears_2", Households.get_partner_rid(ctrl_b2.family_state, br2), 0)
 	var dead_chk: Dictionary = Households.can_pair_up(ctrl_b2.family_state, br1, br2, ctrl_b2._build_family_residents_map(), ctrl_b2.total_days_survived, true)
 	_assert_eq("10B_dead_cannot_pair", bool(dead_chk["ok"]), false)
+
+	# Invalid pending invitation is archived on the daily sweep, and the pair is not asked again.
+	var v_b3: Node2D = ctrl_b2.get_villager_by_resident_id(br3)
+	ctrl_b2.family_state["bonds"][Households.pair_key(br1, br3)] = {"score": 80, "last_day": 1}
+	ctrl_b2.family_state["asked_partner_pairs"][Households.pair_key(br1, br3)] = true
+	ctrl_b2.enqueue_event("partner_away", "family_partner", {"rid_a": br1, "rid_b": br3})
+	v_b3.state = v_b3.State.ON_EXPEDITION
+	_advance_day(ctrl_b2, ctrl_b2.total_days_survived + 1)
+	_assert_eq("10B_invalid_invite_archived_pending", _pending_has_source_key(ctrl_b2, "partner_away"), false)
+	_assert_true("10B_invalid_invite_archived_history", _history_cancelled_source(ctrl_b2, "partner_away"))
+	v_b3.state = v_b3.State.IDLE
+	_advance_day(ctrl_b2, ctrl_b2.total_days_survived + 1)
+	var partner_pending: int = 0
+	for item in ctrl_b2.event_state.get("pending", []):
+		if item is Dictionary and str((item as Dictionary).get("event_id", "")) == "family_partner":
+			partner_pending += 1
+	_assert_eq("10B_cancelled_pair_not_reasked", partner_pending, 0)
 	ctrl_b2.queue_free()
 	await get_tree().process_frame
 
@@ -185,6 +239,24 @@ func _run_all() -> void:
 
 	# Add a second house so pop cap rises (+2), now accept child
 	ctrl_c._spawn_building("house", Vector2i(5, 2), true)
+
+	# Acceptance rechecks that both parents are in town; the cancelled letter is archived without cost.
+	var v_pa: Node2D = ctrl_c.get_villager_by_resident_id(par_a)
+	v_pa.state = v_pa.State.ON_EXPEDITION
+	var away_iid: int = ctrl_c.enqueue_event("child_away", "family_child", {"rid_a": par_a, "rid_b": par_b})
+	var away_chk: Dictionary = ctrl_c._validate_family_child_accept({"rid_a": par_a, "rid_b": par_b})
+	_assert_eq("10C_expedition_parent_rejected", bool(away_chk["ok"]), false)
+	var away_res: Dictionary = ctrl_c.resolve_event(away_iid, "accept")
+	_assert_eq("10C_expedition_accept_cancelled", bool(away_res.get("cancelled", false)), true)
+	_assert_eq("10C_expedition_accept_no_cost", int(ctrl_c.resources["ration"]), 20)
+	ctrl_c.family_state["asked_child_pairs"][Households.pair_key(par_a, par_b)] = true
+	ctrl_c.enqueue_event("child_away2", "family_child", {"rid_a": par_a, "rid_b": par_b})
+	_advance_day(ctrl_c, ctrl_c.total_days_survived + 1)
+	_assert_eq("10C_daily_sweep_archives_invalid", _pending_has_source_key(ctrl_c, "child_away2"), false)
+	_assert_true("10C_daily_sweep_history", _history_cancelled_source(ctrl_c, "child_away2"))
+	_assert_eq("10C_sweep_reopens_child_invite", bool((ctrl_c.family_state.get("asked_child_pairs", {}) as Dictionary).get(Households.pair_key(par_a, par_b), false)), false)
+	v_pa.state = v_pa.State.IDLE
+
 	var ok_iid: int = ctrl_c.enqueue_event("child_ok", "family_child", {"rid_a": par_a, "rid_b": par_b})
 	var ok_res: Dictionary = ctrl_c.resolve_event(ok_iid, "accept")
 	_assert_eq("10C_child_born_ok", bool(ok_res.get("ok", false)) and not bool(ok_res.get("cancelled", false)), true)
@@ -193,6 +265,8 @@ func _run_all() -> void:
 
 	var child_v: Node2D = ctrl_c.villagers.back()
 	var crid: int = int(child_v.resident_id)
+	var birth_evt := "family:%d:%d:birth:%d" % [par_a, ctrl_c.total_days_survived, crid]
+	_assert_true("10C_birth_reflection_recorded", _reflection_event_ids(ctrl_c, par_a).has(birth_evt), birth_evt)
 	_assert_true("10C_child_is_child_d1", child_v.is_child())
 	_assert_eq("10C_child_no_job_d1", str(child_v.job_type), "")
 	# Verify child _pick_next_task skips repair/extinguish/gathering
@@ -256,6 +330,7 @@ func _run_all() -> void:
 	ctrl_d.family_state["partners"][str(dr2)] = dr1
 	dv1.entertainment_need = 7.0
 	ctrl_d.total_days_survived = 1
+	var loss_day: int = int(ctrl_d.total_days_survived)
 	ctrl_d.on_villager_died(dv2, "试验阵亡")
 	dv2.is_dead = true
 	dv2.queue_free()
@@ -269,6 +344,8 @@ func _run_all() -> void:
 	_assert_approx("10D_grief_ended_day3", float(dv1.entertainment_need), 40.0)
 	var loss_line: String = Households.format_memory_line(ctrl_d.family_state, (ctrl_d.family_state["memories"][str(dr1)] as Array).back())
 	_assert_true("10D_loss_memory_keeps_dead_name", loss_line.contains("阿岚"), loss_line)
+	var loss_evt := "family:%d:%d:loss:%d" % [dr1, loss_day, dr2]
+	_assert_true("10D_loss_reflection_recorded", _reflection_event_ids(ctrl_d, dr1).has(loss_evt), loss_evt)
 	ctrl_d.queue_free()
 	await get_tree().process_frame
 
@@ -328,7 +405,12 @@ func _run_all() -> void:
 	var rt_parents: Variant = (ctrl_e.family_state.get("parents", {}) as Dictionary).get(str(child_rid_e), [])
 	_assert_true("10E_roundtrip3_parents", (rt_parents is Array) and (rt_parents as Array).has(ea))
 
-	# Test UI modal family jump + capture screenshot
+	# Test UI modal family jump, relation score/day, outpost portrait refresh + capture
+	ctrl_e.family_state["bonds"][Households.pair_key(ea, child_rid_e)] = {
+		"score": 40, "last_day": int(ctrl_e.total_days_survived),
+	}
+	var ea_node: Node2D = ctrl_e.get_villager_by_resident_id(ea)
+	Households.append_memory(ctrl_e.family_state, child_rid_e, int(ctrl_e.total_days_survived), "friend", ea, str(ea_node.villager_name))
 	var child_v_ui: Node2D = ctrl_e.get_villager_by_resident_id(child_rid_e)
 	ctrl_e.pastoral_modal.open(0, child_v_ui)
 	await get_tree().process_frame
@@ -336,9 +418,42 @@ func _run_all() -> void:
 	var jump_btns: Array = ctrl_e.pastoral_modal.detail_family_links_flow.get_children()
 	_assert_true("10E_modal_has_family_buttons", jump_btns.size() >= 2, "count=%d" % jump_btns.size())
 	if jump_btns.size() > 0 and jump_btns[0] is Button:
+		var link_text: String = (jump_btns[0] as Button).text
+		_assert_true("10E_modal_link_shows_bond_score", link_text.contains("关系分 40/100"), link_text)
+		_assert_true("10E_modal_link_shows_recent_day", link_text.contains("最近第 %d 天" % int(ctrl_e.total_days_survived)), link_text)
 		(jump_btns[0] as Button).pressed.emit()
 		await get_tree().process_frame
 		_assert_eq("10E_modal_jump_to_parent", int(ctrl_e.pastoral_modal.selected_resident_id), ea)
+
+	# Switching to an outpost resident must replace the portrait instead of keeping the previous one.
+	var stale_tex: Texture2D = ctrl_e.pastoral_modal.detail_portrait_rect.texture
+	var ores_demo: Dictionary = {
+		"resident_id": 9001,
+		"name": "分镇客",
+		"trait_id": "industrious",
+		"talent_id": "green_thumb",
+		"affinity": 120,
+		"gifts_today": 0,
+		"appearance_variant": 3,
+	}
+	ctrl_e.outpost_state = {"exists": true, "name": "测试分镇", "residents": [ores_demo]}
+	ctrl_e.pastoral_modal._refresh_roster_tab()
+	ctrl_e.pastoral_modal._roster_btn_map[9001].pressed.emit()
+	_assert_eq("10E_outpost_selection_preserved", ctrl_e.pastoral_modal.selected_resident_id, 9001)
+	var expected_tex: Texture2D = VillagerAppearance.get_custom_sprite_texture("", 3)
+	_assert_eq("10E_outpost_portrait_updates", ctrl_e.pastoral_modal.detail_portrait_rect.texture, expected_tex)
+	_assert_true("10E_outpost_portrait_not_stale", ctrl_e.pastoral_modal.detail_portrait_rect.texture != stale_tex)
+	_assert_true("10E_outpost_memories_not_stale", ctrl_e.pastoral_modal.detail_memories_lbl.text.contains("暂无重要记录"))
+	ctrl_e.outpost_state = {}
+
+	# A controlled test adapter must survive dialogue runtime configuration.
+	var fake_adapter := FakeDialogueAdapter.new()
+	ctrl_e.pastoral_modal.dialogue_task.remote_adapter = fake_adapter
+	ctrl_e.pastoral_modal.dialogue_task.remote_enabled = true
+	ctrl_e.pastoral_modal._configure_dialogue_runtime()
+	_assert_eq("10E_injected_dialogue_adapter_preserved", ctrl_e.pastoral_modal.dialogue_task.remote_adapter, fake_adapter)
+	ctrl_e.pastoral_modal.dialogue_task.remote_enabled = false
+	ctrl_e.pastoral_modal.dialogue_task.remote_adapter = null
 	await _capture("10e_family_roster.png")
 
 	# Empty town edge case must not crash pastoral modal

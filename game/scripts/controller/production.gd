@@ -11,15 +11,10 @@ static func _tick_buildings(scene: TownScene, dt: float) -> void:
 	var season_crop: float = float(GameData.SEASONS[scene.season_index]["crop_mult"])
 	if scene.drought_timer > 0.0:
 		season_crop *= 0.65
-	var morale_mult := scene.get_happiness_work_mult()
-	if scene.celebration_buff_timer > 0.0:
-		morale_mult += 0.25
+	var speed_ctx: Dictionary = Assignments.get_production_speed_context(scene)
+	var morale_mult: float = float(speed_ctx["morale_mult"])
+	var prod_speed_tech: float = float(speed_ctx["tech_mult"])
 	var rank_def: Dictionary = GameData.get_noble_rank_def(scene.noble_rank_index)
-	var prod_speed_tech := 1.0 + float(rank_def.get("prod_mult", 0.0))
-	if scene.has_tech("tech_efficiency"):
-		prod_speed_tech += 0.25
-	if scene.has_tech("tech_frontier_prosperity"):
-		prod_speed_tech += 0.20
 	var tower_dmg_mult := scene.get_tower_damage_mult()
 	var turret_range_mult := 1.18 if scene.has_tech("tech_siege_artillery") else 1.0
 	var has_masonry := scene.has_tech("tech_masonry")
@@ -213,7 +208,7 @@ static func _tick_buildings(scene: TownScene, dt: float) -> void:
 
 		# Windmill wheat -> flour recipe via ProductionApi (scene renders badges & floating text)
 		elif btype == "windmill":
-			var spd_wm := Assignments.production_info(scene, bid, workers.get(bid))
+			var spd_wm := Assignments.production_factors(scene, bid, workers.get(bid), speed_ctx)
 			var wm_res: Dictionary = ProductionApi.tick_building_recipe(
 				b,
 				dt,
@@ -228,10 +223,11 @@ static func _tick_buildings(scene: TownScene, dt: float) -> void:
 				scene.resources,
 				scene.resource_cap
 			)
+			var wm_total: float = float(spd_wm.get("total_mult", 1.0))
 			if str(wm_res.get("halted_reason", "")) == "missing_input":
-				b["status_note"] = "等待原料：" + scene._format_cost_short(bdef["input_cost"])
+				b["status_note"] = "等待原料：%s · 总产速×%.2f" % [scene._format_cost_short(bdef["input_cost"]), wm_total]
 			else:
-				b["status_note"] = str(wm_res.get("status_note", "高效运转中"))
+				b["status_note"] = "%s · 总产速×%.2f" % [str(wm_res.get("status_note", "高效运转中")), wm_total]
 			var prod_flour: int = int((wm_res.get("produced", {}) as Dictionary).get("flour", 0))
 			if prod_flour > 0:
 				scene._spawn_floating_text("+%d %s" % [prod_flour, GameData.get_resource_name("flour")], b["world_pos"] + Vector2(0, -18), Color(0.98, 0.92, 0.68))
@@ -239,14 +235,11 @@ static func _tick_buildings(scene: TownScene, dt: float) -> void:
 
 		# Production & Multi-Step Processing buildings
 		elif bdef.has("produce_type"):
-			var extra_speed := 1.0
 			var irrigated := false
 			if btype == "farm" or btype == "orchard":
 				irrigated = bool(b.get("is_irrigated", false))
-				if irrigated:
-					extra_speed *= 1.35
 
-			# Seasonal specialty crop check on farms
+			# Seasonal specialty crop check on farms; speed modifiers live in production_factors.
 			if btype == "farm":
 				var cid: String = str(b.get("crop_id", GameData.get_default_crop_for_season(scene.season_index)))
 				var cdef: Dictionary = GameData.SEASONAL_CROPS.get(cid, GameData.SEASONAL_CROPS["golden_wheat"])
@@ -256,13 +249,12 @@ static func _tick_buildings(scene: TownScene, dt: float) -> void:
 					if scene.season_index == 3:
 						b["status_note"] = "休眠冻停：【%s】不耐严冬（请切换寒霜萝卜或开启自动应季）" % str(cdef["name"])
 						continue
-					extra_speed *= 0.35
 					b["status_note"] = "非应季减缓：【%s】%s" % [str(cdef["name"]), irr_tag]
 				else:
 					b["status_note"] = "种植【%s】%s" % [str(cdef["name"]), irr_tag]
 
-			var spd_snap := Assignments.production_info(scene, bid, workers.get(bid))
-			b["prod_timer"] = float(b["prod_timer"]) + dt * morale_mult * prod_speed_tech * extra_speed * float(spd_snap.get("mult", 1.0))
+			var spd_snap := Assignments.production_factors(scene, bid, workers.get(bid), speed_ctx)
+			b["prod_timer"] = float(b["prod_timer"]) + dt * float(spd_snap.get("total_mult", 1.0))
 			var p_int := float(bdef.get("produce_interval", 6.0))
 			if float(b["prod_timer"]) >= p_int:
 				b["prod_timer"] = 0.0

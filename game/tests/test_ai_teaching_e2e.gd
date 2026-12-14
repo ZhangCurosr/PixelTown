@@ -93,6 +93,27 @@ func _run_all() -> void:
 	var lesson_v5 := TeachingTask.create_lesson(complete_rep)
 	_assert_eq("LLM12_known_ending_cash_800", int(lesson_v5["computed_answer"]["ending_cash"]), 800)
 
+	# 3. Missing receivables/capex must stay unknown instead of being invented as zero.
+	var partial_rep := {
+		"player_accessible": true, "report_version": 6,
+		"profit": 1200, "receivables_known": false, "equipment_known": false,
+		"basis_note": "账本仅有已结算交易",
+	}
+	var lesson_partial := TeachingTask.create_lesson(partial_rep)
+	_assert_eq("LLM12_partial_lesson_ok", bool(lesson_partial["ok"]), true)
+	_assert_eq("LLM12_partial_op_cash_unknown", lesson_partial["computed_answer"]["operating_cash_flow"], null)
+	_assert_eq("LLM12_partial_net_cash_unknown", lesson_partial["computed_answer"]["net_cash_delta"], null)
+	_assert_true("LLM12_partial_verdict_unknown", str(lesson_partial["computed_answer"]["verdict"]).contains("数据不足"))
+	var partial_revealed := TeachingTask.submit_prediction_and_reveal(lesson_partial, "现金吃紧")
+	_assert_true("LLM12_partial_reveal_refuses_math", str(partial_revealed["explanation"]).contains("无法计算") and str(partial_revealed["explanation"]).contains("数据未知"))
+	_assert_true("LLM12_partial_keeps_basis_note", str(partial_revealed["explanation"]).contains("账本仅有已结算交易"))
+
+	# 4. A report without a profit field cannot start a lesson.
+	var no_profit := {"player_accessible": true, "report_version": 7, "receivables": 900}
+	var rejected := TeachingTask.create_lesson(no_profit)
+	_assert_eq("LLM12_missing_profit_rejected", bool(rejected["ok"]), false)
+	_assert_eq("LLM12_missing_profit_reason", str(rejected["reason"]), "profit_unknown")
+
 	if _failures.is_empty():
 		print("ALL_AI_TEACHING_TESTS_PASSED")
 		get_tree().quit(0)

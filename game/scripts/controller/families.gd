@@ -4,6 +4,7 @@ extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
 const IdAllocator = preload("res://core/identity/id_allocator.gd")
+const ReflectionTask = preload("res://intelligence/tasks/reflection.gd")
 
 
 # ============================================================================
@@ -62,6 +63,37 @@ static func _build_family_residents_map(scene: TownScene) -> Dictionary:
 	return by_rid
 
 
+## Appends one household memory and mirrors it into the resident reflection log.
+static func _append_family_memory(scene: TownScene, rid: int, day_num: int, kind: String, other_rid: int, other_name: String, resident_name: String = "") -> void:
+	Households.append_memory(scene.family_state, rid, day_num, kind, other_rid, other_name)
+	var rname: String = resident_name
+	if rname.is_empty():
+		var v: Node2D = scene.get_villager_by_resident_id(rid)
+		if v != null:
+			rname = str(v.villager_name)
+		else:
+			rname = str((scene.family_state.get("names", {}) as Dictionary).get(str(rid), "#%d" % rid))
+	var event_id: String = ReflectionTask.family_event_id(rid, day_num, kind, other_rid)
+	var summary: String = Households.format_memory_line(scene.family_state, {
+		"day": day_num,
+		"type": kind,
+		"other_rid": other_rid,
+		"other_name": other_name,
+	})
+	# Never reset an existing reflection log: only initialize a truly empty one.
+	if scene.ai_memory_state.is_empty():
+		scene.ai_memory_state = ReflectionTask.make_default_state()
+	ReflectionTask.record_experience(scene.ai_memory_state, rid, rname, {
+		"event_id": event_id,
+		"day": day_num,
+		"witnessed": true,
+		"source_type": "firsthand",
+		"source_id": event_id,
+		"important": kind != "friend",
+		"summary": summary,
+	})
+
+
 static func _run_daily_family_step(scene: TownScene, cur_day: int) -> bool:
 	if scene.family_state.is_empty():
 		scene.family_state = Households.make_default_state()
@@ -98,7 +130,7 @@ static func _run_daily_family_step(scene: TownScene, cur_day: int) -> bool:
 		var rk: String = str(rid)
 		if v.birth_day >= 0 and (cur_day - int(v.birth_day)) >= Households.CHILD_ADULT_DAYS and not bool(adult_logged.get(rk, false)):
 			adult_logged[rk] = true
-			Households.append_memory(scene.family_state, rid, cur_day, "adult", 0, "")
+			_append_family_memory(scene, rid, cur_day, "adult", 0, "")
 			v.refresh_age_visual()
 			scene._jobs_dirty = true
 			changed = true
@@ -109,6 +141,10 @@ static func _run_daily_family_step(scene: TownScene, cur_day: int) -> bool:
 	var res_map: Dictionary = {}
 	for r in res_info:
 		res_map[int(r["rid"])] = r
+
+	# Archive family invitations whose preconditions vanished before the player acts.
+	if _expire_invalid_family_events(scene):
+		changed = true
 
 	# 3. Daily adult partner duration counter + 1 deterministic daily dinner (+20 bond)
 	if int(scene.family_state.get("last_dinner_day", 0)) < cur_day:
@@ -145,8 +181,8 @@ static func _run_daily_family_step(scene: TownScene, cur_day: int) -> bool:
 			if old_score < Households.FRIEND_THRESHOLD and new_score >= Households.FRIEND_THRESHOLD:
 				var na: String = str(res_map[a]["name"])
 				var nb: String = str(res_map[b]["name"])
-				Households.append_memory(scene.family_state, a, cur_day, "friend", b, nb)
-				Households.append_memory(scene.family_state, b, cur_day, "friend", a, na)
+				_append_family_memory(scene, a, cur_day, "friend", b, nb)
+				_append_family_memory(scene, b, cur_day, "friend", a, na)
 
 	# 4. Trigger partner & child inbox invitations when preconditions hold (only bonded pairs can reach PARTNER_THRESHOLD)
 	var pending: Array = scene.event_state.get("pending", [])
@@ -226,7 +262,7 @@ static func _run_daily_family_step(scene: TownScene, cur_day: int) -> bool:
 			continue
 		if not bool(res_map[ra]["in_town"]) or not bool(res_map[rb]["in_town"]):
 			continue
-		var ckey: String = "family_child:%s" % pk
+		var ckey: String = "family_child:%s:%d" % [pk, scene.total_days_survived]
 		if scene._has_event_source_key(ckey):
 			continue
 		asked_children[pk] = true
@@ -258,6 +294,8 @@ static func _validate_family_child_accept(scene: TownScene, payload: Dictionary)
 	var res_map: Dictionary = _build_family_residents_map(scene)
 	if not res_map.has(ra) or not res_map.has(rb):
 		return {"ok": false, "reason": "父母双方已不在镇上"}
+	if not bool(res_map[ra].get("in_town", false)) or not bool(res_map[rb].get("in_town", false)):
+		return {"ok": false, "reason": "父母双方须在镇内才可迎接新生"}
 	if Households.get_partner_rid(scene.family_state, ra) != rb:
 		return {"ok": false, "reason": "伴侣关系已变更"}
 	if bool((scene.family_state.get("had_child_pairs", {}) as Dictionary).get(pk, false)):
@@ -269,7 +307,7 @@ static func _validate_family_child_accept(scene: TownScene, payload: Dictionary)
 	return {"ok": true, "reason": ""}
 
 
-static func _archive_cancelled_family_event(scene: TownScene, pending_idx: int, entry: Dictionary, ev_def: Dictionary, reason: String) -> Dictionary:
+static func _archive_cancelled_family_event(scene: TownScene, pending_idx: int, entry: Dictionary, ev_def: Dictionary, reason: String, notify: bool = true) -> Dictionary:
 	var pending: Array = scene.event_state.get("pending", [])
 	pending.remove_at(pending_idx)
 	scene.event_state["pending"] = pending
@@ -290,10 +328,11 @@ static func _archive_cancelled_family_event(scene: TownScene, pending_idx: int, 
 	while history.size() > scene.EVENT_HISTORY_CAP:
 		history.remove_at(0)
 	scene.event_state["history"] = history
-	scene._refresh_hud()
-	scene._save_checkpoint()
-	if scene.event_inbox_modal != null and scene.event_inbox_modal.is_open():
-		scene.event_inbox_modal.refresh()
+	if notify:
+		scene._refresh_hud()
+		scene._save_checkpoint()
+		if scene.event_inbox_modal != null and scene.event_inbox_modal.is_open():
+			scene.event_inbox_modal.refresh()
 	return {
 		"ok": true,
 		"cancelled": true,
@@ -304,6 +343,40 @@ static func _archive_cancelled_family_event(scene: TownScene, pending_idx: int, 
 		"followup_event_id": "",
 		"due_day": 0,
 	}
+
+
+## Moves pending family invitations to history once their preconditions no longer hold.
+static func _expire_invalid_family_events(scene: TownScene) -> bool:
+	var pending: Array = scene.event_state.get("pending", [])
+	if pending.is_empty():
+		return false
+	var changed: bool = false
+	for i in range(pending.size() - 1, -1, -1):
+		var entry_v: Variant = pending[i]
+		if not (entry_v is Dictionary):
+			continue
+		var entry: Dictionary = entry_v
+		var event_id: String = str(entry.get("event_id", ""))
+		if event_id != "family_partner" and event_id != "family_child":
+			continue
+		var payload: Dictionary = entry.get("payload", {}) if entry.get("payload") is Dictionary else {}
+		var chk: Dictionary
+		if event_id == "family_partner":
+			chk = _validate_family_partner_accept(scene, payload)
+		else:
+			chk = _validate_family_child_accept(scene, payload)
+		if bool(chk.get("ok", false)):
+			continue
+		var ev_def: Dictionary = TownEvents.get_event(event_id)
+		_archive_cancelled_family_event(scene, i, entry, ev_def, str(chk.get("reason", "计划有变")), false)
+		if event_id == "family_child":
+			var pk: String = Households.pair_key(int(payload.get("rid_a", 0)), int(payload.get("rid_b", 0)))
+			var asked_children: Dictionary = scene.family_state.get("asked_child_pairs", {})
+			if not pk.is_empty() and asked_children.has(pk):
+				asked_children.erase(pk)
+				scene.family_state["asked_child_pairs"] = asked_children
+		changed = true
+	return changed
 
 
 static func _apply_family_partner_accept(scene: TownScene, payload: Dictionary) -> void:
@@ -322,8 +395,8 @@ static func _apply_family_partner_accept(scene: TownScene, payload: Dictionary) 
 	var names_map: Dictionary = scene.family_state.get("names", {})
 	var na: String = str(names_map.get(str(ra), "#%d" % ra))
 	var nb: String = str(names_map.get(str(rb), "#%d" % rb))
-	Households.append_memory(scene.family_state, ra, scene.total_days_survived, "partner", rb, nb)
-	Households.append_memory(scene.family_state, rb, scene.total_days_survived, "partner", ra, na)
+	_append_family_memory(scene, ra, scene.total_days_survived, "partner", rb, nb)
+	_append_family_memory(scene, rb, scene.total_days_survived, "partner", ra, na)
 	scene.show_alert("喜结连理！【%s】与【%s】正式结为伴侣！" % [na, nb], Color(1.0, 0.80, 0.86), 5.0)
 	if scene.pastoral_modal != null and scene.pastoral_modal.is_open():
 		scene.pastoral_modal.refresh()
@@ -374,9 +447,9 @@ static func _apply_family_child_accept(scene: TownScene, payload: Dictionary) ->
 	had_map[pk] = true
 	scene.family_state["had_child_pairs"] = had_map
 
-	Households.append_memory(scene.family_state, child_rid, scene.total_days_survived, "birth", 0, "")
-	Households.append_memory(scene.family_state, ra, scene.total_days_survived, "birth", child_rid, cname)
-	Households.append_memory(scene.family_state, rb, scene.total_days_survived, "birth", child_rid, cname)
+	_append_family_memory(scene, child_rid, scene.total_days_survived, "birth", 0, "", cname)
+	_append_family_memory(scene, ra, scene.total_days_survived, "birth", child_rid, cname)
+	_append_family_memory(scene, rb, scene.total_days_survived, "birth", child_rid, cname)
 	scene._jobs_dirty = true
 	if is_instance_valid(cnode):
 		cnode.refresh_age_visual()
@@ -403,9 +476,9 @@ static func _on_villager_died_family_cleanup(scene: TownScene, v: Node2D) -> voi
 		var grief_until: Dictionary = scene.family_state.get("grief_until", {})
 		grief_until[str(partner_rid)] = scene.total_days_survived + Households.GRIEF_DAYS
 		scene.family_state["grief_until"] = grief_until
-		Households.append_memory(scene.family_state, partner_rid, scene.total_days_survived, "loss", rid, vname)
+		_append_family_memory(scene, partner_rid, scene.total_days_survived, "loss", rid, vname)
 
 	for child_v in (scene.family_state.get("children", {}) as Dictionary).get(str(rid), []):
 		var crid: int = int(child_v)
 		if crid > 0:
-			Households.append_memory(scene.family_state, crid, scene.total_days_survived, "loss", rid, vname)
+			_append_family_memory(scene, crid, scene.total_days_survived, "loss", rid, vname)
