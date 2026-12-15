@@ -136,6 +136,10 @@ var last_save_bytes: int = 0
 var last_pack_recovery_info: Dictionary = {}
 var event_state: Dictionary = {}
 var people_state: Dictionary = {"next_id": 1, "assignments": []}
+## Personal plans and balances keyed by persistent resident ID, including outpost residents.
+var life_state: Dictionary = {}
+## Town economy firms, wallets, events and next id persisted in extensions.town_economy.
+var economy_state: Dictionary = {}
 var id_state: Dictionary = {"next_pet_id": 1}
 var runtime_id_state: Dictionary = {"next_runtime_node_id": 1}
 var rng_streams: RefCounted = null

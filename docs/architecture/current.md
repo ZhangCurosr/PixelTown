@@ -4,6 +4,29 @@
 
 入口仍是 `game/scenes/main.tscn`。主场景保留一份状态。先按旧函数名查 `game/scripts/game_controller.gd`，转发语句指向具体文件。新玩法直接建立窄接口，参考 `game/modules/governance/policy_api.gd`。不要给新模块传完整场景。
 
+## 居民计划和进修金
+
+`content/profession_rules.gd` 定义岗位、天赋和熟练度。旧路径保留继承入口。
+`modules/population/population_api.gd` 接收居民和空岗快照，返回配对或个人计划。
+人口模块只算结果。`scripts/controller/building_index.gd` 先保留手动派工，再分配空岗。
+
+`scripts/controller/resident_life.gd` 负责拨款、学费、经验和退款。
+玩家按居民编号查询和拨款。换日最后一步 `resident_life` 结算进修。
+`extensions.resident_life` 按居民编号保存余额、累计收支、日期和最近六条记录。
+分镇调动保留账户。快进和主场景共用日结，读档不重放收支。
+
+## 企业和面包账本
+
+`game/modules/finance/ledger_api.gd` 是公开入口，`town_economy.gd` 留在模块内部。
+纯规则不读写场景、界面和存档文件。`game/scripts/controller/town_economy.gd`
+向控制器提供快照和提交。换日结算排在 `resident_life` 后。
+状态存入 `extensions.town_economy`。工资钱包与进修金独立记账。
+旧存档不会自动开办企业。
+
+家庭预留按居民 ID 保存个人设置，默认 0，取值 0、2、4 金，重组家庭不改设置。
+全户预留额由同户主镇成人的设置相加，买面包校验仍要求单人能付 2 金。
+设置不转账，分镇居民不参加主镇家庭消费。
+
 ## 当前结构
 
 |原文件|拆分前 `0f77702`|首轮拆分后|保留内容|

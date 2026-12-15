@@ -1,8 +1,14 @@
 ## Godot 4.5+ · res://tests/test_policy_e2e.tscn
 ## Immutable committed trade ledger with idempotent request dedup and tx_id audit summaries.
+## Also forwards town economy rules: economy_default/economy_restore/household_budget return data dicts;
+## economy_restore_checked/economy_step return result envelopes.
 ## No scene, UI, clock or persistence dependencies.
 extends RefCounted
 
+const TownEconomy = preload("res://modules/finance/town_economy.gd")
+const BUSINESS_CAPITAL: int = TownEconomy.BUSINESS_CAPITAL
+const DAILY_WAGE: int = TownEconomy.DAILY_WAGE
+const MEAL_PRICE: int = TownEconomy.MEAL_PRICE
 const DEDUP_CAP: int = 512
 const LEDGER_CAP: int = 256
 ## One row may not move more than this amount; qty * unit_price must stay exact in int64.
@@ -307,3 +313,30 @@ static func summarize_report(ledger: Dictionary, item_filter: String = "") -> Di
 		"fees_by_recipient": fees_by_recipient,
 		"source_tx_ids": source_tx_ids,
 	}
+
+
+## Returns the fixed bare town economy state dict {last_day, firms, wallets, events, next_id}.
+static func economy_default() -> Dictionary:
+	return TownEconomy.economy_default()
+
+
+## Validates saved town economy state and returns a bare canonical state dict from economy_restore_checked.
+## Never-active empty ledgers keep last_day 0; active states pin last_day to day to block repeated day settlement.
+static func economy_restore(raw: Variant, day: int) -> Dictionary:
+	return TownEconomy.economy_restore(raw, day)
+
+
+## Validates saved town economy state and returns {ok, reason, state} with a short Chinese reason on failure.
+## Malformed records are dropped while other valid records survive; old firms/wallets without funded/reserve stay valid.
+static func economy_restore_checked(raw: Variant, day: int) -> Dictionary:
+	return TownEconomy.economy_restore_checked(raw, day)
+
+
+## Returns {reserve, house_reserve, house_balance, available} for rid from the shared same-house calculation.
+static func household_budget(state: Dictionary, snapshot: Dictionary, rid: int) -> Dictionary:
+	return TownEconomy.household_budget(state, snapshot, rid)
+
+
+## Applies one town economy command (open, refill, close, reserve or day) and returns the unified result envelope.
+static func economy_step(previous: Dictionary, snapshot: Dictionary, command: Dictionary) -> Dictionary:
+	return TownEconomy.economy_step(previous, snapshot, command)

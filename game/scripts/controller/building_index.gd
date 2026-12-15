@@ -3,6 +3,9 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const LifeOps = preload("res://scripts/controller/resident_life.gd")
+const PopulationApi = preload("res://modules/population/population_api.gd")
+const TownEconomy = preload("res://scripts/controller/town_economy.gd")
 
 
 static func _mark_territory_dirty(scene: TownScene) -> void:
@@ -45,6 +48,8 @@ static func _index_building_remove(scene: TownScene, bid: int, btype: String) ->
 	scene._neighborhood_dirty_bids.erase(bid)
 	var has_c: bool = scene._bid_cell_cache.has(bid)
 	var old_cell: Vector2i = scene._bid_cell_cache.get(bid, Vector2i.ZERO)
+	if has_c:
+		TownEconomy.close_for_building(scene, btype, old_cell)
 	scene._bid_cell_cache.erase(bid)
 	if has_c and btype in ["house", "bakery", "warehouse", "smelter"]:
 		scene._invalidate_neighborhood_near(old_cell, 3)
@@ -129,8 +134,29 @@ static func _sync_villager_jobs(scene: TownScene) -> void:
 		if auto_slots.size() >= auto_slots_needed:
 			break
 
+	var people: Array = []
+	for v in unassigned_v:
+		people.append(LifeOps.person(scene, v))
+	var matched_bids: Dictionary = PopulationApi.match_life_jobs(people, auto_slots)
+
+	for v in unassigned_v:
+		var rid: int = int(v.resident_id)
+		if rid <= 0 or not matched_bids.has(rid):
+			continue
+		var matched_bid: int = int(matched_bids[rid])
+		if claimed_bids.has(matched_bid) or not auto_bid_set.has(matched_bid):
+			continue
+		var matched_type: String = str(auto_bid_set[matched_bid])
+		if not ProfessionRules.is_tracked_job(matched_type):
+			continue
+		claimed_bids[matched_bid] = true
+		claimed_rids[rid] = true
+		v.assign_job(matched_bid, matched_type)
+
 	var need_assign_v: Array[Node2D] = []
 	for v in unassigned_v:
+		if claimed_rids.has(int(v.resident_id)):
+			continue
 		var cur_bid: int = int(v.job_building_id)
 		if cur_bid != -1 and auto_bid_set.has(cur_bid) and not claimed_bids.has(cur_bid):
 			claimed_bids[cur_bid] = true

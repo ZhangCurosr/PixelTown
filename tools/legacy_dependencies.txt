@@ -1,15 +1,6 @@
 DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/game_data.gd : if not GameData.is_crop_suited_for_season(cid, scene.season_index):
 DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/game_data.gd : var cid: String = str(b.get("crop_id", GameData.get_default_crop_for_season(scene.season_index)))
 DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/game_data.gd : var rank_def: Dictionary = GameData.get_noble_rank_def(scene.noble_rank_index)
-DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : conflicts.append("#%d %s 将离开原指定【%s】" % [rid, str(v.villager_name), ProfessionRules.get_job_display_name(pbtype)])
-DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : if not ProfessionRules.is_tracked_job(btype):
-DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : if not ProfessionRules.is_tracked_job(btype):
-DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : info["talent_bonus"] = ProfessionRules.get_talent_bonus(talent, btype) if worker != null else 0.0
-DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : info["talent_name"] = str(ProfessionRules.get_talent_def(talent).get("name", "无")) if worker != null else ""
-DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : var mastery: Dictionary = ProfessionRules.get_mastery_info(info["batches"]) if worker != null else {}
-DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : var minfo: Dictionary = ProfessionRules.get_mastery_info(int(v.job_xp.get(btype, 0)))
-DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : var tdef: Dictionary = ProfessionRules.get_talent_def(str(v.talent_id))
-DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/profession_rules.gd : var worker_mult: float = ProfessionRules.compute_worker_speed_mult(tid, btype, batches) if on_duty else 1.0
 DEP-04(module-bridge) | scripts/controller/assignments.gd -> scripts/ui_theme.gd : UITheme.style_button(btn, "hud_btn")
 DEP-04(module-bridge) | scripts/controller/building_index.gd -> scripts/villager_appearance.gd : for btype in VillagerAppearance.JOB_ASSIGN_PRIORITY:
 DEP-04(module-bridge) | scripts/controller/building_index.gd -> scripts/villager_appearance.gd : for btype in VillagerAppearance.JOB_ASSIGN_PRIORITY:
@@ -614,7 +605,6 @@ DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/game_data.gd
 DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/game_data.gd : var season_crop: float = float(GameData.SEASONS[scene.season_index]["crop_mult"])
 DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/game_data.gd : var suited: bool = GameData.is_crop_suited_for_season(cid, scene.season_index)
 DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/game_data.gd : var suited: bool = GameData.is_crop_suited_for_season(cid, scene.season_index)
-DEP-04(module-bridge) | scripts/controller/production.gd -> scripts/profession_rules.gd : if after_main - before_main > 0 and ProfessionRules.is_tracked_job(btype):
 DEP-04(module-bridge) | scripts/controller/queries.gd -> scripts/game_data.gd : "name": str(GameData.BUILDINGS.get(bt, {}).get("name", "建筑")),
 DEP-04(module-bridge) | scripts/controller/rank.gd -> scripts/game_data.gd : if scene.noble_rank_index >= GameData.NOBLE_RANKS.size() - 1:
 DEP-04(module-bridge) | scripts/controller/rank.gd -> scripts/game_data.gd : var next_def: Dictionary = GameData.get_noble_rank_def(scene.noble_rank_index + 1)
@@ -644,7 +634,6 @@ DEP-04(module-bridge) | scripts/controller/resident_simulation.gd -> scripts/gam
 DEP-04(module-bridge) | scripts/controller/resident_simulation.gd -> scripts/game_data.gd : var diff_drain: float = float(GameData.get_difficulty_cfg()["drain_mult"])
 DEP-04(module-bridge) | scripts/controller/resident_simulation.gd -> scripts/game_data.gd : var season: Dictionary = GameData.SEASONS[ctrl.season_index]
 DEP-04(module-bridge) | scripts/controller/residents.gd -> scripts/households.gd : scene.family_state = Households.make_default_state()
-DEP-04(module-bridge) | scripts/controller/residents.gd -> scripts/profession_rules.gd : var chosen_talent: String = p_talent_id if ProfessionRules.TALENTS.has(p_talent_id) else ProfessionRules.roll_talent(scene.world_seed, rid)
 DEP-04(module-bridge) | scripts/controller/resource_views.gd -> scripts/game_data.gd : GameData.CHUNK_SIZE,
 DEP-04(module-bridge) | scripts/controller/resource_views.gd -> scripts/game_data.gd : float(GameData.TILE_SIZE),
 DEP-04(module-bridge) | scripts/controller/scene_state.gd -> scenes/entities/guard.tscn : const GUARD_SCENE: PackedScene = preload("res://scenes/entities/guard.tscn")

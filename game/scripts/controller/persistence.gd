@@ -16,6 +16,12 @@ const NewspaperTask = preload("res://intelligence/tasks/newspaper.gd")
 const AiConfigStore = preload("res://app/ai_config_store.gd")
 const ResourceSnapshot = preload("res://scripts/controller/resource_snapshot.gd")
 const VILLAGER_APPEARANCE_VARIANTS: int = 4
+const ECONOMY_FIRM_BUILDING_TYPES: Dictionary = {
+	"farm": true,
+	"iron_mine": true,
+	"bakery": true,
+}
+const ECONOMY_BLOCK_META_KEY: String = "save_blocked_economy_message"
 
 
 # --- Save / Load via PillowfortStorage ---
@@ -299,6 +305,8 @@ static func _hydrate_from_save(scene: TownScene, raw_data: Dictionary) -> void:
 		return
 	scene.last_pack_recovery_info.clear()
 	scene.save_overwrite_blocked = false
+	if scene.has_meta(ECONOMY_BLOCK_META_KEY):
+		scene.remove_meta(ECONOMY_BLOCK_META_KEY)
 	var data: Dictionary = mig["data"]
 	scene.loaded_schema_version = maxi(SavePipeline.MIN_SUPPORTED_SCHEMA_VERSION, int(mig["source_schema_version"]))
 	scene.is_loading_save = true
@@ -553,15 +561,17 @@ static func _hydrate_from_save(scene: TownScene, raw_data: Dictionary) -> void:
 	scene._spawn_hero(hero_pos)
 	scene.is_loading_save = false
 
+	var economy_alert: String = str(scene.get_meta(ECONOMY_BLOCK_META_KEY, ""))
 	if not unrestorable_buildings.is_empty():
-		scene.show_alert(
-			"存档中有 %d 条建筑无法还原，已保留原档不覆盖：%s。补回对应内容后再保存。" % [
-				unrestorable_buildings.size(),
-				SavePipeline.format_unrestorable(unrestorable_buildings),
-			],
-			Color(1.0, 0.45, 0.35),
-			9.0,
-		)
+		var building_alert: String = "存档中有 %d 条建筑无法还原，已保留原档不覆盖：%s。补回对应内容后再保存。" % [
+			unrestorable_buildings.size(),
+			SavePipeline.format_unrestorable(unrestorable_buildings),
+		]
+		if not economy_alert.is_empty():
+			building_alert += "\n" + economy_alert
+		scene.show_alert(building_alert, Color(1.0, 0.45, 0.35), 9.0)
+	elif not economy_alert.is_empty():
+		scene.show_alert(economy_alert, Color(1.0, 0.45, 0.35), 9.0)
 	else:
 		scene.show_alert("欢迎回到无尽边境！已载入你的第 %d 天拓荒存档。" % scene.total_days_survived, Color(0.45, 0.9, 1.0), 4.5)
 
@@ -572,6 +582,8 @@ static func _build_extensions_save_dict(scene: TownScene) -> Dictionary:
 		scene.event_state = scene._make_default_event_state(scene.total_days_survived, false)
 	out["events"] = scene.event_state.duplicate(true)
 	out["people"] = scene.people_state.duplicate(true)
+	out["resident_life"] = scene.life_state.duplicate(true)
+	out["town_economy"] = scene.economy_state.duplicate(true)
 	out["surfaces"] = scene._build_surfaces_save_dict()
 	out["landmarks"] = scene._build_landmarks_save_dict()
 	out["festivals"] = scene._build_festivals_save_dict()
@@ -608,8 +620,173 @@ static func _build_extensions_save_dict(scene: TownScene) -> Dictionary:
 	return out
 
 
+## Guards extensions.resident_life against malformed records without paying out or settling days.
+## Keeps every valid resident ID, including outpost residents absent from scene.villagers.
+static func _sanitize_life_state(raw: Variant, cur_day: int) -> Dictionary:
+	if not (raw is Dictionary):
+		return {}
+	var raw_map: Dictionary = raw
+	var chosen_keys: Dictionary = {}
+	for raw_key in raw_map.keys():
+		var rid: int = _parse_life_rid(raw_key)
+		if rid <= 0:
+			continue
+		if not chosen_keys.has(rid):
+			chosen_keys[rid] = raw_key
+		elif not _is_canonical_life_key(chosen_keys[rid], rid) and _is_canonical_life_key(raw_key, rid):
+			chosen_keys[rid] = raw_key
+	var rids: Array = chosen_keys.keys()
+	rids.sort()
+	var out: Dictionary = {}
+	for rid_v in rids:
+		var rid: int = int(rid_v)
+		var clean: Dictionary = _sanitize_life_record(raw_map[chosen_keys[rid]], cur_day)
+		if not clean.is_empty():
+			out[str(rid)] = clean
+	return out
+
+
+static func _parse_life_rid(raw_key: Variant) -> int:
+	if raw_key is int:
+		return int(raw_key)
+	if not (raw_key is String):
+		return 0
+	var key_text: String = str(raw_key)
+	if key_text.is_empty() or not key_text.is_valid_int():
+		return 0
+	return int(key_text)
+
+
+static func _is_canonical_life_key(raw_key: Variant, rid: int) -> bool:
+	if raw_key is String:
+		return str(raw_key) == str(rid)
+	return raw_key is int and int(raw_key) == rid
+
+
+static func _is_life_integer(value: Variant) -> bool:
+	if typeof(value) == TYPE_INT:
+		return true
+	if typeof(value) != TYPE_FLOAT:
+		return false
+	var number: float = float(value)
+	return is_finite(number) and number == floor(number) and absf(number) <= 9.0e15
+
+
+static func _sanitize_life_record(raw: Variant, cur_day: int) -> Dictionary:
+	if not (raw is Dictionary):
+		return {}
+	var rec: Dictionary = raw
+	for text_key in ["preferred", "goal", "reason"]:
+		if not rec.has(text_key) or not (rec[text_key] is String):
+			return {}
+	if not rec.has("events") or not (rec["events"] is Array):
+		return {}
+	var events: Array[String] = []
+	for event_v in (rec["events"] as Array).slice(-6):
+		if not (event_v is String):
+			return {}
+		events.append(str(event_v))
+	for int_key in ["coins", "received", "spent", "last_day", "last_grant_day"]:
+		if not rec.has(int_key) or not _is_life_integer(rec[int_key]):
+			return {}
+	var coins: int = int(rec["coins"])
+	var received: int = int(rec["received"])
+	var spent: int = int(rec["spent"])
+	var last_day: int = int(rec["last_day"])
+	var last_grant_day: int = int(rec["last_grant_day"])
+	if coins < 0 or received < 0 or spent < 0 or coins != received - spent:
+		return {}
+	if received % PopulationApi.STUDY_GRANT != 0 or spent % PopulationApi.STUDY_FEE != 0:
+		return {}
+	if received > cur_day * PopulationApi.STUDY_GRANT or spent > cur_day * PopulationApi.STUDY_FEE:
+		return {}
+	if last_day < 0 or last_day > cur_day:
+		return {}
+	if last_grant_day < -1 or last_grant_day > cur_day:
+		return {}
+	return {
+		"preferred": str(rec["preferred"]),
+		"goal": str(rec["goal"]),
+		"reason": str(rec["reason"]),
+		"coins": coins,
+		"received": received,
+		"spent": spent,
+		"last_day": last_day,
+		"last_grant_day": last_grant_day,
+		"events": events,
+	}
+
+
+## Blocks overwriting the original save and records the load-time economy warning.
+static func _block_economy_overwrite(scene: TownScene, message: String) -> void:
+	scene.save_overwrite_blocked = true
+	if not scene.has_meta(ECONOMY_BLOCK_META_KEY):
+		scene.set_meta(ECONOMY_BLOCK_META_KEY, message)
+	scene.show_alert(str(scene.get_meta(ECONOMY_BLOCK_META_KEY, message)), Color(1.0, 0.45, 0.35), 9.0)
+
+
+## Drops firm records whose farm, iron mine or bakery building no longer exists.
+## Returns true when any firm record was removed.
+static func _filter_economy_firms(scene: TownScene) -> bool:
+	if not (scene.economy_state.get("firms") is Dictionary):
+		return false
+	var valid_keys: Dictionary = {}
+	for b_v in scene.buildings.values():
+		if not (b_v is Dictionary):
+			continue
+		var b: Dictionary = b_v
+		var btype: String = str(b.get("type", ""))
+		if not ECONOMY_FIRM_BUILDING_TYPES.has(btype):
+			continue
+		var cell_v: Variant = b.get("cell")
+		if not (cell_v is Vector2i):
+			continue
+		var cell: Vector2i = cell_v
+		valid_keys["%s@%d,%d" % [btype, cell.x, cell.y]] = true
+	var firms: Dictionary = scene.economy_state["firms"]
+	var kept: Dictionary = {}
+	for key_v in firms.keys():
+		if valid_keys.has(str(key_v)):
+			kept[key_v] = firms[key_v]
+	scene.economy_state["firms"] = kept
+	return kept.size() < firms.size()
+
+
+## Keeps wallets of restored residents and already allocated IDs awaiting settlement.
+## Returns true when any wallet record was removed.
+static func _filter_economy_wallets(scene: TownScene) -> bool:
+	if not (scene.economy_state.get("wallets") is Dictionary):
+		return false
+	var active_rids: Dictionary = {}
+	for v in scene.villagers:
+		if not is_instance_valid(v) or v.is_queued_for_deletion() or bool(v.is_dead):
+			continue
+		var rid: int = int(v.resident_id)
+		if rid > 0:
+			active_rids[rid] = true
+	for resident_v in scene.outpost_state.get("residents", []):
+		if not (resident_v is Dictionary):
+			continue
+		var rid: int = int((resident_v as Dictionary).get("resident_id", 0))
+		if rid > 0:
+			active_rids[rid] = true
+	var next_id: int = maxi(1, int(scene.people_state.get("next_id", 1)))
+	var wallets: Dictionary = scene.economy_state["wallets"]
+	var kept: Dictionary = {}
+	for key_v in wallets.keys():
+		var rid: int = _parse_life_rid(key_v)
+		if rid <= 0:
+			continue
+		if active_rids.has(rid) or rid < next_id:
+			kept[key_v] = wallets[key_v]
+	scene.economy_state["wallets"] = kept
+	return kept.size() < wallets.size()
+
+
 static func _hydrate_people_state_from_data(scene: TownScene, data: Dictionary) -> void:
 	scene.people_state = {"next_id": 1, "assignments": []}
+	scene.life_state = {}
+	scene.economy_state = LedgerApi.economy_default()
 	scene.id_state = {"next_pet_id": 1}
 	scene.runtime_id_state = {"next_runtime_node_id": 1}
 	scene.daily_weather_id = "clear"
@@ -672,6 +849,22 @@ static func _hydrate_extensions(scene: TownScene, data: Dictionary) -> void:
 
 	if scene.save_extensions.get("finance_ledger") is Dictionary:
 		scene.finance_ledger = LedgerApi.sanitize_state(scene.save_extensions["finance_ledger"] as Dictionary)
+	if scene.save_extensions.has("town_economy"):
+		var checked: Dictionary = LedgerApi.economy_restore_checked(
+			scene.save_extensions["town_economy"],
+			scene.total_days_survived
+		)
+		var state_v: Variant = checked.get("state", null)
+		var state_valid: bool = state_v is Dictionary
+		scene.economy_state = (state_v as Dictionary) if state_valid else LedgerApi.economy_default()
+		if not bool(checked.get("ok", false)) or not state_valid:
+			var reason: String = str(checked.get("reason", ""))
+			var message: String = "经济账本异常已保留原档"
+			if not reason.is_empty():
+				message += "（%s）" % reason
+			_block_economy_overwrite(scene, message)
+	else:
+		scene.economy_state = LedgerApi.economy_default()
 	if scene.save_extensions.get("history") is Dictionary:
 		scene.history_state = HistoryApi.sanitize_state(scene.save_extensions["history"] as Dictionary)
 	if scene.save_extensions.get("ai_memory") is Dictionary:
@@ -701,3 +894,18 @@ static func _hydrate_extensions(scene: TownScene, data: Dictionary) -> void:
 	scene._hydrate_diplomacy_from_data(data)
 	scene._hydrate_cave_from_data(data)
 	scene._hydrate_outpost_from_data(data)
+	# Never let an orphaned wallet attach to a future recruit with the same ID.
+	var accounts := _sanitize_life_state(scene.save_extensions.get("resident_life", {}), scene.total_days_survived)
+	scene.life_state = {}
+	for resident in scene.villagers:
+		var key := str(resident.resident_id)
+		if accounts.has(key):
+			scene.life_state[key] = accounts[key]
+	for resident in scene.outpost_state.get("residents", []):
+		var key := str(int(resident["resident_id"]))
+		if accounts.has(key):
+			scene.life_state[key] = accounts[key]
+	var firms_lost: bool = _filter_economy_firms(scene)
+	var wallets_lost: bool = _filter_economy_wallets(scene)
+	if firms_lost or wallets_lost:
+		_block_economy_overwrite(scene, "经济账本异常已保留原档：企业或钱包记录与存档不一致")

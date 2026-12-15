@@ -124,6 +124,8 @@ func _snapshot_day(ctrl: Node, day_num: int, step_ms: float, sim_seconds: float,
 		"sim_seconds": snappedf(sim_seconds, 0.001),
 		"step_dt": snappedf(step_dt, 0.0001),
 		"residents": ResidentSimulation.snapshot_residents(ctrl),
+		"resident_life": ctrl.life_state.duplicate(true),
+		"town_economy": ctrl.economy_state.duplicate(true),
 		"economic_metrics": {
 			"gdp": "unavailable",
 			"wages": "unavailable",

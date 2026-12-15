@@ -5,6 +5,9 @@ extends RefCounted
 
 const InventoryApi = preload("res://modules/inventory/inventory_api.gd")
 const IdAllocator = preload("res://core/identity/id_allocator.gd")
+const ResidentLife = preload("res://modules/population/resident_life.gd")
+const STUDY_GRANT := ResidentLife.GRANT_COINS
+const STUDY_FEE := ResidentLife.TRAIN_COST
 
 
 ## Creates a separated pure-data resident snapshot dictionary organized by sub-domains.
@@ -193,3 +196,28 @@ static func build_lod_handoff(
 		"settle_interval_sec": maxf(0.0, settle_interval_sec),
 		"lod_transition_count": maxi(0, lod_transition_count),
 	}
+
+
+## Creates a default resident life profile with zero coins and a derived job preference.
+static func life_profile(person: Dictionary, day: int) -> Dictionary:
+	return ResidentLife.life_profile(person, day)
+
+
+## Read current goals without changing balances, dates or the resident's event history.
+static func view_life(previous: Dictionary, person: Dictionary, day: int) -> Dictionary:
+	return ResidentLife.view_life(previous, person, day)
+
+
+## Adds 5 personal coins with a dated event; the caller debits the town treasury once.
+static func grant_life(previous: Dictionary, person: Dictionary, day: int) -> Dictionary:
+	return ResidentLife.grant_life(previous, person, day)
+
+
+## Settles a resident at most once per day, optionally returning train_job for a 3-coin course.
+static func settle_life(previous: Dictionary, person: Dictionary, day: int) -> Dictionary:
+	return ResidentLife.settle_life(previous, person, day)
+
+
+## Matches tracked job slots to eligible residents, returning int rid -> int bid.
+static func match_life_jobs(people: Array, slots: Array) -> Dictionary:
+	return ResidentLife.match_life_jobs(people, slots)

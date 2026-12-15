@@ -3,6 +3,7 @@
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
+const LifeOps = preload("res://scripts/controller/resident_life.gd")
 
 
 static func _tick_events(scene: TownScene, dt: float) -> void:
@@ -432,6 +433,7 @@ static func on_enemy_defeated(scene: TownScene, enemy: Node2D) -> void:
 
 
 static func on_villager_died(scene: TownScene, v: Node2D, cause: String) -> void:
+	LifeOps.close_account(scene, v)
 	scene._on_villager_died_family_cleanup(v)
 	scene._clear_assignment_for_resident(int(v.resident_id))
 	if bool(scene.pet_state.get("exists", false)) and int(scene.pet_state.get("companion_rid", 0)) == int(v.resident_id):

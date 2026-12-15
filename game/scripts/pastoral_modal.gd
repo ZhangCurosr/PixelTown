@@ -3,6 +3,15 @@ extends RefCounted
 
 const DialogueTask = preload("res://intelligence/tasks/dialogue.gd")
 const AiRuntime = preload("res://app/ai_runtime.gd")
+const LIFE_GRANT_AMOUNT: int = 5
+const LIFE_EVENT_LIMIT: int = 6
+const LIFE_TEXT_COLOR := Color(0.93, 0.91, 0.84)
+const LIFE_FEEDBACK_OK_COLOR := Color(0.72, 0.98, 0.78)
+const LIFE_FEEDBACK_ERR_COLOR := Color(1.0, 0.78, 0.50)
+const ECONOMY_EVENT_LIMIT: int = 3
+const ECONOMY_OPEN_COST_FALLBACK: int = 10
+const ECONOMY_WAGE_FALLBACK: int = 2
+const ECONOMY_BREAD_PRICE_FALLBACK: int = 2
 
 var controller: Node
 var modal_root: ColorRect
@@ -10,6 +19,8 @@ var active_tab: int = 0 # 0=镇民名录与送礼, 1=镇民委托告示, 2=四�
 var selected_villager_name: String = ""
 var selected_resident_id: int = 0
 var roster_scroll: ScrollContainer
+var detail_scroll: ScrollContainer
+var _detail_scroll_request_id: int = 0
 var museum_entry_btn: Button
 var _roster_btn_map: Dictionary = {}
 var _roster_id_order: Array[int] = []
@@ -32,6 +43,23 @@ var detail_quote_lbl: Label
 var detail_family_stage_lbl: Label
 var detail_family_links_flow: HFlowContainer
 var detail_memories_lbl: Label
+var life_panel: PanelContainer
+var life_header_lbl: Label
+var life_summary: Label
+var life_grant_btn: Button
+var _life_feedback_rid: int = 0
+var _life_feedback_text: String = ""
+var _life_feedback_tone: int = 0
+var economy_panel: PanelContainer
+var economy_header_lbl: Label
+var economy_summary: Label
+var business_open_btn: Button
+var reserve_buttons: Dictionary = {}
+var _economy_feedback_rid: int = 0
+var _economy_feedback_text: String = ""
+var _economy_feedback_tone: int = 0
+var _economy_outpost_rid: int = 0
+var _economy_child_rid: int = 0
 var gift_grid: GridContainer
 var chat_input: LineEdit
 var chat_ask_btn: Button
@@ -274,6 +302,7 @@ func _build_roster_tab() -> Control:
 	rscroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	rvb.add_child(rscroll)
+	detail_scroll = rscroll
 
 	var inner_rvb := VBoxContainer.new()
 	inner_rvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -303,6 +332,114 @@ func _build_roster_tab() -> Control:
 	detail_quote_lbl.add_theme_font_size_override("font_size", 12)
 	detail_quote_lbl.add_theme_color_override("font_color", Color(0.75, 0.92, 1.0))
 	inner_rvb.add_child(detail_quote_lbl)
+
+	var life_pill := PanelContainer.new()
+	UITheme.style_panel(life_pill, "pill")
+	life_panel = life_pill
+	var life_vb := VBoxContainer.new()
+	life_vb.add_theme_constant_override("separation", 4)
+	life_pill.add_child(life_vb)
+
+	var life_hdr_row := HBoxContainer.new()
+	life_hdr_row.add_theme_constant_override("separation", 8)
+	life_vb.add_child(life_hdr_row)
+
+	life_header_lbl = Label.new()
+	life_header_lbl.text = "个人计划"
+	life_header_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	life_header_lbl.clip_text = true
+	UITheme.style_title_label(life_header_lbl, 13, Color(1.0, 0.88, 0.45), 1)
+	life_hdr_row.add_child(life_header_lbl)
+
+	life_grant_btn = Button.new()
+	life_grant_btn.text = "镇库拨给 %d金" % LIFE_GRANT_AMOUNT
+	life_grant_btn.focus_mode = Control.FOCUS_NONE
+	life_grant_btn.custom_minimum_size = Vector2(148, 34)
+	life_grant_btn.tooltip_text = "从镇库拨给当前所选居民 %d金（每日一次）" % LIFE_GRANT_AMOUNT
+	UITheme.style_button(life_grant_btn, "gold")
+	life_grant_btn.pressed.connect(func() -> void:
+		_on_life_grant_pressed()
+	)
+	life_hdr_row.add_child(life_grant_btn)
+
+	life_summary = Label.new()
+	life_summary.text = "个人计划：请先选择一位镇民。"
+	life_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	life_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	life_summary.add_theme_font_size_override("font_size", 12)
+	life_summary.add_theme_constant_override("line_spacing", 2)
+	life_summary.add_theme_color_override("font_color", LIFE_TEXT_COLOR)
+	life_vb.add_child(life_summary)
+
+	inner_rvb.add_child(life_pill)
+
+	var economy_pill := PanelContainer.new()
+	UITheme.style_panel(economy_pill, "pill")
+	economy_panel = economy_pill
+	var economy_vb := VBoxContainer.new()
+	economy_vb.add_theme_constant_override("separation", 3)
+	economy_pill.add_child(economy_vb)
+
+	var economy_hdr_row := HBoxContainer.new()
+	economy_hdr_row.add_theme_constant_override("separation", 8)
+	economy_vb.add_child(economy_hdr_row)
+
+	economy_header_lbl = Label.new()
+	economy_header_lbl.text = "企业与家庭账本"
+	economy_header_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	economy_header_lbl.clip_text = true
+	UITheme.style_title_label(economy_header_lbl, 13, Color(1.0, 0.88, 0.45), 1)
+	economy_hdr_row.add_child(economy_header_lbl)
+
+	business_open_btn = Button.new()
+	business_open_btn.text = "开办企业 %d金" % ECONOMY_OPEN_COST_FALLBACK
+	business_open_btn.focus_mode = Control.FOCUS_NONE
+	business_open_btn.custom_minimum_size = Vector2(168, 34)
+	business_open_btn.tooltip_text = "从镇库出%d金，为当前所选居民开办其受雇岗位的企业（同一岗位只开一次）" % ECONOMY_OPEN_COST_FALLBACK
+	business_open_btn.disabled = true
+	UITheme.style_button(business_open_btn, "compact")
+	business_open_btn.pressed.connect(func() -> void:
+		_on_business_open_pressed()
+	)
+	economy_hdr_row.add_child(business_open_btn)
+
+	var reserve_row := HBoxContainer.new()
+	reserve_row.add_theme_constant_override("separation", 6)
+	economy_vb.add_child(reserve_row)
+
+	var reserve_title_lbl := Label.new()
+	reserve_title_lbl.text = "家庭留存"
+	reserve_title_lbl.add_theme_font_size_override("font_size", 12)
+	reserve_title_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.56))
+	reserve_row.add_child(reserve_title_lbl)
+
+	reserve_buttons = {}
+	for reserve_amount in [0, 2, 4]:
+		var reserve_btn := Button.new()
+		reserve_btn.text = "%d金" % reserve_amount
+		reserve_btn.focus_mode = Control.FOCUS_NONE
+		reserve_btn.custom_minimum_size = Vector2(48, 28)
+		reserve_btn.add_theme_font_size_override("font_size", 12)
+		reserve_btn.tooltip_text = "设置家庭留存 %d金（不扣钱，只限制家庭买面包）" % reserve_amount
+		reserve_btn.disabled = true
+		UITheme.style_button(reserve_btn, "compact")
+		var captured_reserve: int = int(reserve_amount)
+		reserve_btn.pressed.connect(func() -> void:
+			_on_reserve_pressed(captured_reserve)
+		)
+		reserve_row.add_child(reserve_btn)
+		reserve_buttons[captured_reserve] = reserve_btn
+
+	economy_summary = Label.new()
+	economy_summary.text = "家庭账本：请先选择一位镇民。"
+	economy_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	economy_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	economy_summary.add_theme_font_size_override("font_size", 11)
+	economy_summary.add_theme_constant_override("line_spacing", 0)
+	economy_summary.add_theme_color_override("font_color", LIFE_TEXT_COLOR)
+	economy_vb.add_child(economy_summary)
+
+	inner_rvb.add_child(economy_pill)
 
 	var family_pill := PanelContainer.new()
 	UITheme.style_panel(family_pill, "pill")
@@ -513,9 +650,10 @@ func is_open() -> bool:
 
 
 func open(tab_idx: int = 0, focus_villager: Node2D = null) -> void:
+	_reset_life_feedback()
+	_reset_economy_feedback()
 	if focus_villager != null and is_instance_valid(focus_villager):
-		selected_villager_name = str(focus_villager.villager_name)
-		selected_resident_id = int(focus_villager.resident_id)
+		_select_resident(int(focus_villager.resident_id), str(focus_villager.villager_name))
 	modal_root.visible = true
 	_switch_tab(tab_idx)
 
@@ -524,6 +662,26 @@ func close() -> void:
 	cancel_resident_question()
 	if modal_root != null:
 		modal_root.visible = false
+
+
+func _select_resident(rid: int, vname: String) -> void:
+	if selected_resident_id != rid:
+		_reset_life_feedback()
+		_reset_economy_feedback()
+	selected_resident_id = rid
+	selected_villager_name = vname
+
+
+func _reset_life_feedback() -> void:
+	_life_feedback_rid = 0
+	_life_feedback_text = ""
+	_life_feedback_tone = 0
+
+
+func _reset_economy_feedback() -> void:
+	_economy_feedback_rid = 0
+	_economy_feedback_text = ""
+	_economy_feedback_tone = 0
 
 
 func _make_hearts_str(bond_lv: int) -> String:
@@ -569,10 +727,9 @@ func _get_selected_villager() -> Node2D:
 					return null
 	for v in valid_list:
 		if str(v.villager_name) == selected_villager_name:
-			selected_resident_id = int(v.resident_id)
+			_select_resident(int(v.resident_id), str(v.villager_name))
 			return v
-	selected_resident_id = int(valid_list[0].resident_id)
-	selected_villager_name = str(valid_list[0].villager_name)
+	_select_resident(int(valid_list[0].resident_id), str(valid_list[0].villager_name))
 	return valid_list[0]
 
 
@@ -592,6 +749,7 @@ func _format_roster_job_progress(v: Node2D) -> String:
 
 func _refresh_roster_tab() -> void:
 	var prev_scroll: int = roster_scroll.scroll_vertical if roster_scroll != null else 0
+	var detail_snapshot: Dictionary = _capture_detail_scroll_snapshot()
 	var sel_v := _get_selected_villager()
 
 	var current_villagers: Array[Node2D] = []
@@ -625,8 +783,7 @@ func _refresh_roster_tab() -> void:
 			btn.add_theme_font_size_override("font_size", 12)
 			btn.pressed.connect(func() -> void:
 				SfxManager.play_sfx("click", 0.04, -3.0)
-				selected_resident_id = rid
-				selected_villager_name = vname_cap
+				_select_resident(rid, vname_cap)
 				detail_quote_lbl.text = "挑选一份农产或手作好礼赠予「%s」，增进羁绊！" % vname_cap
 				_refresh_roster_tab()
 			)
@@ -643,8 +800,7 @@ func _refresh_roster_tab() -> void:
 			obtn.add_theme_font_size_override("font_size", 12)
 			obtn.pressed.connect(func() -> void:
 				SfxManager.play_sfx("click", 0.04, -3.0)
-				selected_resident_id = orid
-				selected_villager_name = oname_cap
+				_select_resident(orid, oname_cap)
 				_refresh_roster_tab()
 			)
 			roster_list_vb.add_child(obtn)
@@ -695,6 +851,7 @@ func _refresh_roster_tab() -> void:
 
 	if not sel_outpost.is_empty():
 		_render_outpost_resident_detail(sel_outpost)
+		_schedule_detail_scroll_after_refresh(detail_snapshot)
 		return
 
 	if sel_v == null:
@@ -707,10 +864,19 @@ func _refresh_roster_tab() -> void:
 			detail_family_stage_lbl.text = ""
 		if detail_memories_lbl != null:
 			detail_memories_lbl.text = ""
+		selected_resident_id = 0
+		selected_villager_name = ""
+		_reset_life_feedback()
+		_reset_economy_feedback()
+		_refresh_resident_life_section(0, "", false)
+		_refresh_resident_economy_section(0, "", false, false)
+		_schedule_detail_scroll_after_refresh(detail_snapshot)
 		return
 
 	_refresh_family_detail_box(sel_v)
 	_sync_dialogue_target(int(sel_v.resident_id))
+	_refresh_resident_life_section(int(sel_v.resident_id), str(sel_v.villager_name), false)
+	_refresh_resident_economy_section(int(sel_v.resident_id), str(sel_v.villager_name), false, bool(sel_v.is_child()))
 
 	var tr: Dictionary = GameData.get_trait_by_id(str(sel_v.trait_id))
 	var blv: int = sel_v.get_bond_level()
@@ -780,6 +946,91 @@ func _refresh_roster_tab() -> void:
 				_refresh_roster_tab()
 		)
 		gift_grid.add_child(gbtn)
+	_schedule_detail_scroll_after_refresh(detail_snapshot)
+
+
+func _rect_within_view(inner: Rect2, outer: Rect2) -> bool:
+	return (
+		inner.position.x >= outer.position.x - 1.0
+		and inner.position.y >= outer.position.y - 1.0
+		and inner.end.x <= outer.end.x + 1.0
+		and inner.end.y <= outer.end.y + 1.0
+	)
+
+
+func _detail_scroll_max() -> int:
+	if detail_scroll == null or not is_instance_valid(detail_scroll):
+		return 0
+	var vbar: VScrollBar = detail_scroll.get_v_scroll_bar()
+	if vbar == null:
+		return 0
+	return maxi(0, int(round(vbar.max_value - vbar.page)))
+
+
+func _capture_detail_scroll_snapshot() -> Dictionary:
+	if detail_scroll == null or not is_instance_valid(detail_scroll):
+		return {"stick_bottom": false, "economy_visible": false}
+	var max_scroll: int = _detail_scroll_max()
+	var stick_bottom: bool = max_scroll > 0 and int(detail_scroll.scroll_vertical) >= max_scroll - 2
+	var economy_visible: bool = false
+	if (
+		economy_summary != null
+		and business_open_btn != null
+		and is_instance_valid(economy_summary)
+		and is_instance_valid(business_open_btn)
+		and detail_scroll.is_inside_tree()
+		and economy_summary.is_visible_in_tree()
+		and business_open_btn.is_visible_in_tree()
+	):
+		var view_rect: Rect2 = detail_scroll.get_global_rect()
+		economy_visible = (
+			_rect_within_view(economy_summary.get_global_rect(), view_rect)
+			and _rect_within_view(business_open_btn.get_global_rect(), view_rect)
+		)
+	return {"stick_bottom": stick_bottom, "economy_visible": economy_visible}
+
+
+func _schedule_detail_scroll_after_refresh(snapshot: Dictionary) -> void:
+	_detail_scroll_request_id += 1
+	if detail_scroll == null or not is_instance_valid(detail_scroll):
+		return
+	var stick_bottom: bool = bool(snapshot.get("stick_bottom", false))
+	var economy_visible: bool = bool(snapshot.get("economy_visible", false))
+	if not stick_bottom and not economy_visible:
+		return
+	_apply_detail_scroll_after_layout(_detail_scroll_request_id, stick_bottom, economy_visible)
+
+
+func _apply_detail_scroll_pass(sc: ScrollContainer, stick_bottom: bool, economy_visible: bool) -> void:
+	if stick_bottom:
+		sc.scroll_vertical = _detail_scroll_max()
+		return
+	if not economy_visible or economy_summary == null or not is_instance_valid(economy_summary):
+		return
+	var view_rect: Rect2 = sc.get_global_rect()
+	var summary_rect: Rect2 = economy_summary.get_global_rect()
+	var overflow: float = summary_rect.end.y - (view_rect.end.y - 1.0)
+	if overflow <= 0.0:
+		return
+	var new_max: int = _detail_scroll_max()
+	sc.scroll_vertical = clampi(int(sc.scroll_vertical) + int(ceil(overflow)), 0, new_max)
+
+
+func _apply_detail_scroll_after_layout(request_id: int, stick_bottom: bool, economy_visible: bool) -> void:
+	var sc: ScrollContainer = detail_scroll
+	if sc == null or not is_instance_valid(sc) or not sc.is_inside_tree():
+		return
+	var tree: SceneTree = sc.get_tree()
+	if tree == null:
+		return
+	await tree.process_frame
+	if request_id != _detail_scroll_request_id or not is_instance_valid(sc):
+		return
+	_apply_detail_scroll_pass(sc, stick_bottom, economy_visible)
+	await tree.process_frame
+	if request_id != _detail_scroll_request_id or not is_instance_valid(sc):
+		return
+	_apply_detail_scroll_pass(sc, stick_bottom, economy_visible)
 
 
 func _refresh_family_detail_box(sel_v: Node2D) -> void:
@@ -853,6 +1104,459 @@ func _render_outpost_resident_detail(ores: Dictionary) -> void:
 			live_map[int(v.resident_id)] = v
 	_populate_family_links_for_rid(rid, fam, live_map)
 	_refresh_family_memories_label(rid, fam)
+	_refresh_resident_life_section(rid, vname, true)
+	_refresh_resident_economy_section(rid, vname, true, false)
+
+
+func _refresh_resident_life_section(rid: int, resident_name: String, is_outpost: bool) -> void:
+	if life_summary == null or life_grant_btn == null:
+		return
+	var clean_name: String = resident_name.strip_edges()
+	if life_header_lbl != null:
+		life_header_lbl.text = "个人计划" if clean_name.is_empty() else "个人计划 · %s" % clean_name
+	life_grant_btn.text = "镇库拨给 %d金" % LIFE_GRANT_AMOUNT
+	var has_feedback: bool = (
+		_life_feedback_tone != 0
+		and _life_feedback_rid == rid
+		and not _life_feedback_text.is_empty()
+	)
+	var lines: PackedStringArray = []
+	if has_feedback:
+		lines.append(_life_feedback_text)
+	if rid <= 0:
+		lines.append("个人计划：请先在左侧选择一位镇民，再查看计划或申请镇库拨款。")
+		_apply_life_summary(lines, has_feedback)
+		_set_life_grant_enabled(false)
+		return
+	var life: Dictionary = controller.get_resident_life(rid)
+	if life.is_empty():
+		var none_txt: String = "个人计划：暂无数据。"
+		if is_outpost:
+			none_txt = "个人计划：分镇驻民暂不能领取镇库拨款，接回主镇后再查看。"
+		lines.append(none_txt)
+		_apply_life_summary(lines, has_feedback)
+		_set_life_grant_enabled(false)
+		return
+	# 分镇驻民只返回领取资格时，直接显示“居民不在本镇”等中文原因，不展示空的计划字段。
+	var has_plan_fields: bool = life.has("goal") or life.has("events") or life.has("coins") or life.has("preferred")
+	if not has_plan_fields:
+		var blocked_reason: String = str(life.get("grant_reason", ""))
+		if is_outpost:
+			lines.append("个人计划：分镇驻民暂不能领取镇库拨款（%s）。" % blocked_reason)
+			lines.append("接回主镇后，可查看当前目标、个人余额与最近记录。")
+		else:
+			lines.append("个人计划：暂无法查看（%s）。" % blocked_reason)
+		_apply_life_summary(lines, has_feedback)
+		_set_life_grant_enabled(false)
+		return
+
+	var pref_code: String = str(life.get("preferred", ""))
+	var pref_txt: String = "暂无（尚未确定）" if pref_code.is_empty() else ProfessionRules.get_job_display_name(pref_code)
+	var coins: int = int(life.get("coins", 0))
+	var received: int = int(life.get("received", 0))
+	var spent: int = int(life.get("spent", 0))
+	var can_grant: bool = bool(life.get("can_grant", false))
+	var grant_status: String = "可拨给所选居民%d金（每日一次）" % LIFE_GRANT_AMOUNT
+	if not can_grant:
+		var blocked_txt: String = str(life.get("grant_reason", ""))
+		grant_status = "暂不可拨给（%s）" % blocked_txt
+		if is_outpost:
+			grant_status = "暂不可拨给（分镇驻民；%s）" % blocked_txt
+	var goal_txt: String = str(life.get("goal", ""))
+	if goal_txt.is_empty():
+		goal_txt = "尚未设定"
+	var reason_txt: String = str(life.get("reason", ""))
+	if reason_txt.is_empty():
+		reason_txt = "暂无说明"
+	lines.append("当前目标：%s" % goal_txt)
+	lines.append("原因：%s" % reason_txt)
+	lines.append("志愿职业：%s" % pref_txt)
+	lines.append("个人余额：%d金 · 累计收入：%d金 · 累计支出：%d金" % [coins, received, spent])
+	lines.append("镇库拨款：%s" % grant_status)
+	lines.append("最近记录（最多 %d 条）：" % LIFE_EVENT_LIMIT)
+	var ev_lines: PackedStringArray = _format_life_events(life.get("events", []))
+	if ev_lines.is_empty():
+		lines.append("· 暂无记录")
+	else:
+		for ev_line in ev_lines:
+			lines.append("· %s" % ev_line)
+	lines.append("进修说明：在志愿岗位且未生病、不疲劳、经验未到15时，会花3金进修、+1经验，镇库收回3金。")
+	_apply_life_summary(lines, has_feedback)
+	_set_life_grant_enabled(can_grant)
+
+
+func _apply_life_summary(lines: PackedStringArray, has_feedback: bool) -> void:
+	life_summary.text = "\n".join(lines)
+	var text_col: Color = LIFE_TEXT_COLOR
+	if has_feedback:
+		text_col = LIFE_FEEDBACK_OK_COLOR if _life_feedback_tone == 1 else LIFE_FEEDBACK_ERR_COLOR
+	life_summary.add_theme_color_override("font_color", text_col)
+
+
+func _set_life_grant_enabled(is_enabled: bool) -> void:
+	life_grant_btn.disabled = not is_enabled
+	UITheme.style_button(life_grant_btn, "gold" if is_enabled else "compact")
+
+
+func _format_life_events(raw: Variant) -> PackedStringArray:
+	var ev_lines: PackedStringArray = []
+	if not (raw is Array):
+		return ev_lines
+	var events_arr: Array = raw
+	var start_idx: int = maxi(0, events_arr.size() - LIFE_EVENT_LIMIT)
+	for i in range(start_idx, events_arr.size()):
+		ev_lines.append(str(events_arr[i]))
+	return ev_lines
+
+
+func _on_life_grant_pressed() -> void:
+	SfxManager.play_sfx("click", 0.04, -3.0)
+	_grant_selected_resident_fund()
+
+
+func _grant_selected_resident_fund() -> void:
+	var rid: int = selected_resident_id
+	if rid <= 0:
+		_reset_life_feedback()
+		_life_feedback_rid = 0
+		_life_feedback_text = "不能拨给：请先选择一位镇民。"
+		_life_feedback_tone = 2
+		refresh()
+		return
+	var res: Dictionary = controller.grant_resident_fund(rid)
+	var is_ok: bool = bool(res.get("ok", false))
+	var reason_txt: String = str(res.get("reason", ""))
+	_life_feedback_rid = rid
+	_life_feedback_tone = 1 if is_ok else 2
+	if not reason_txt.is_empty():
+		_life_feedback_text = ("提示：%s" % reason_txt) if is_ok else ("不能拨给：%s" % reason_txt)
+	else:
+		_life_feedback_text = "已拨给。" if is_ok else "不能拨给。"
+	refresh()
+
+
+func _query_resident_economy(rid: int) -> Dictionary:
+	if controller == null or rid <= 0 or not controller.has_method("get_resident_economy"):
+		return {}
+	var view: Dictionary = controller.get_resident_economy(rid)
+	return view
+
+
+func _economy_view_has_fields(view: Dictionary) -> bool:
+	return view.has("opened") or view.has("job_name") or view.has("firm_key") or view.has("capital") or view.has("balance")
+
+
+func _refresh_resident_economy_section(rid: int, resident_name: String, is_outpost: bool, is_child: bool = false) -> void:
+	if economy_summary == null or business_open_btn == null:
+		return
+	if _economy_feedback_tone != 0 and _economy_feedback_rid != rid:
+		_reset_economy_feedback()
+	_economy_outpost_rid = rid if (rid > 0 and is_outpost) else 0
+	_economy_child_rid = rid if (rid > 0 and is_child) else 0
+	var clean_name: String = resident_name.strip_edges()
+	if economy_header_lbl != null:
+		economy_header_lbl.text = "企业与家庭账本" if clean_name.is_empty() else "企业与家庭账本 · %s" % clean_name
+	var has_feedback: bool = (
+		_economy_feedback_tone != 0
+		and _economy_feedback_rid == rid
+		and not _economy_feedback_text.is_empty()
+	)
+	var lines: PackedStringArray = []
+	if has_feedback:
+		lines.append(_economy_feedback_text)
+	if rid <= 0:
+		lines.append("家庭账本：请先在左侧选择一位镇民，再查看工资钱包、企业余额与家庭账本。")
+		_apply_economy_summary(lines, has_feedback)
+		_set_business_open_button("开办企业 %d金" % ECONOMY_OPEN_COST_FALLBACK, false, "请先选择一位镇民")
+		_set_reserve_buttons(0, false)
+		return
+	var view: Dictionary = _query_resident_economy(rid)
+	if view.is_empty():
+		var none_txt: String = "家庭账本：暂无数据。"
+		if is_outpost:
+			none_txt = "家庭账本：分镇驻民暂不能开办企业或续资（居民不在本镇），接回主镇后再查看。"
+		lines.append(none_txt)
+		_apply_economy_summary(lines, has_feedback)
+		_set_business_open_button("开办企业 %d金" % ECONOMY_OPEN_COST_FALLBACK, false, "当前不可开办")
+		_set_reserve_buttons(0, false)
+		return
+	if not _economy_view_has_fields(view):
+		var blocked_reason: String = str(view.get("reason", "")).strip_edges()
+		var reserve_block_reason: String = str(view.get("reserve_reason", "")).strip_edges()
+		if blocked_reason.is_empty():
+			blocked_reason = "居民不在本镇" if is_outpost else "暂无数据"
+		if is_outpost:
+			lines.append("家庭账本：分镇驻民暂不能开办企业或续资（%s），接回主镇后再查看。" % blocked_reason)
+		else:
+			lines.append("家庭账本：暂无法查看（%s）。" % blocked_reason)
+		if reserve_block_reason.is_empty():
+			reserve_block_reason = "分镇驻民暂不能设置家庭留存" if is_outpost else "当前不可设置家庭留存"
+		lines.append("家庭留存受限：%s" % reserve_block_reason)
+		_apply_economy_summary(lines, has_feedback)
+		_set_business_open_button("开办企业 %d金" % ECONOMY_OPEN_COST_FALLBACK, false, "当前不可开办")
+		_set_reserve_buttons(0, false)
+		return
+	var job_name: String = str(view.get("job_name", "")).strip_edges()
+	if job_name.is_empty():
+		job_name = "暂无岗位"
+	var opened: bool = bool(view.get("opened", false))
+	var can_open: bool = bool(view.get("can_open", false))
+	var can_refill: bool = bool(view.get("can_refill", false))
+	var reason: String = str(view.get("reason", "")).strip_edges()
+	var capital: int = int(view.get("capital", 0))
+	var balance: int = int(view.get("balance", 0))
+	var earned: int = int(view.get("earned", 0))
+	var spent: int = int(view.get("spent", 0))
+	var house_balance: int = int(view.get("house_balance", 0))
+	var reserve: int = int(view.get("reserve", 0))
+	var house_reserve: int = int(view.get("house_reserve", 0))
+	var available: int = int(view.get("available", 0))
+	var can_set_reserve: bool = bool(view.get("can_set_reserve", false)) and not is_outpost and not is_child
+	var reserve_reason: String = str(view.get("reserve_reason", "")).strip_edges()
+	var open_cost: int = int(view.get("open_cost", ECONOMY_OPEN_COST_FALLBACK))
+	var wage: int = int(view.get("wage", ECONOMY_WAGE_FALLBACK))
+	var price: int = int(view.get("price", ECONOMY_BREAD_PRICE_FALLBACK))
+	lines.append("受雇岗位：%s · 企业：%s｜企业余额：%d金 · 工资钱包：%d金（与进修金分开）" % [job_name, "已开办" if opened else "尚未开办", capital, balance])
+	lines.append("工资累计收入：%d金 · 工资累计支出：%d金 · 家庭余额：%d金" % [earned, spent, house_balance])
+	lines.append("家庭留存：我留 %d 金 · 全家留 %d 金 · 可花 %d 金" % [reserve, house_reserve, available])
+	var needs_refill: bool = opened and capital < wage
+	var business_blocked: String = ""
+	if is_outpost:
+		if not opened:
+			business_blocked = "开办受阻（分镇驻民）：%s" % (reason if not reason.is_empty() else "居民不在本镇")
+		elif needs_refill and not can_refill:
+			business_blocked = "续资受阻（分镇驻民）：%s" % (reason if not reason.is_empty() else "居民不在本镇")
+	elif not opened and not can_open:
+		business_blocked = "开办受阻：%s" % (reason if not reason.is_empty() else "当前不可开办")
+	elif needs_refill and not can_refill:
+		business_blocked = "续资受阻：%s" % (reason if not reason.is_empty() else "当前不可续资")
+	if opened and not reason.is_empty() and not (needs_refill and not can_refill):
+		lines.append("经营备注：%s" % reason)
+	var reserve_blocked: String = ""
+	if not can_set_reserve:
+		var reserve_block_txt: String = reserve_reason
+		if reserve_block_txt.is_empty():
+			if is_outpost:
+				reserve_block_txt = "居民不在本镇"
+			elif is_child:
+				reserve_block_txt = "未成年不可设置家庭留存"
+			else:
+				reserve_block_txt = "当前不可设置家庭留存"
+		if is_outpost:
+			reserve_blocked = "家庭留存受限（分镇驻民）：%s" % reserve_block_txt
+		else:
+			reserve_blocked = "家庭留存受限：%s" % reserve_block_txt
+	if not business_blocked.is_empty() and not reserve_blocked.is_empty():
+		lines.append("%s｜%s" % [business_blocked, reserve_blocked])
+	elif not business_blocked.is_empty():
+		lines.append(business_blocked)
+	elif not reserve_blocked.is_empty():
+		lines.append(reserve_blocked)
+	lines.append("经营：%d金开办，日薪%d金，续资%d金；%d金面包镇库和面包房各收1金，镇库耗1面包。" % [open_cost, wage, open_cost, price])
+	lines.append("留存：设置留存不扣钱。买面包后，家里至少要剩下预留的金额。")
+	lines.append("最近镇内交易（最新在前，最多 %d 条）：" % ECONOMY_EVENT_LIMIT)
+	var ev_lines: PackedStringArray = _format_economy_events(view.get("events", []))
+	if ev_lines.is_empty():
+		lines.append("· 暂无交易记录")
+	else:
+		for ev_line in ev_lines:
+			lines.append("· %s" % ev_line)
+	var btn_text: String = "开办企业 %d金" % open_cost
+	var btn_enabled: bool = can_open and not is_outpost
+	var btn_tip: String = "从镇库出%d金，为当前所选居民开办其受雇岗位的企业（同一岗位只开一次）" % open_cost
+	if opened:
+		if needs_refill:
+			btn_text = "续资 %d 金" % open_cost
+			btn_enabled = can_refill
+			btn_tip = "从镇库出%d金续资，补足企业余额（低于日薪%d金时可续资）" % [open_cost, wage]
+		else:
+			btn_text = "已开办"
+			btn_enabled = false
+			btn_tip = "企业余额已够支付日薪%d金，无需续资" % wage
+	_apply_economy_summary(lines, has_feedback)
+	_set_business_open_button(btn_text, btn_enabled, btn_tip)
+	_set_reserve_buttons(reserve, can_set_reserve)
+
+
+func _apply_economy_summary(lines: PackedStringArray, has_feedback: bool) -> void:
+	economy_summary.text = "\n".join(lines)
+	var text_col: Color = LIFE_TEXT_COLOR
+	if has_feedback:
+		text_col = LIFE_FEEDBACK_OK_COLOR if _economy_feedback_tone == 1 else LIFE_FEEDBACK_ERR_COLOR
+	economy_summary.add_theme_color_override("font_color", text_col)
+
+
+func _set_business_open_button(btn_text: String, is_enabled: bool, tip: String) -> void:
+	business_open_btn.text = btn_text
+	business_open_btn.disabled = not is_enabled
+	business_open_btn.tooltip_text = tip
+	UITheme.style_button(business_open_btn, "gold" if is_enabled else "compact")
+
+
+func _set_reserve_buttons(reserve_amount: int, can_set: bool) -> void:
+	for raw_amount in reserve_buttons.keys():
+		var amount: int = int(raw_amount)
+		var btn: Button = reserve_buttons.get(amount, null)
+		if btn == null:
+			continue
+		btn.disabled = not can_set
+		UITheme.style_button(btn, "compact_active" if amount == reserve_amount else "compact")
+
+
+func _format_economy_events(raw: Variant) -> PackedStringArray:
+	var ev_lines: PackedStringArray = []
+	if not (raw is Array):
+		return ev_lines
+	var events_arr: Array = raw
+	var start_idx: int = maxi(0, events_arr.size() - ECONOMY_EVENT_LIMIT)
+	for i in range(events_arr.size() - 1, start_idx - 1, -1):
+		var item: Variant = events_arr[i]
+		if item is Dictionary:
+			var item_dict: Dictionary = item
+			var line: String = ""
+			for key in ["text", "summary", "desc", "line"]:
+				if item_dict.has(key) and not str(item_dict[key]).strip_edges().is_empty():
+					line = str(item_dict[key]).strip_edges()
+					break
+			if line.is_empty():
+				line = str(item_dict)
+			ev_lines.append(line)
+		else:
+			ev_lines.append(str(item))
+	return ev_lines
+
+
+func _set_economy_feedback(rid: int, text: String, tone: int) -> void:
+	_economy_feedback_rid = rid
+	_economy_feedback_text = text
+	_economy_feedback_tone = tone
+
+
+func _on_business_open_pressed() -> void:
+	SfxManager.play_sfx("click", 0.04, -3.0)
+	_submit_selected_business_action()
+
+
+func _submit_selected_business_action() -> void:
+	var rid: int = selected_resident_id
+	if rid <= 0:
+		_set_economy_feedback(0, "不能开办：请先选择一位镇民。", 2)
+		refresh()
+		return
+	var view: Dictionary = _query_resident_economy(rid)
+	if view.is_empty():
+		_set_economy_feedback(rid, "不能开办：暂无经济数据。", 2)
+		refresh()
+		return
+	var opened: bool = bool(view.get("opened", false))
+	var capital: int = int(view.get("capital", 0))
+	var wage: int = int(view.get("wage", ECONOMY_WAGE_FALLBACK))
+	var reason: String = str(view.get("reason", "")).strip_edges()
+	if not opened:
+		_submit_business_open(rid, view, reason)
+		return
+	if capital < wage:
+		_submit_business_refill(rid, view, reason)
+		return
+	_set_economy_feedback(rid, "无需续资：企业余额已够支付日薪。", 2)
+	refresh()
+
+
+func _submit_business_open(rid: int, view: Dictionary, reason: String) -> void:
+	var is_outpost_blocked: bool = (_economy_outpost_rid == rid)
+	if not bool(view.get("can_open", false)) or is_outpost_blocked:
+		var block_reason: String = reason
+		if block_reason.is_empty():
+			block_reason = "分镇驻民暂不能开办企业" if is_outpost_blocked else "当前不可开办"
+		_set_economy_feedback(rid, "不能开办：%s" % block_reason, 2)
+		refresh()
+		return
+	if not controller.has_method("open_resident_business"):
+		_set_economy_feedback(rid, "不能开办：控制器未提供开办入口。", 2)
+		refresh()
+		return
+	var res: Dictionary = controller.open_resident_business(rid)
+	var is_ok: bool = bool(res.get("ok", false))
+	var result_reason: String = str(res.get("reason", "")).strip_edges()
+	if is_ok:
+		var ok_text: String = ("提示：%s" % result_reason) if not result_reason.is_empty() else "已开办企业。"
+		_set_economy_feedback(rid, ok_text, 1)
+	else:
+		var err_text: String = "不能开办：%s" % (result_reason if not result_reason.is_empty() else "未知原因")
+		_set_economy_feedback(rid, err_text, 2)
+	refresh()
+
+
+func _submit_business_refill(rid: int, view: Dictionary, reason: String) -> void:
+	if not bool(view.get("can_refill", false)):
+		var block_reason: String = reason if not reason.is_empty() else "当前不可续资"
+		_set_economy_feedback(rid, "不能续资：%s" % block_reason, 2)
+		refresh()
+		return
+	if not controller.has_method("refill_resident_business"):
+		_set_economy_feedback(rid, "不能续资：控制器未提供续资入口。", 2)
+		refresh()
+		return
+	var res: Dictionary = controller.refill_resident_business(rid)
+	var is_ok: bool = bool(res.get("ok", false))
+	var result_reason: String = str(res.get("reason", "")).strip_edges()
+	if is_ok:
+		var ok_text: String = ("提示：%s" % result_reason) if not result_reason.is_empty() else "已续资。"
+		_set_economy_feedback(rid, ok_text, 1)
+	else:
+		var err_text: String = "不能续资：%s" % (result_reason if not result_reason.is_empty() else "未知原因")
+		_set_economy_feedback(rid, err_text, 2)
+	refresh()
+
+
+func _on_reserve_pressed(amount: int) -> void:
+	SfxManager.play_sfx("click", 0.04, -3.0)
+	_set_selected_resident_reserve(amount)
+
+
+func _set_selected_resident_reserve(amount: int) -> void:
+	var rid: int = selected_resident_id
+	if rid <= 0:
+		_set_economy_feedback(0, "不能设置家庭留存：请先选择一位镇民。", 2)
+		refresh()
+		return
+	if not reserve_buttons.has(amount):
+		_set_economy_feedback(rid, "不能设置家庭留存：金额无效。", 2)
+		refresh()
+		return
+	var view: Dictionary = _query_resident_economy(rid)
+	if view.is_empty():
+		_set_economy_feedback(rid, "不能设置家庭留存：暂无经济数据。", 2)
+		refresh()
+		return
+	var is_outpost_blocked: bool = (_economy_outpost_rid == rid)
+	var is_child_blocked: bool = (_economy_child_rid == rid)
+	if not bool(view.get("can_set_reserve", false)) or is_outpost_blocked or is_child_blocked:
+		var reserve_reason: String = str(view.get("reserve_reason", "")).strip_edges()
+		if reserve_reason.is_empty():
+			if is_outpost_blocked:
+				reserve_reason = "分镇驻民暂不能设置家庭留存"
+			elif is_child_blocked:
+				reserve_reason = "未成年不可设置家庭留存"
+			else:
+				reserve_reason = "当前不可设置家庭留存"
+		_set_economy_feedback(rid, "不能设置家庭留存：%s" % reserve_reason, 2)
+		refresh()
+		return
+	if not controller.has_method("set_resident_reserve"):
+		_set_economy_feedback(rid, "不能设置家庭留存：控制器未提供入口。", 2)
+		refresh()
+		return
+	var res: Dictionary = controller.set_resident_reserve(rid, amount)
+	var is_ok: bool = bool(res.get("ok", false))
+	var result_reason: String = str(res.get("reason", "")).strip_edges()
+	if is_ok:
+		var ok_text: String = ("提示：%s" % result_reason) if not result_reason.is_empty() else "已将家庭留存设为 %d金。" % amount
+		_set_economy_feedback(rid, ok_text, 1)
+	else:
+		var err_text: String = "不能设置家庭留存：%s" % (result_reason if not result_reason.is_empty() else "未知原因")
+		_set_economy_feedback(rid, err_text, 2)
+	refresh()
 
 
 func _populate_family_links_for_rid(rid: int, fam: Dictionary, live_map: Dictionary) -> void:
@@ -901,8 +1605,7 @@ func _populate_family_links_for_rid(rid: int, fam: Dictionary, live_map: Diction
 			var cap_name: String = str(target_v.villager_name)
 			jbtn.pressed.connect(func() -> void:
 				SfxManager.play_sfx("click", 0.04, -3.0)
-				selected_resident_id = cap_rid
-				selected_villager_name = cap_name
+				_select_resident(cap_rid, cap_name)
 				_refresh_roster_tab()
 			)
 			detail_family_links_flow.add_child(jbtn)
@@ -917,8 +1620,7 @@ func _populate_family_links_for_rid(rid: int, fam: Dictionary, live_map: Diction
 			var cap_oname: String = str(ores_d.get("name", ""))
 			obtn.pressed.connect(func() -> void:
 				SfxManager.play_sfx("click", 0.04, -3.0)
-				selected_resident_id = cap_orid
-				selected_villager_name = cap_oname
+				_select_resident(cap_orid, cap_oname)
 				_refresh_roster_tab()
 			)
 			detail_family_links_flow.add_child(obtn)

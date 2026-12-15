@@ -6,6 +6,9 @@ const TerrainOps = preload("res://scripts/controller/terrain.gd")
 const ChunksOps = preload("res://scripts/controller/chunks.gd")
 const BuildingIndexOps = preload("res://scripts/controller/building_index.gd")
 const ResidentsOps = preload("res://scripts/controller/residents.gd")
+const LifeOps = preload("res://scripts/controller/resident_life.gd")
+const EconomyOps = preload("res://scripts/controller/town_economy.gd")
+const LedgerApi = preload("res://modules/finance/ledger_api.gd")
 const GarrisonOps = preload("res://scripts/controller/garrison.gd")
 const ResourceViewsOps = preload("res://scripts/controller/resource_views.gd")
 const ConstructionOps = preload("res://scripts/controller/construction.gd")
@@ -218,6 +221,49 @@ func _sync_villager_jobs() -> void:
 	BuildingIndexOps._sync_villager_jobs(self)
 
 
+## Read the selected resident's plan without creating a save record.
+func get_resident_life(rid: int) -> Dictionary:
+	return LifeOps.query(self, rid)
+
+
+## Transfer one daily study grant from the treasury to a resident.
+func grant_resident_fund(rid: int) -> Dictionary:
+	var result := LifeOps.grant(self, rid)
+	if result["ok"]:
+		_refresh_hud()
+		_save_checkpoint()
+	return result
+
+
+## Read one resident's business view without creating a save record.
+func get_resident_economy(rid: int) -> Dictionary:
+	return EconomyOps.query(self, rid)
+
+
+## Open a resident business; successful commands refresh HUD and checkpoint.
+func open_resident_business(rid: int) -> Dictionary:
+	return _finish_resident_business_command(EconomyOps.open_business(self, rid))
+
+
+## Refill an opened business only when its balance is below one daily wage.
+func refill_resident_business(rid: int) -> Dictionary:
+	return _finish_resident_business_command(EconomyOps.refill_business(self, rid))
+
+
+## Set one main-town adult's household reserve; refresh and checkpoint only when state changes.
+func set_resident_reserve(rid: int, amount: int) -> Dictionary:
+	var before: Dictionary = economy_state.duplicate(true)
+	var result := EconomyOps.set_reserve(self, rid, amount)
+	return _finish_resident_business_command(result, economy_state != before)
+
+
+func _finish_resident_business_command(result: Dictionary, changed: bool = true) -> Dictionary:
+	if bool(result.get("ok", false)) and changed:
+		_refresh_hud()
+		_save_checkpoint()
+	return result
+
+
 func _get_cached_tex(cache: Dictionary, path: String) -> Texture2D:
 	return BuildingIndexOps._get_cached_tex(cache, path)
 
@@ -281,6 +327,8 @@ func _start_fresh_settlement() -> void:
 	_spawn_building("notice_board", Vector2i(2, 0), true)
 
 	people_state = {"next_id": 1, "assignments": []}
+	life_state = {}
+	economy_state = LedgerApi.economy_default()
 	id_state = {"next_pet_id": 1}
 	runtime_id_state = {"next_runtime_node_id": 1}
 	daily_weather_id = "clear"

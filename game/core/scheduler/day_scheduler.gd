@@ -13,6 +13,8 @@ const DEFAULT_PHASE_ORDER: Array[String] = [
 	"followup_events",
 	"diplomacy_letters",
 	"periodic_events",
+	"resident_life",
+	"town_economy",
 ]
 
 var _phases: Array[Dictionary] = []

@@ -5,6 +5,8 @@ extends RefCounted
 const TownScene = preload("res://scripts/controller/scene_state.gd")
 const InventoryOps = preload("res://scripts/controller/inventory.gd")
 const DayScheduler = preload("res://core/scheduler/day_scheduler.gd")
+const LifeOps = preload("res://scripts/controller/resident_life.gd")
+const EconomyOps = preload("res://scripts/controller/town_economy.gd")
 
 
 # --- Town Events & Save Extensions (01-B+) ---
@@ -130,6 +132,14 @@ static func build_day_scheduler(scene: TownScene) -> DayScheduler:
 		var blocked := bool(res.get("followup_events", false)) or bool(res.get("diplomacy_letters", false))
 		return _deliver_periodic_town_event(scene, d, blocked)
 	)
+	# Evaluate after arrivals and family changes, inside the same save barrier.
+	sched.register_phase("resident_life", func(d: int, _res: Dictionary) -> bool:
+		return LifeOps.settle_day(scene, d)
+	)
+	# Wages, sales and meals settle after resident life, inside the same save barrier.
+	sched.register_phase("town_economy", func(d: int, _res: Dictionary) -> bool:
+		return EconomyOps.settle_day(scene, d)
+	)
 	return sched
 
 
@@ -164,28 +174,29 @@ static func _on_new_day_settled(scene: TownScene) -> bool:
 	var added_diplo_letter: bool = bool(results.get("diplomacy_letters", false))
 	var added_periodic: bool = bool(results.get("periodic_events", false))
 
-	if rewards_dirty:
-		scene._refresh_hud()
-	if added_followup or added_diplo_letter or added_periodic or family_dirty:
+	var life_dirty: bool = bool(results.get("resident_life", false))
+	var economy_dirty: bool = bool(results.get("town_economy", false))
+	var inbox_dirty := added_followup or added_diplo_letter or added_periodic or family_dirty
+	var changed := rewards_dirty or inbox_dirty or life_dirty or economy_dirty or fest_dirty or diplo_dirty or ship_dirty or outpost_dirty
+	if inbox_dirty:
 		scene._inbox_flash_timer = 5.0
+	if changed:
 		scene._refresh_hud()
+	if inbox_dirty:
 		if scene.event_inbox_modal != null and scene.event_inbox_modal.is_open():
 			scene.event_inbox_modal.refresh()
-	if fest_dirty or family_dirty:
-		scene._refresh_hud()
+	if fest_dirty or family_dirty or life_dirty or economy_dirty:
 		if scene.pastoral_modal != null and scene.pastoral_modal.is_open():
 			scene.pastoral_modal.refresh()
 	if diplo_dirty or added_diplo_letter:
-		scene._refresh_hud()
 		if scene.caravan_market_modal != null and scene.caravan_market_modal.is_open():
 			scene.caravan_market_modal.refresh()
 	if ship_dirty or outpost_dirty:
-		scene._refresh_hud()
 		if scene.outpost_modal != null and scene.outpost_modal.is_open():
 			scene.outpost_modal.refresh()
 		if scene.noble_rank_modal != null and scene.noble_rank_modal.is_open():
 			scene.noble_rank_modal.refresh()
-	return rewards_dirty or fest_dirty or added_followup or added_diplo_letter or added_periodic or family_dirty or diplo_dirty or ship_dirty or outpost_dirty
+	return changed
 
 
 static func _flush_pending_event_rewards(scene: TownScene) -> bool:
