@@ -1,0 +1,43 @@
+{
+  "source_game": "C:\\Users\\admin\\AppData\\Local\\Temp\\opencode\\repair-overlay\\game",
+  "isolated_dir": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-wjeztgrz",
+  "project_name": "PixelTown-tests-wjeztgrz",
+  "user_data_dir": "C:\\Users\\admin\\AppData\\Roaming\\Godot\\app_userdata\\PixelTown-tests-wjeztgrz",
+  "godot": "D:\\Dev\\tools\\cli\\godot.CMD",
+  "frame_limit": "1800",
+  "selected_scenes": [
+    "policy_project_flow"
+  ],
+  "expected_scenes": 1,
+  "completed_scenes": 1,
+  "interrupted": false,
+  "interrupted_scene": "",
+  "started_at": "2026-12-14T21:41:52+08:00",
+  "finished_at": "2026-12-14T21:42:07+08:00",
+  "scene_records_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-wjeztgrz\\scenes.jsonl",
+  "total_scenes": 1,
+  "passed_count": 1,
+  "failed_count": 0,
+  "failed_scenes": [],
+  "total_pass_assertions": 77,
+  "total_fail_assertions": 0,
+  "total_duration_sec": 14.98,
+  "results": [
+    {
+      "name": "policy_project_flow",
+      "scene": "res://tests/test_policy_project_flow_e2e.tscn",
+      "passed": true,
+      "exit_code": 0,
+      "duration_sec": 14.98,
+      "pass_count": 77,
+      "fail_count": 0,
+      "completion_marker": "ALL_POLICY_PROJECT_FLOW_TESTS_PASSED",
+      "exit_resource_total": 0,
+      "known_exit_resource_limit": 0,
+      "exit_warnings": [],
+      "expected_negative_errors": [],
+      "new_errors": [],
+      "log_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-wjeztgrz\\test_policy_project_flow_e2e.log"
+    }
+  ]
+}
