@@ -316,6 +316,7 @@ static func _handle_world_click(scene: TownScene, wpos: Vector2) -> void:
 		if scene.resource_nodes.has(rnode_id):
 			var rn: Dictionary = scene.resource_nodes[rnode_id]
 			rn["priority"] = not bool(rn["priority"])
+			scene._unlocked_res_dirty = true
 			scene._set_resource_priority_visual(rn, bool(rn["priority"]))
 			var h := scene.harvest_resource_node(rnode_id, 2)
 			if not h.is_empty():

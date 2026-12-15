@@ -16,6 +16,7 @@ var attack_timer: float = 0.0
 var target_enemy: Node2D = null
 var controller: Node = null
 var is_dead: bool = false
+var _sim_accum: float = 0.0
 
 @onready var sprite: Sprite2D = $Sprite2D
 @onready var hp_bar_bg: ColorRect = $HpBg
@@ -29,6 +30,7 @@ func setup(p_controller: Node, barracks_id: int, barracks_pos: Vector2, barracks
 	home_pos = barracks_pos
 	position = barracks_pos + Vector2(randf_range(-28, 28), randf_range(-24, 24))
 	patrol_pos = position
+	_sim_accum = randf_range(0.0, 0.05)
 
 	var tex: Texture2D = load("res://assets/sprites/unit_guard.png")
 	if sprite != null and tex != null:
@@ -118,6 +120,14 @@ func _process(delta: float) -> void:
 	var dt: float = delta * controller.time_scale
 	if dt <= 0.0:
 		return
+	_sim_accum += dt
+	var interval := 0.1
+	if not controller.is_near_camera(position):
+		interval = 0.3
+	if _sim_accum < interval:
+		return
+	dt = _sim_accum
+	_sim_accum = 0.0
 
 	# Keep home_pos synced if barracks still exists
 	if home_building_id != -1:
@@ -149,14 +159,15 @@ func _process(delta: float) -> void:
 		var dir := target_enemy.position - position
 		var dist := dir.length()
 		if dist > 30.0:
-			position += (dir / dist) * move_speed * road_mult * (1.12 if warcry_mult > 1.0 else 1.0) * dt
+			var step := minf(dist - 30.0, move_speed * road_mult * (1.12 if warcry_mult > 1.0 else 1.0) * dt)
+			position += (dir / dist) * step
 			if sprite != null:
 				sprite.flip_h = dir.x < 0.0
 				sprite.position.y = -absf(sin(Time.get_ticks_msec() * 0.016)) * 3.5
 		else:
 			attack_timer += dt * warcry_mult
 			if attack_timer >= 0.72:
-				attack_timer = 0.0
+				attack_timer -= 0.72
 				var dmg := attack_damage * warcry_mult
 				if int(controller.resources.get("tools", 0)) > 0:
 					dmg *= 1.30

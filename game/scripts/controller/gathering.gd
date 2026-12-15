@@ -1,18 +1,61 @@
 ## Godot 4.5+ · res://scenes/main.tscn
-## Legacy scene operations: gathering. State belongs to the active scene only.
+## Gathering queries use per-scene spatial buckets, rebuilt with the unlocked resource list.
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
 const ResourceSnapshot = preload("res://scripts/controller/resource_snapshot.gd")
+const RES_CELL_SIZE := 128.0
+
+
+static func _bucket(pos: Vector2) -> Vector2i:
+	return Vector2i((pos / RES_CELL_SIZE).floor())
+
+
+## Shared by the live world and the scaling benchmark.
+static func index_resource(scene: TownScene, rid: int, rn: Dictionary) -> void:
+	scene._unlocked_res_ids.append(rid)
+	var key := _bucket(rn["world_pos"])
+	if not scene._unlocked_res_chunks.has(key):
+		scene._unlocked_res_chunks[key] = []
+	scene._unlocked_res_chunks[key].append(rid)
+	if rn["priority"]:
+		scene._priority_res_ids.append(rid)
 
 
 static func _rebuild_unlocked_res_ids(scene: TownScene) -> void:
 	scene._unlocked_res_dirty = false
 	scene._unlocked_res_ids.clear()
+	scene._unlocked_res_chunks.clear()
+	scene._priority_res_ids.clear()
 	for rid in scene.resource_nodes.keys():
 		var rn: Dictionary = scene.resource_nodes[rid]
 		if scene.is_cell_unlocked(rn["cell"]):
-			scene._unlocked_res_ids.append(int(rid))
+			index_resource(scene, int(rid), rn)
+
+
+static func _nearby_ids(scene: TownScene, origin: Vector2, pref_type: String, excluded: Dictionary) -> Array:
+	if scene._unlocked_res_ids.size() <= 256:
+		return scene._unlocked_res_ids
+	var center := _bucket(origin)
+	var ids := scene._priority_res_ids.duplicate()
+	# Outside this square no non-priority node can beat a candidate closer than one bucket.
+	var radius := 1 if pref_type.is_empty() else 5
+	var has_close := false
+	for y in range(center.y - radius, center.y + radius + 1):
+		for x in range(center.x - radius, center.x + radius + 1):
+			var key := Vector2i(x, y)
+			if not scene._unlocked_res_chunks.has(key):
+				continue
+			for rid in scene._unlocked_res_chunks[key]:
+				if excluded.has(rid) or not scene.resource_nodes.has(rid):
+					continue
+				ids.append(rid)
+				if origin.distance_squared_to(scene.resource_nodes[rid]["world_pos"]) < RES_CELL_SIZE * RES_CELL_SIZE:
+					has_close = true
+	if not has_close:
+		return scene._unlocked_res_ids
+	ids.sort()
+	return ids
 
 
 static func find_best_resource_node_id(scene: TownScene, from_pos: Vector2, pref_type: String = "", exclude_ids: Dictionary = {}) -> int:
@@ -22,7 +65,7 @@ static func find_best_resource_node_id(scene: TownScene, from_pos: Vector2, pref
 	var best_id := -1
 	var best_score := INF
 	var has_stale := false
-	for rid in scene._unlocked_res_ids:
+	for rid in _nearby_ids(scene, from_pos, pref_type, exclude_ids):
 		if exclude_ids.has(rid):
 			continue
 		if not scene.resource_nodes.has(rid):

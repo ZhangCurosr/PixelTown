@@ -599,6 +599,11 @@ func _spawn_floating_text(txt: String, wpos: Vector2, col: Color) -> void:
 	EffectsOps._spawn_floating_text(self, txt, wpos, col)
 
 
+## Guards and wildlife share a padded viewport for their simulation cadence.
+func is_near_camera(wpos: Vector2) -> bool:
+	return is_headless_sim or _camera_world_rect.has_point(wpos)
+
+
 func _process(delta: float) -> void:
 	if is_game_over:
 		return
@@ -612,6 +617,8 @@ func _process(delta: float) -> void:
 	var chunks_us: int = 0
 	if not is_headless_sim:
 		_handle_camera_keyboard(delta)
+		var visible_size := get_viewport_rect().size / camera.zoom
+		_camera_world_rect = Rect2(camera.position - visible_size * 0.5, visible_size).grow(220.0)
 
 		var t_chunks0: int = Time.get_ticks_usec() if perf_on else 0
 		_chunk_check_timer += delta
