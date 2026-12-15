@@ -1,0 +1,49 @@
+{
+  "source_game": "D:\\Dev\\data\\opencode\\share\\opencode\\worktree\\f5db0f\\pt-repair\\game",
+  "isolated_dir": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-yv3ivl42",
+  "project_name": "PixelTown-tests-yv3ivl42",
+  "user_data_dir": "C:\\Users\\admin\\AppData\\Roaming\\Godot\\app_userdata\\PixelTown-tests-yv3ivl42",
+  "godot": "D:\\Dev\\tools\\cli\\godot.CMD",
+  "frame_limit": "1800",
+  "selected_scenes": [
+    "ai_validation",
+    "diplomacy",
+    "events",
+    "director",
+    "landmarks",
+    "surfaces",
+    "neighborhood"
+  ],
+  "expected_scenes": 7,
+  "completed_scenes": 1,
+  "interrupted": false,
+  "interrupted_scene": "",
+  "started_at": "2026-12-14T21:43:15+08:00",
+  "finished_at": "2026-12-14T21:43:25+08:00",
+  "scene_records_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-yv3ivl42\\scenes.jsonl",
+  "total_scenes": 1,
+  "passed_count": 1,
+  "failed_count": 0,
+  "failed_scenes": [],
+  "total_pass_assertions": 28,
+  "total_fail_assertions": 0,
+  "total_duration_sec": 10.922,
+  "results": [
+    {
+      "name": "ai_validation",
+      "scene": "res://tests/test_ai_validation_e2e.tscn",
+      "passed": true,
+      "exit_code": 0,
+      "duration_sec": 10.922,
+      "pass_count": 28,
+      "fail_count": 0,
+      "completion_marker": "ALL_AI_VALIDATION_TESTS_PASSED",
+      "exit_resource_total": 0,
+      "known_exit_resource_limit": 0,
+      "exit_warnings": [],
+      "expected_negative_errors": [],
+      "new_errors": [],
+      "log_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-yv3ivl42\\test_ai_validation_e2e.log"
+    }
+  ]
+}

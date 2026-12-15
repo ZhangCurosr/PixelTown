@@ -1,0 +1,29 @@
+{
+  "source_game": "D:\\Dev\\data\\opencode\\share\\opencode\\worktree\\f5db0f\\pt-repair\\game",
+  "isolated_dir": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-2tl10j4c",
+  "project_name": "PixelTown-tests-2tl10j4c",
+  "user_data_dir": "C:\\Users\\admin\\AppData\\Roaming\\Godot\\app_userdata\\PixelTown-tests-2tl10j4c",
+  "total_scenes": 1,
+  "passed_count": 1,
+  "failed_count": 0,
+  "failed_scenes": [],
+  "total_pass_assertions": 223,
+  "total_fail_assertions": 0,
+  "total_duration_sec": 45.798,
+  "results": [
+    {
+      "name": "policy",
+      "scene": "res://tests/test_policy_e2e.tscn",
+      "passed": true,
+      "exit_code": 0,
+      "duration_sec": 45.798,
+      "pass_count": 223,
+      "fail_count": 0,
+      "completion_marker": "ALL_09_TESTS_PASSED",
+      "exit_warnings": [],
+      "expected_negative_errors": [],
+      "new_errors": [],
+      "log_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-2tl10j4c\\test_policy_e2e.log"
+    }
+  ]
+}

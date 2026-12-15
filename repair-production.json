@@ -1,0 +1,56 @@
+{
+  "source_game": "D:\\Dev\\data\\opencode\\share\\opencode\\worktree\\f5db0f\\pt-repair\\game",
+  "isolated_dir": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-014nclj0",
+  "project_name": "PixelTown-tests-014nclj0",
+  "user_data_dir": "C:\\Users\\admin\\AppData\\Roaming\\Godot\\app_userdata\\PixelTown-tests-014nclj0",
+  "godot": "D:\\Dev\\tools\\cli\\godot.CMD",
+  "frame_limit": "1800",
+  "selected_scenes": [
+    "production_ratio"
+  ],
+  "expected_scenes": 1,
+  "completed_scenes": 1,
+  "interrupted": false,
+  "interrupted_scene": "",
+  "started_at": "2026-12-14T21:34:34+08:00",
+  "finished_at": "2026-12-14T21:34:45+08:00",
+  "scene_records_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-014nclj0\\scenes.jsonl",
+  "total_scenes": 1,
+  "passed_count": 0,
+  "failed_count": 1,
+  "failed_scenes": [
+    "production_ratio"
+  ],
+  "total_pass_assertions": 39,
+  "total_fail_assertions": 1,
+  "total_duration_sec": 11.455,
+  "results": [
+    {
+      "name": "production_ratio",
+      "scene": "res://tests/test_production_ratio_e2e.tscn",
+      "passed": false,
+      "exit_code": 1,
+      "duration_sec": 11.455,
+      "pass_count": 39,
+      "fail_count": 1,
+      "completion_marker": "",
+      "exit_resource_total": 1,
+      "known_exit_resource_limit": 0,
+      "exit_warnings": [],
+      "expected_negative_errors": [],
+      "new_errors": [
+        "SCRIPT ERROR: Parse Error: Cannot infer the type of \"has_warm_clothes\" variable because the value doesn't have a set type.",
+        "SCRIPT ERROR: Parse Error: Cannot infer the type of \"to_shelter\" variable because the value doesn't have a set type.",
+        "SCRIPT ERROR: Parse Error: Cannot infer the type of \"dist_s\" variable because the value doesn't have a set type.",
+        "SCRIPT ERROR: Parse Error: Cannot infer the type of \"move_dir\" variable because the value doesn't have a set type.",
+        "SCRIPT ERROR: Parse Error: Cannot infer the type of \"crit_ch\" variable because the value doesn't have a set type.",
+        "SCRIPT ERROR: Parse Error: Cannot infer the type of \"pref_res\" variable because the value doesn't have a set type.",
+        "SCRIPT ERROR: Compile Error: Failed to compile depended scripts.",
+        "ERROR: Failed to load script \"res://scripts/villager.gd\" with error \"Compilation failed\".",
+        "FAIL | ARCH17_scene_farm_timer_matches_panel | actual=1.5890 | expected=1.3817",
+        "ERROR: 1 resources still in use at exit (run with --verbose for details)."
+      ],
+      "log_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-014nclj0\\test_production_ratio_e2e.log"
+    }
+  ]
+}

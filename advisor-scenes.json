@@ -1,0 +1,43 @@
+{
+  "source_game": "D:\\Dev\\data\\opencode\\share\\opencode\\worktree\\f5db0f\\pt-repair\\game",
+  "isolated_dir": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-fk1hla8z",
+  "project_name": "PixelTown-tests-fk1hla8z",
+  "user_data_dir": "C:\\Users\\admin\\AppData\\Roaming\\Godot\\app_userdata\\PixelTown-tests-fk1hla8z",
+  "godot": "D:\\Dev\\tools\\cli\\godot.CMD",
+  "frame_limit": "1800",
+  "selected_scenes": [
+    "town_advisor"
+  ],
+  "expected_scenes": 1,
+  "completed_scenes": 1,
+  "interrupted": false,
+  "interrupted_scene": "",
+  "started_at": "2026-12-14T21:40:56+08:00",
+  "finished_at": "2026-12-14T21:41:07+08:00",
+  "scene_records_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-fk1hla8z\\scenes.jsonl",
+  "total_scenes": 1,
+  "passed_count": 1,
+  "failed_count": 0,
+  "failed_scenes": [],
+  "total_pass_assertions": 63,
+  "total_fail_assertions": 0,
+  "total_duration_sec": 11.035,
+  "results": [
+    {
+      "name": "town_advisor",
+      "scene": "res://tests/test_town_advisor_e2e.tscn",
+      "passed": true,
+      "exit_code": 0,
+      "duration_sec": 11.035,
+      "pass_count": 63,
+      "fail_count": 0,
+      "completion_marker": "ALL_TOWN_ADVISOR_TESTS_PASSED",
+      "exit_resource_total": 0,
+      "known_exit_resource_limit": 0,
+      "exit_warnings": [],
+      "expected_negative_errors": [],
+      "new_errors": [],
+      "log_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-fk1hla8z\\test_town_advisor_e2e.log"
+    }
+  ]
+}

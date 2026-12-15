@@ -1,0 +1,60 @@
+{
+  "source_game": "C:\\Users\\admin\\AppData\\Local\\Temp\\opencode\\repair-overlay\\game",
+  "isolated_dir": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-o8cabq7q",
+  "project_name": "PixelTown-tests-o8cabq7q",
+  "user_data_dir": "C:\\Users\\admin\\AppData\\Roaming\\Godot\\app_userdata\\PixelTown-tests-o8cabq7q",
+  "godot": "D:\\Dev\\tools\\cli\\godot.CMD",
+  "frame_limit": "1800",
+  "selected_scenes": [
+    "production_ratio",
+    "policy_project_flow"
+  ],
+  "expected_scenes": 2,
+  "completed_scenes": 2,
+  "interrupted": false,
+  "interrupted_scene": "",
+  "started_at": "2026-12-14T21:42:50+08:00",
+  "finished_at": "2026-12-14T21:43:15+08:00",
+  "scene_records_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-o8cabq7q\\scenes.jsonl",
+  "total_scenes": 2,
+  "passed_count": 2,
+  "failed_count": 0,
+  "failed_scenes": [],
+  "total_pass_assertions": 117,
+  "total_fail_assertions": 0,
+  "total_duration_sec": 24.158,
+  "results": [
+    {
+      "name": "production_ratio",
+      "scene": "res://tests/test_production_ratio_e2e.tscn",
+      "passed": true,
+      "exit_code": 0,
+      "duration_sec": 12.748,
+      "pass_count": 40,
+      "fail_count": 0,
+      "completion_marker": "ALL_PRODUCTION_RATIO_TESTS_PASSED",
+      "exit_resource_total": 0,
+      "known_exit_resource_limit": 0,
+      "exit_warnings": [],
+      "expected_negative_errors": [],
+      "new_errors": [],
+      "log_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-o8cabq7q\\test_production_ratio_e2e.log"
+    },
+    {
+      "name": "policy_project_flow",
+      "scene": "res://tests/test_policy_project_flow_e2e.tscn",
+      "passed": true,
+      "exit_code": 0,
+      "duration_sec": 11.41,
+      "pass_count": 77,
+      "fail_count": 0,
+      "completion_marker": "ALL_POLICY_PROJECT_FLOW_TESTS_PASSED",
+      "exit_resource_total": 0,
+      "known_exit_resource_limit": 0,
+      "exit_warnings": [],
+      "expected_negative_errors": [],
+      "new_errors": [],
+      "log_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-o8cabq7q\\test_policy_project_flow_e2e.log"
+    }
+  ]
+}

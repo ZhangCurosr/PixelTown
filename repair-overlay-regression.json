@@ -1,0 +1,51 @@
+{
+  "source_game": "C:\\Users\\admin\\AppData\\Local\\Temp\\opencode\\repair-overlay\\game",
+  "isolated_dir": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-7av3g3r2",
+  "project_name": "PixelTown-tests-7av3g3r2",
+  "user_data_dir": "C:\\Users\\admin\\AppData\\Roaming\\Godot\\app_userdata\\PixelTown-tests-7av3g3r2",
+  "godot": "D:\\Dev\\tools\\cli\\godot.CMD",
+  "frame_limit": "1800",
+  "selected_scenes": [
+    "policy",
+    "people",
+    "neighborhood",
+    "building_visuals"
+  ],
+  "expected_scenes": 4,
+  "completed_scenes": 1,
+  "interrupted": false,
+  "interrupted_scene": "",
+  "started_at": "2026-12-14T21:46:30+08:00",
+  "finished_at": "2026-12-14T21:46:47+08:00",
+  "scene_records_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-7av3g3r2\\scenes.jsonl",
+  "total_scenes": 1,
+  "passed_count": 0,
+  "failed_count": 1,
+  "failed_scenes": [
+    "policy"
+  ],
+  "total_pass_assertions": 54,
+  "total_fail_assertions": 0,
+  "total_duration_sec": 16.777,
+  "results": [
+    {
+      "name": "policy",
+      "scene": "res://tests/test_policy_e2e.tscn",
+      "passed": false,
+      "exit_code": 3221225477,
+      "duration_sec": 16.777,
+      "pass_count": 54,
+      "fail_count": 0,
+      "completion_marker": "",
+      "exit_resource_total": 0,
+      "known_exit_resource_limit": 1,
+      "exit_warnings": [],
+      "expected_negative_errors": [],
+      "new_errors": [
+        "ERROR: Parameter \"mem\" is null.",
+        "ERROR: Parameter \"mem_new\" is null."
+      ],
+      "log_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\PixelTown-tests-7av3g3r2\\test_policy_e2e.log"
+    }
+  ]
+}
