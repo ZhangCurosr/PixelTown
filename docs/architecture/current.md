@@ -11,7 +11,7 @@
 人口模块只算结果。`scripts/controller/building_index.gd` 先保留手动派工，再分配空岗。
 
 `scripts/controller/resident_life.gd` 负责拨款、学费、经验和退款。
-玩家按居民编号查询和拨款。换日最后一步 `resident_life` 结算进修。
+玩家按居民编号查询和拨款。换日先由 `resident_life` 结算进修，再由 `town_economy` 结算工资和面包消费。
 `extensions.resident_life` 按居民编号保存余额、累计收支、日期和最近六条记录。
 分镇调动保留账户。快进和主场景共用日结，读档不重放收支。
 
@@ -19,7 +19,7 @@
 
 `game/modules/finance/ledger_api.gd` 是公开入口，`town_economy.gd` 留在模块内部。
 纯规则不读写场景、界面和存档文件。`game/scripts/controller/town_economy.gd`
-向控制器提供快照和提交。换日结算排在 `resident_life` 后。
+向控制器提供快照和提交。`town_economy` 的换日结算排在 `resident_life` 后。
 状态存入 `extensions.town_economy`。工资钱包与进修金独立记账。
 旧存档不会自动开办企业。
 
@@ -34,7 +34,7 @@
 |`game_controller.gd`|11,703 行|1,785 行|387 个原函数签名。`_ready`、`_exit_tree`、`_start_fresh_settlement`、`_process` 保留主体，其余 383 个转发|
 |`game_data.gd`|1,848 行|313 行|21 个原函数签名，自动加载、图标缓存、难度、读档暂存和 30 个静态定义别名|
 
-`game/scripts/controller/scene_state.gd` 继承 `Node2D`。原字段、`@onready` 和预加载常量仍属同一个场景实例。221 个抽象回调描述旧代码跨文件要调用的入口，具体函数在主脚本。旧逻辑按职责放进 47 个脚本，没有给每个模块新建节点、单例或帧循环。这种拆法减少文件冲突，旧逻辑仍共享大量状态。不要把文件级无环解读为运行时已经完全解耦。
+`game/scripts/controller/scene_state.gd` 继承 `Node2D`。原字段、`@onready` 和预加载常量仍属同一个场景实例。抽象回调描述旧代码跨文件要调用的入口，具体函数在主脚本。旧逻辑分布在 `game/scripts/controller/` 的职责脚本里，没有给每个模块新建节点、单例或帧循环。这种拆法减少文件冲突，旧逻辑仍共享大量状态。不要把文件级无环解读为运行时已经完全解耦。
 
 ```mermaid
 flowchart LR
