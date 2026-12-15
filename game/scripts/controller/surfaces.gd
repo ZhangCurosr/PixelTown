@@ -1,5 +1,5 @@
 ## Godot 4.5+ · res://scenes/main.tscn
-## Legacy scene operations: surfaces. State belongs to the active scene only.
+## Scene surfaces and import of legacy main-branch road triples from JSON saves.
 extends RefCounted
 
 const TownScene = preload("res://scripts/controller/scene_state.gd")
@@ -375,7 +375,10 @@ static func _hydrate_surfaces_from_data(scene: TownScene, data: Dictionary) -> v
 	# Main saves predate the surface layer and store [x, y, tier] triples.
 	if data.get("roads") is Array and not (data.get("extensions", {}) is Dictionary and data.get("extensions", {}).has("surfaces")):
 		for road in data["roads"]:
-			if not (road is Array) or road.size() != 3 or not road[2] in [1, 2]:
+			if not (road is Array) or road.size() != 3:
+				continue
+			# JSON numbers are floats. Array membership requires matching Variant types.
+			if not (road[2] is int or road[2] is float) or (road[2] != 1 and road[2] != 2):
 				continue
 			if not (road[0] is int or road[0] is float) or not (road[1] is int or road[1] is float):
 				continue
