@@ -12,3 +12,4 @@ art_tests/
 Thumbs.db
 *.tmp
 *.bak
+__pycache__/

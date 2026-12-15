@@ -1,9 +1,11 @@
 class_name CaravanMarketModal
 extends RefCounted
 
+const InventoryApi = preload("res://modules/inventory/inventory_api.gd")
+
 var controller: Node
 var modal_root: ColorRect
-var active_tab: int = 0 # 0=流浪商队订单, 1=动态行情市场
+var active_tab: int = 0 # 0=流浪商队订单, 1=动态行情市场, 2=邻邦外交
 
 var tab_buttons: Array[Button] = []
 var tab_containers: Array[Control] = []
@@ -19,6 +21,21 @@ var caravan_orders_vb: VBoxContainer
 var market_season_hint_lbl: Label
 var market_grid: GridContainer
 
+# Tab 2: Neighbor Diplomacy
+var diplo_banner_lbl: Label
+var diplo_confirm_panel: PanelContainer
+var diplo_confirm_lbl: Label
+var diplo_factions_vb: VBoxContainer
+var diplo_feedback_lbl: Label
+var _pending_treaty_faction_id: String = ""
+var _last_diplo_sig: String = ""
+var _unsub_policy: Callable = Callable()
+var refresh_count: int = 0
+var last_policy_event: Dictionary = {}
+# item_id -> {"quote": Dictionary, "quote_id": String, "request_id": String}
+var _market_pending: Dictionary = {}
+var _market_request_seq: int = 0
+
 
 func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> void:
 	controller = p_controller
@@ -30,6 +47,11 @@ func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> voi
 	modal_root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	modal_root.theme = ui_theme
 	modal_layer.add_child(modal_root)
+	if controller != null and controller.has_method("subscribe_policy_changed"):
+		_unsub_policy = controller.subscribe_policy_changed(func(payload: Dictionary) -> void:
+			_on_policy_changed(payload)
+		)
+	modal_root.tree_exiting.connect(dispose)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -106,7 +128,7 @@ func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> voi
 	# --- TABS ---
 	var tab_row := HBoxContainer.new()
 	tab_row.add_theme_constant_override("separation", 8)
-	var tab_names := ["流浪商队订单", "动态行情市场"]
+	var tab_names := ["流浪商队订单", "动态行情市场", "邻邦外交"]
 	for idx in range(tab_names.size()):
 		var tbtn := Button.new()
 		tbtn.text = tab_names[idx]
@@ -130,7 +152,8 @@ func build(p_controller: Node, modal_layer: CanvasLayer, ui_theme: Theme) -> voi
 
 	var tab0 := _build_caravan_tab()
 	var tab1 := _build_market_tab()
-	for tc in [tab0, tab1]:
+	var tab2 := _build_diplomacy_tab()
+	for tc in [tab0, tab1, tab2]:
 		tc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		body_holder.add_child(tc)
 		tab_containers.append(tc)
@@ -201,6 +224,82 @@ func _build_market_tab() -> Control:
 	return vb
 
 
+func _build_diplomacy_tab() -> Control:
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+
+	var banner_panel := PanelContainer.new()
+	UITheme.style_panel(banner_panel, "pill")
+	diplo_banner_lbl = Label.new()
+	diplo_banner_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	diplo_banner_lbl.add_theme_font_size_override("font_size", 13)
+	diplo_banner_lbl.add_theme_color_override("font_color", Color(1.0, 0.92, 0.56))
+	banner_panel.add_child(diplo_banner_lbl)
+	vb.add_child(banner_panel)
+
+	diplo_confirm_panel = PanelContainer.new()
+	UITheme.style_panel(diplo_confirm_panel, "card")
+	diplo_confirm_panel.visible = false
+	var cvb := VBoxContainer.new()
+	cvb.add_theme_constant_override("separation", 6)
+	diplo_confirm_panel.add_child(cvb)
+
+	diplo_confirm_lbl = Label.new()
+	diplo_confirm_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	diplo_confirm_lbl.add_theme_font_size_override("font_size", 12)
+	diplo_confirm_lbl.add_theme_color_override("font_color", Color(0.95, 0.96, 0.84))
+	cvb.add_child(diplo_confirm_lbl)
+
+	var chb := HBoxContainer.new()
+	chb.add_theme_constant_override("separation", 8)
+	var ok_btn := Button.new()
+	ok_btn.text = "确认签约"
+	ok_btn.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(ok_btn, "primary")
+	ok_btn.pressed.connect(func() -> void:
+		if _pending_treaty_faction_id.is_empty() or controller == null:
+			return
+		var target_fid: String = _pending_treaty_faction_id
+		_pending_treaty_faction_id = ""
+		var res: Dictionary = controller.sign_diplomacy_treaty(target_fid)
+		diplo_feedback_lbl.text = str(res.get("message", res.get("reason", "")))
+		_last_diplo_sig = ""
+		refresh()
+	)
+	chb.add_child(ok_btn)
+
+	var cancel_btn := Button.new()
+	cancel_btn.text = "取消"
+	cancel_btn.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(cancel_btn, "compact")
+	cancel_btn.pressed.connect(func() -> void:
+		_pending_treaty_faction_id = ""
+		_last_diplo_sig = ""
+		refresh()
+	)
+	chb.add_child(cancel_btn)
+	cvb.add_child(chb)
+	vb.add_child(diplo_confirm_panel)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(scroll)
+
+	diplo_factions_vb = VBoxContainer.new()
+	diplo_factions_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	diplo_factions_vb.add_theme_constant_override("separation", 8)
+	scroll.add_child(diplo_factions_vb)
+
+	diplo_feedback_lbl = Label.new()
+	diplo_feedback_lbl.text = ""
+	diplo_feedback_lbl.add_theme_font_size_override("font_size", 12)
+	diplo_feedback_lbl.add_theme_color_override("font_color", Color(0.68, 0.96, 0.72))
+	vb.add_child(diplo_feedback_lbl)
+
+	return vb
+
+
 func _switch_tab(idx: int) -> void:
 	active_tab = clampi(idx, 0, tab_containers.size() - 1)
 	for i in range(tab_containers.size()):
@@ -216,6 +315,10 @@ func is_open() -> bool:
 func open(tab_idx: int = -1) -> void:
 	if modal_root == null:
 		return
+	_pending_treaty_faction_id = ""
+	_last_diplo_sig = ""
+	if diplo_feedback_lbl != null:
+		diplo_feedback_lbl.text = ""
 	modal_root.visible = true
 	if tab_idx >= 0:
 		_switch_tab(tab_idx)
@@ -228,9 +331,25 @@ func close() -> void:
 		modal_root.visible = false
 
 
+func dispose() -> void:
+	if _unsub_policy.is_valid():
+		_unsub_policy.call()
+	_unsub_policy = Callable()
+
+
+func _on_policy_changed(payload: Dictionary) -> void:
+	last_policy_event = payload.duplicate(true)
+	_last_caravan_sig = ""
+	if is_open():
+		refresh()
+
+
 func refresh() -> void:
 	if controller == null or modal_root == null or not modal_root.visible:
 		return
+	if bool(controller.is_settling_new_day):
+		return
+	refresh_count += 1
 
 	var cur_gold: int = int(controller.resources.get("gold", 0))
 	header_gold_lbl.text = "金币：%d" % cur_gold
@@ -246,8 +365,10 @@ func refresh() -> void:
 
 	if active_tab == 0:
 		_refresh_caravan_tab()
-	else:
+	elif active_tab == 1:
 		_refresh_market_tab()
+	else:
+		_refresh_diplomacy_tab()
 
 
 var _last_caravan_sig: String = ""
@@ -287,7 +408,11 @@ func _refresh_caravan_tab() -> void:
 	caravan_timer_bar.value = clampf(c_timer, 0.0, float(controller.CARAVAN_STAY_DURATION))
 
 	var orders: Array = controller.caravan_orders
-	var sig_parts: PackedStringArray = PackedStringArray(["active", str(controller.caravan_visit_count)])
+	var p_route: String = str(controller.policy_state.get("route_id", ""))
+	var p_projs: Array = controller.policy_state.get("projects", [])
+	var sig_parts: PackedStringArray = PackedStringArray([
+		"active", str(controller.caravan_visit_count), p_route, ",".join(p_projs)
+	])
 	for ord_v in orders:
 		var o: Dictionary = ord_v
 		sig_parts.append("%s:%s" % [str(o["id"]), "1" if bool(o.get("completed", false)) else "0"])
@@ -328,7 +453,8 @@ func _refresh_caravan_tab() -> void:
 		title_row.add_child(t_lbl)
 
 		var rew_lbl := Label.new()
-		rew_lbl.text = "奖励：+%d 金币  ·  +%d 声望★" % [int(ord["reward_gold"]), int(ord["reward_prestige"])]
+		var eff_gold: int = controller.get_policy_caravan_gold(int(ord["reward_gold"]))
+		rew_lbl.text = "奖励：+%d 金币  ·  +%d 声望★" % [eff_gold, int(ord["reward_prestige"])]
 		rew_lbl.add_theme_font_size_override("font_size", 13)
 		rew_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
 		title_row.add_child(rew_lbl)
@@ -384,7 +510,7 @@ func _refresh_caravan_tab() -> void:
 			UITheme.style_button(btn, "compact")
 		var cap_oid: int = oid
 		btn.pressed.connect(func() -> void:
-			if controller.complete_caravan_order(cap_oid):
+			if controller.complete_caravan_order(cap_oid, _caravan_request_id(cap_oid)):
 				refresh()
 		)
 		rhb.add_child(btn)
@@ -446,8 +572,7 @@ func _ensure_market_rows_built() -> void:
 		buy_btn.focus_mode = Control.FOCUS_NONE
 		var cap_buy_id := item_id
 		buy_btn.pressed.connect(func() -> void:
-			if controller.market_buy_item(cap_buy_id):
-				refresh()
+			_commit_market_trade(cap_buy_id, true)
 		)
 		btn_hb.add_child(buy_btn)
 
@@ -456,8 +581,7 @@ func _ensure_market_rows_built() -> void:
 		sell_btn.focus_mode = Control.FOCUS_NONE
 		var cap_sell_id := item_id
 		sell_btn.pressed.connect(func() -> void:
-			if controller.market_sell_item(cap_sell_id):
-				refresh()
+			_commit_market_trade(cap_sell_id, false)
 		)
 		btn_hb.add_child(sell_btn)
 
@@ -470,6 +594,53 @@ func _ensure_market_rows_built() -> void:
 			"sell_btn": sell_btn,
 			"last_trend": -999,
 		}
+
+
+## Keeps the displayed quote and its request id stable until the price/bundle/day changes.
+func _sync_market_quote(item_id: String, quote: Dictionary) -> void:
+	var quote_id: String = str(quote.get("quote_id", ""))
+	var prev: Dictionary = _market_pending.get(item_id, {}) if _market_pending.get(item_id) is Dictionary else {}
+	if str(prev.get("quote_id", "")) == quote_id and not str(prev.get("request_id", "")).is_empty():
+		return
+	_market_request_seq += 1
+	_market_pending[item_id] = {
+		"quote": quote.duplicate(true),
+		"quote_id": quote_id,
+		"request_id": "ui_market_%s_%d_%d" % [
+			item_id,
+			int(controller.finance_ledger.get("next_tx_num", 1)),
+			_market_request_seq,
+		],
+	}
+
+
+func _commit_market_trade(item_id: String, is_buy: bool) -> void:
+	if controller == null:
+		return
+	var pending: Dictionary = _market_pending.get(item_id, {}) if _market_pending.get(item_id) is Dictionary else {}
+	var quote: Dictionary = pending.get("quote", {}) if pending.get("quote") is Dictionary else {}
+	var request_id: String = str(pending.get("request_id", ""))
+	# A missing displayed quote must never fall through to live pricing; rebuild it and wait for the next click.
+	if quote.is_empty() or request_id.is_empty():
+		refresh()
+		return
+	var res: Dictionary = controller.submit_market_quote(item_id, request_id, quote, is_buy)
+	if bool(res.get("ok", false)):
+		_market_pending.erase(item_id)
+		refresh()
+		return
+	var reason: String = str(res.get("reason", ""))
+	if reason == "quote_changed" or reason == "duplicate_request":
+		_market_pending.erase(item_id)
+	refresh()
+
+
+func _caravan_request_id(order_id: int) -> String:
+	return "ui_caravan_%d_%d_%d" % [
+		order_id,
+		int(controller.caravan_visit_count),
+		int(controller.finance_ledger.get("next_tx_num", 1)),
+	]
 
 
 func _refresh_market_tab() -> void:
@@ -488,11 +659,14 @@ func _refresh_market_tab() -> void:
 		var item_id: String = str(item_def["id"])
 		var row: Dictionary = _market_row_refs[item_id]
 		var quote: Dictionary = controller.get_market_quote(item_id)
+		_sync_market_quote(item_id, quote)
 		var unit_qty: int = int(quote["unit_qty"])
 		var buy_p: int = int(quote["buy_price"])
 		var sell_p: int = int(quote["sell_price"])
 		var trend: int = int(quote["trend"])
 		var stock: int = int(controller.resources.get(item_id, 0))
+		var space_left: int = InventoryApi.space_left(controller.resources, item_id, int(controller.resource_cap))
+		var bundle_fits: bool = InventoryApi.is_uncapped(item_id) or space_left >= unit_qty
 
 		var name_lbl: Label = row["name_lbl"]
 		var name_txt := "%s ×%d" % [GameData.get_resource_name(item_id), unit_qty]
@@ -521,7 +695,8 @@ func _refresh_market_tab() -> void:
 		var buy_txt := "买 %d金" % buy_p
 		if buy_btn.text != buy_txt:
 			buy_btn.text = buy_txt
-		var can_buy := cur_gold >= buy_p
+		buy_btn.tooltip_text = "" if bundle_fits else "仓库剩余 %d，整捆需要 %d" % [maxi(0, space_left), unit_qty]
+		var can_buy := cur_gold >= buy_p and bundle_fits
 		buy_btn.disabled = not can_buy
 		UITheme.style_button(buy_btn, "primary" if can_buy else "compact")
 
@@ -534,3 +709,164 @@ func _refresh_market_tab() -> void:
 			var can_sell := stock >= unit_qty
 			sell_btn.disabled = not can_sell
 			UITheme.style_button(sell_btn, "gold" if can_sell else "compact")
+
+
+func _refresh_diplomacy_tab() -> void:
+	if diplo_factions_vb == null or controller == null:
+		return
+	var dstate: Dictionary = controller.diplomacy_state if controller.diplomacy_state is Dictionary else Diplomacy.make_default_state()
+	var cur_day: int = int(controller.total_days_survived)
+	var active: Dictionary = dstate.get("active_treaty", {})
+	var sig: String = "%d|%d|%d|%s|%s" % [
+		cur_day,
+		int(controller.resources.get("food", 0)),
+		int(controller.resources.get("stone", 0)),
+		_pending_treaty_faction_id,
+		JSON.stringify(dstate),
+	]
+	if sig == _last_diplo_sig:
+		return
+	_last_diplo_sig = sig
+
+	if active.is_empty():
+		diplo_banner_lbl.text = "当前全镇无生效三日协议（与任一邻邦关系达到 20 即可签约；商队离开期间也可随时查阅与来往）"
+	else:
+		var afid: String = str(active.get("faction_id", ""))
+		var afname: String = str((Diplomacy.FACTIONS.get(afid, {}) as Dictionary).get("name", afid))
+		var left_runs: int = Diplomacy.TREATY_DURATION_DAYS - int(active.get("total_runs", 0))
+		var gap_txt: String = Diplomacy.get_next_delivery_shortfall_text(dstate, controller.resources, int(controller.resource_cap))
+		diplo_banner_lbl.text = "生效协议 #%d【%s】第 %d~%d 天 · 余 %d 次 | 上次：%s | %s" % [
+			int(active.get("id", 0)),
+			afname,
+			int(active.get("start_day", 1)),
+			int(active.get("end_day", 1)),
+			left_runs,
+			str(active.get("last_result", "待交割")),
+			gap_txt,
+		]
+
+	if not _pending_treaty_faction_id.is_empty() and Diplomacy.FACTIONS.has(_pending_treaty_faction_id):
+		var pfdef: Dictionary = Diplomacy.FACTIONS[_pending_treaty_faction_id]
+		diplo_confirm_lbl.text = "确认签署【%s】三日贸易协议？\n• 三日总需求：%s\n• 每日收益：%s（双方仓库均能放下才交割）\n• 生效日：第 %d 天 ~ 第 %d 天（签约当日不扣货）\n• 违约条款：缺货则跳过交割并扣 5 关系；己方仓满则双方不动、关系不变；无论成败均占当日 1 次" % [
+			str(pfdef["name"]),
+			str(pfdef["treaty_total_label"]),
+			str(pfdef["treaty_take_label"]),
+			cur_day + 1,
+			cur_day + Diplomacy.TREATY_DURATION_DAYS,
+		]
+		diplo_confirm_panel.visible = true
+	else:
+		diplo_confirm_panel.visible = false
+
+	for ch in diplo_factions_vb.get_children():
+		ch.queue_free()
+
+	var facs: Dictionary = dstate.get("factions", {})
+	for fid in Diplomacy.FACTION_ORDER:
+		var fdef: Dictionary = Diplomacy.FACTIONS[fid]
+		var fstate: Dictionary = facs.get(fid, {})
+		var is_met: bool = bool(fstate.get("met", false))
+
+		var card := PanelContainer.new()
+		UITheme.style_panel(card, "card")
+		var fvb := VBoxContainer.new()
+		fvb.add_theme_constant_override("separation", 5)
+		card.add_child(fvb)
+
+		var top := HBoxContainer.new()
+		top.add_theme_constant_override("separation", 10)
+		fvb.add_child(top)
+
+		var name_lbl := Label.new()
+		if is_met:
+			name_lbl.text = "%s · 第 %d 天相识 · 关系分：%d / 100" % [
+				str(fdef["name"]),
+				int(fstate.get("met_day", 1)),
+				int(fstate.get("relation", 0)),
+			]
+		else:
+			name_lbl.text = "%s · 尚未结识" % str(fdef["name"])
+		UITheme.style_title_label(name_lbl, 15, Color(1.0, 0.90, 0.46) if is_met else Color(0.70, 0.72, 0.76), 2)
+		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top.add_child(name_lbl)
+
+		if not is_met:
+			var clue_lbl := Label.new()
+			clue_lbl.text = "发现线索：%s" % str(fdef["clue"])
+			clue_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			clue_lbl.add_theme_font_size_override("font_size", 12)
+			clue_lbl.add_theme_color_override("font_color", Color(0.78, 0.84, 0.92))
+			fvb.add_child(clue_lbl)
+			diplo_factions_vb.add_child(card)
+			continue
+
+		var aid_chk: Dictionary = Diplomacy.check_aid(dstate, fid, cur_day, controller.resources)
+		var aid_btn := Button.new()
+		var cd_left: int = int(aid_chk.get("cooldown_left", 0))
+		aid_btn.text = ("冷却中(%d天)" % cd_left) if cd_left > 0 else ("援助 %s (+20关系)" % str(fdef["aid_label"]))
+		aid_btn.focus_mode = Control.FOCUS_NONE
+		aid_btn.disabled = not bool(aid_chk.get("ok", false))
+		UITheme.style_button(aid_btn, "gold" if bool(aid_chk.get("ok", false)) else "wood")
+		var cap_fid_a: String = fid
+		aid_btn.pressed.connect(func() -> void:
+			SfxManager.play_sfx("click", 0.04, -3.0)
+			var res: Dictionary = controller.aid_diplomacy_faction(cap_fid_a)
+			diplo_feedback_lbl.text = str(res.get("message", res.get("reason", "")))
+			_last_diplo_sig = ""
+			refresh()
+		)
+		top.add_child(aid_btn)
+
+		var sign_chk: Dictionary = Diplomacy.check_sign_treaty(dstate, fid)
+		var sign_btn := Button.new()
+		sign_btn.text = "签约三日协议 (%s→%s)" % [str(fdef["treaty_give_label"]), str(fdef["treaty_take_label"])]
+		sign_btn.focus_mode = Control.FOCUS_NONE
+		sign_btn.disabled = not bool(sign_chk.get("ok", false))
+		UITheme.style_button(sign_btn, "primary" if bool(sign_chk.get("ok", false)) else "wood")
+		var cap_fid_s: String = fid
+		sign_btn.pressed.connect(func() -> void:
+			SfxManager.play_sfx("click", 0.04, -3.0)
+			_pending_treaty_faction_id = cap_fid_s
+			_last_diplo_sig = ""
+			refresh()
+		)
+		top.add_child(sign_btn)
+
+		if not active.is_empty() and str(active.get("faction_id", "")) == fid:
+			var tr_lbl := Label.new()
+			tr_lbl.text = "当前协议 #%d（剩余 %d/%d 次）· %s · %s" % [
+				int(active.get("id", 0)),
+				Diplomacy.TREATY_DURATION_DAYS - int(active.get("total_runs", 0)),
+				Diplomacy.TREATY_DURATION_DAYS,
+				str(active.get("last_result", "")),
+				Diplomacy.get_next_delivery_shortfall_text(dstate, controller.resources, int(controller.resource_cap)),
+			]
+			tr_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			tr_lbl.add_theme_font_size_override("font_size", 12)
+			tr_lbl.add_theme_color_override("font_color", Color(0.62, 0.96, 0.72))
+			fvb.add_child(tr_lbl)
+		elif not bool(sign_chk.get("ok", false)):
+			var hint_lbl := Label.new()
+			hint_lbl.text = "签约提示：%s" % str(sign_chk.get("reason", ""))
+			hint_lbl.add_theme_font_size_override("font_size", 12)
+			hint_lbl.add_theme_color_override("font_color", Color(0.84, 0.80, 0.68))
+			fvb.add_child(hint_lbl)
+
+		var hist: Array = fstate.get("history", [])
+		var hist_lbl := Label.new()
+		hist_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		hist_lbl.add_theme_font_size_override("font_size", 11)
+		hist_lbl.add_theme_color_override("font_color", Color(0.84, 0.88, 0.95))
+		if hist.is_empty():
+			hist_lbl.text = "往来账本：暂无交易与援助记录"
+		else:
+			var lines: PackedStringArray = []
+			for hi in range(hist.size() - 1, -1, -1):
+				var h: Dictionary = hist[hi]
+				var rd: int = int(h.get("rel_delta", 0))
+				var rd_str: String = ("关系+%d" % rd) if rd > 0 else (("关系%d" % rd) if rd < 0 else "关系+0")
+				lines.append("• 第%d天｜%s｜%s（当前%d）" % [int(h.get("day", 1)), str(h.get("detail", "")), rd_str, int(h.get("rel_after", 0))])
+			hist_lbl.text = "近期往来账本（最多记 %d 条）：\n%s" % [Diplomacy.HISTORY_CAP, "\n".join(lines)]
+		fvb.add_child(hist_lbl)
+
+		diplo_factions_vb.add_child(card)

@@ -14,8 +14,8 @@
 | 语言 | GDScript，没有插件依赖 |
 | 入口 | `game/project.godot` 的主场景定为 `scenes/title_screen.tscn`，窗口 1280×720 |
 | 渲染 | gl_compatibility，贴图最近过滤关（`textures/canvas_textures/default_texture_filter=0`） |
-| 存档 | 本机 JSON，每 10 秒自动存一次，关窗口再落一次盘 |
-| 测试 | 没有自动测试套件。改完跑导入命令，再开主场景看一遍 |
+| 存档 | 本机 JSON，每 15 秒自动存一次，关窗口或退出时再存 |
+| 测试 | `game/tests/` 有 headless 场景测试，`python tools/run_scenes.py` 可批量跑；改完再开主场景看一遍 |
 
 ## 玩法循环
 
@@ -25,6 +25,32 @@
 4. 夜里怪潮攻镇，墙、防御塔、卫兵和英雄艾伦顶在前面。
 5. 声望够了晋升军阶，领地变大，解锁金矿、晶石等远处资源。
 6. 冬天冻人、夏天干旱，四季都要提前备粮、备水、备衣物。
+
+### 镇民怎样选工作和进修
+
+按 `V` 打开田园面板，选一名成年镇民。个人计划会显示志愿岗位和理由。
+农田、铁矿和面包房先安排你指定的人，再由镇民争取空岗。儿童不参加派工。
+
+每人每天可以从镇库领一次进修金，每次 5 金。换日时，镇民在志愿岗位上工作、
+身体状况良好且经验不足 15 点，就可以花 3 金进修。镇库收回学费，职业经验加 1 点。
+镇民调往分镇后保留余额，回镇后可接着用。镇民离世时，余款退回镇库。
+
+### 镇民怎样开办企业和买面包
+
+按 `V` 选一名成年在岗镇民，可以开办农田、铁矿场或面包房。
+开办时镇库出 10 金。次日起，企业每名当班工人每天付 2 金工资；
+余额不足就不付，不透支。余额不足时可以手动续资 10 金，仍由镇库出。
+
+同一户每天最多买 1 份面包。条件是有营业中的面包房、镇库有面包，
+且一位家庭成员能付 2 金。买成后，面包房和镇库各收 1 金，成员饱食增加。
+工资钱包与进修金分开记账。旧存档不会自动开办企业。
+
+家庭留存也在 `V` 面板设置。选一名成年主镇居民，可以在工资钱包为本户预留
+0、2 或 4 金，默认 0。全户预留额按同户主镇成人的设置相加。
+买面包仍要一位成员能付 2 金，付完不能低于全户预留总额。
+例如全户预留 4 金，户内工资钱包只有 4 金就不买，达到 6 金可以买 1 份。
+设置不转账，进修金分开。分镇居民不参加主镇家庭消费。
+重组家庭按居民 ID 保留个人设置。
 
 ## 开局资源（标准难度）
 
@@ -76,7 +102,7 @@
 
 ## 建筑（34 种，四类）
 
-定义全在 `game_data.gd` 的 `BUILDINGS` 表：造价、耐久、
+`game/content/buildings.gd` 的 `BUILDINGS` 表定义造价、耐久、
 产出和间隔都写死在表里。改数值改这张表。
 
 采集类（自动产出）：
@@ -178,7 +204,7 @@
 ## 商队和市场
 
 商队没到时按 55 秒计时，到了停留 75 秒（`CARAVAN_INTERVAL` 和
-`CARAVAN_STAY_DURATION`，在 `game_controller.gd` 里）。
+`CARAVAN_STAY_DURATION`，在 `game/scripts/controller/scene_state.gd` 里）。
 停留期交订单拿金币和声望。集市建好后，多一条动态行情买卖：
 价格随季节和趋势涨跌，库存不够时按钮点不了，卖出价为 0 时不显示卖钮。
 
@@ -222,6 +248,8 @@ godot --headless --path game --import   # 导入素材，刷缓存
 godot --path game                       # 按 project.godot 开标题画面
 ```
 
+标题画面可选新游戏难度；“继续存档”读到存档才可点，没有时显示“暂无存档”。
+
 无头验一遍主场景能不能跑：
 
 ```powershell
@@ -238,13 +266,16 @@ godot --headless --path game res://scenes/main.tscn --quit-after 120
 | --- | --- |
 | WASD / 方向键 | 移动镜头 |
 | 鼠标左键 | 选建筑、放建筑、拆建筑（拆除退 50% 造价）、拖拽批量建墙 |
-| 鼠标右键 / Esc | 取消选中、退出拆除，或依次关弹出层 |
+| 鼠标右键 | 拖拽镜头；有选中项或拆除状态时先取消 |
+| Esc | 依次关弹出层；空手时开营地菜单 |
 | B | 开关底部建造抽屉 |
 | R | 贵族军阶面板 |
 | M | 商队市场面板 |
 | T | 科技树面板 |
 | G | 英雄驻防面板 |
-| V | 田园面板 |
+| V | 田园面板。选中镇民可看个人计划和进修金 |
+| N | 田园面板的镇民委托页 |
+| J | 镇务所四页：晨报、居民记忆、理财课堂、镇务顾问 |
 | Q / E | 英雄旋风斩 / 战吼 |
 | 空格 | 暂停或恢复时间 |
 | 1 / 2 / 3 | 时间倍速 1× / 2× / 3× |
@@ -253,9 +284,22 @@ godot --headless --path game res://scenes/main.tscn --quit-after 120
 ## 存档
 
 桌面端写 `user://pillowfort_storage.json` 一个 JSON 文件，
-`game/pillowfort/storage.gd` 每 10 秒自动存，关窗口和退出时再存一次。
+`game/scripts/controller/persistence.gd` 每 15 秒自动存一次，
+`game/pillowfort/storage.gd` 在关窗口和退出时再落盘。
+自动存和手动存都先写临时文件、读回确认再替换；存档校验失败
+（版本不符、内容包缺失、建筑无法还原）时保留原档并禁止覆盖，界面弹提示。
 游戏进度键为 `frontier_town_save_v2`，最佳成绩键为 `frontier_town_best_v2`。
+营地菜单的“立即保存进度”失败时不关菜单，本局进度还在，可以再试。
 Web 端有上限（storage.gd 头注释：单键 64 KiB，至多 64 个键，总共 256 KiB）。
+
+## 模型（可选，默认离线）
+
+默认走本机离线规则，不联网也能玩，对话、晨报和经营建议都由本机生成。
+要开远端模型，在营地菜单的“本机模型与离线设置”里先看发送范围再授权；
+只允许已知免费模型，随时可撤销授权并切回离线。
+授权后只发送当前角色可见的脱敏事实、摘要或问题文本，
+不上传完整世界存档和密钥；配置存 `user://ai_config.json`，不进世界存档。
+远端失败或超时自动回退离线。
 
 ## 目录
 
@@ -266,9 +310,12 @@ game/
     title_screen.tscn  标题画面
     main.tscn          主场景（游戏本体）
     entities/          卫兵、英雄、推车、镇民、野兽的实体场景
+  content/              建筑、四季、科技、敌人、军阶等静态表
+  modules/governance/   政策切换和工程建造
   scripts/
-    game_controller.gd  总控制器：生成、 tick、战斗、HUD、存档接线
-    game_data.gd        数据表：建筑、四季、科技、敌人、军阶（自动加载）
+    game_controller.gd  主场景生命周期、新局、帧调度与旧接口
+    controller/         场景状态、分项逻辑、HUD 和存读档
+    game_data.gd        自动加载，转发静态表并保留查询入口
     world_renderer.gd   地形和迷雾图块烘焙、贴地绘制
     world_overlay.gd    灯光、烟、喷淋、水面等特效层
     villager.gd         镇民：需求、干活、躲怪、受伤
@@ -290,9 +337,11 @@ game/LICENSES.txt       第三方包许可清单
 
 ## 开发
 
+先读[拆分后的代码地图与验证命令](docs/architecture/current.md)。接新任务看[第二阶段派工台](docs/workorders/next/README.md)。
+
 - 改数值先找表：建筑 `BUILDINGS`、季节 `SEASONS`、科技
   `TECHNOLOGIES`、敌人 `ENEMY_DEFS`、军阶 `NOBLE_RANKS`，
-  都在 `game/scripts/game_data.gd`。
+  依次在 `game/content/` 下的 `buildings.gd`、`town.gd`、`research.gd`、`encounters.gd`、`ranks.gd`。
 - 加一种建筑：在 `BUILDINGS` 里加一条（id、name、category、
   sprite、cost、max_hp、产出字段），备好精灵图，跑导入。
   上限类建筑还要看它有没有现成字段（pop_cap、storage_cap）。
@@ -300,8 +349,6 @@ game/LICENSES.txt       第三方包许可清单
   在 `_RESOURCE_ICON_PATHS` 里登记路径，不然图标拿不到。
 - 改图前读 `ART_STYLE_GUIDE.md`：新图要对基准图的视角、描边色
   （#2B1C14）、色板值和尺寸，换图后跑导入、截实机图、亲眼核白边。
-- 已知问题：`game_controller.gd` 的按键 match 里 KEY_B 出现两次，
-  第一个开关建造抽屉，第二个（田园面板变体）走不到。
 - `.godot/`、`builds/`、`.zip` 已在 `.gitignore` 里，别提交导出包。
 
 ## 许可

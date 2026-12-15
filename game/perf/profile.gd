@@ -1,9 +1,25 @@
 extends Node
-## Phase profiler for PixelTown. Freezes the live scene, then times each
-## subsystem loop in isolation. Headless only; numbers are CPU time, not GPU.
+## Phase profiler for PixelTown. Freezes the live scene, then times each subsystem
+## loop and each daily-settlement phase in isolation. Headless only; numbers are
+## CPU time, not GPU.
 ##
 ##   godot --headless --path game res://perf/profile.tscn --fixed-fps 60 -- \
-##       --villagers=60 --buildings=120 --enemies=40 --iters=120
+##       --villagers=60 --buildings=120 --enemies=40 --iters=120 \
+##       --seed=20261214
+##
+## Args after `--`:
+##   --iters=N        loop iterations (default 120)
+##   --villagers=N    extra villagers around the town center
+##   --buildings=N    extra production buildings around the town center
+##   --enemies=N      extra enemies away from the town center
+##   --seed=N         fresh-run world seed (also sets GameData.force_world_seed)
+##   --save=PATH      load a JSON save instead of starting fresh; wins over --seed
+##   --static         disable waves and freeze spawned enemies
+##
+## PHASE lines are independent measurements. Do not add a parent block to its child
+## blocks; the controller and day-settlement phases overlap by design.
+
+const EventsOps = preload("res://scripts/controller/events.gd")
 
 var _controller: Node = null
 var _iters := 120
@@ -11,19 +27,49 @@ var _extra_villagers := 0
 var _extra_buildings := 0
 var _extra_enemies := 0
 var _static_scene := false
+var _seed_override := -1
+var _save_path := ""
 
 
 func _ready() -> void:
 	_parse_args()
+	if not _save_path.is_empty():
+		var sf := FileAccess.open(_save_path, FileAccess.READ)
+		if sf != null:
+			var parsed: Variant = JSON.parse_string(sf.get_as_text())
+			sf.close()
+			if parsed is Dictionary:
+				GameData.cached_save_data = parsed as Dictionary
+				GameData.pending_load_save = true
+	else:
+		GameData.pending_load_save = false
+		GameData.cached_save_data = {}
+	if GameData.pending_load_save:
+		GameData.force_world_seed = -1
+	elif _seed_override > 0:
+		GameData.force_world_seed = _seed_override
+		seed(_seed_override)
+	else:
+		GameData.force_world_seed = -1
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	_controller = packed.instantiate()
 	add_child(_controller)
+	GameData.force_world_seed = -1
 	if PillowfortStorage != null:
 		PillowfortStorage.set_process(false)
 	_apply_stress()
 	await get_tree().process_frame
 	await get_tree().process_frame
 	await get_tree().process_frame
+	var meta_line := (
+		"PROFILE_META seed=%d save=%s world_seed=%d "
+		+ "villagers=%d buildings=%d enemies=%d iters=%d"
+	)
+	print(meta_line % [
+		_seed_override, _save_path, int(_controller.world_seed),
+		_controller.villagers.size(), _controller.buildings.size(),
+		_controller.enemies.size(), _iters,
+	])
 	_freeze(_controller)
 	_run()
 
@@ -45,6 +91,10 @@ func _parse_args() -> void:
 				_extra_buildings = maxi(0, int(value))
 			"enemies":
 				_extra_enemies = maxi(0, int(value))
+			"seed":
+				_seed_override = int(value)
+			"save":
+				_save_path = value
 			"static":
 				_static_scene = true
 
@@ -130,6 +180,15 @@ func _time_block(label: String, callable: Callable, iters: int) -> void:
 	print("PHASE %-22s %8.1f us/iter  total=%dms" % [label, float(usec) / float(iters), usec / 1000])
 
 
+## Independent preference check for the search oracle, including ore substitutes.
+func _matches_preference(resource_type: String, preference: String) -> bool:
+	if preference.is_empty():
+		return false
+	return resource_type == preference or (
+		preference == "ore" and resource_type in ["gold_ore", "crystal"]
+	)
+
+
 func _check_resource_search() -> void:
 	if _controller._unlocked_res_dirty:
 		_controller._rebuild_unlocked_res_ids()
@@ -146,7 +205,7 @@ func _check_resource_search() -> void:
 				got_score = pos.distance_squared_to(rn["world_pos"])
 				if bool(rn.get("priority", false)):
 					got_score -= 1960000.0
-				if _controller._res_matches_pref(str(rn["type"]), pref):
+				if _matches_preference(str(rn["type"]), pref):
 					got_score -= 360000.0
 			var want_score := INF
 			for rid in _controller._unlocked_res_ids:
@@ -156,13 +215,21 @@ func _check_resource_search() -> void:
 				var score: float = pos.distance_squared_to(rn["world_pos"])
 				if bool(rn.get("priority", false)):
 					score -= 1960000.0
-				if _controller._res_matches_pref(str(rn["type"]), pref):
+				if _matches_preference(str(rn["type"]), pref):
 					score -= 360000.0
 				want_score = minf(want_score, score)
 			checks += 1
 			if absf(got_score - want_score) > 0.5:
 				mismatches += 1
-	print("RES_CHECK checks=%d mismatches=%d unlocked=%d" % [checks, mismatches, _controller._unlocked_res_ids.size()])
+	print("RES_CHECK checks=%d mismatches=%d unlocked=%d" % [
+		checks, mismatches, _controller._unlocked_res_ids.size(),
+	])
+
+
+func _phase_callable(callback: Callable) -> Callable:
+	var day := int(_controller.total_days_survived)
+	return func() -> void:
+		callback.call(day, {})
 
 
 func _run() -> void:
@@ -179,6 +246,7 @@ func _run() -> void:
 	print("STATES ", states)
 	_check_resource_search()
 	_time_block("controller._process", func() -> void: _controller._process(dt), _iters)
+	_time_block("calendar._tick", func() -> void: _controller._tick_time_and_seasons(dt), _iters)
 	_time_block("_tick_buildings", func() -> void: _controller._tick_buildings(dt), _iters)
 	_time_block("_tick_happiness", func() -> void: _controller._tick_happiness(dt), _iters)
 	_time_block("_tick_taxes", func() -> void: _controller._tick_taxes(dt), _iters)
@@ -246,4 +314,17 @@ func _run() -> void:
 	_time_block("world_renderer", func() -> void: _controller.world_renderer._process(dt), _iters)
 	_time_block("world_overlay", func() -> void: _controller.fx_root._process(dt), _iters)
 	_time_block("storage", func() -> void: PillowfortStorage._process(dt), _iters)
+	_time_block("save.build_dict", func() -> void:
+		_controller._build_save_dict()
+	, maxi(1, _iters / 12))
+	_time_block("save.set_value", func() -> void:
+		PillowfortStorage.set_value(GameData.SAVE_KEY, _controller._build_save_dict())
+	, maxi(1, _iters / 24))
+	var scheduler: RefCounted = EventsOps.build_day_scheduler(_controller)
+	var phases: Array = scheduler.get("_phases")
+	for entry in phases:
+		var phase_id: String = str(entry["id"])
+		var callback: Callable = entry["cb"]
+		_time_block("day.%s" % phase_id, _phase_callable(callback), maxi(1, _iters / 12))
+	print("PROFILE_DONE world_seed=%d iters=%d" % [int(_controller.world_seed), _iters])
 	get_tree().quit()

@@ -1,0 +1,15 @@
+{
+  "id": "chatcmpl-sanitized-001",
+  "object": "chat.completion",
+  "model": "opencode/muse-ember-1.1-free",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "听说上游连续降雨，我想去河边核实一下水位。"
+      },
+      "finish_reason": "stop"
+    }
+  ]
+}

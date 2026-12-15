@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 7,
+  "world_seed": 70707,
+  "difficulty": 1,
+  "resources": {
+    "wood": 48,
+    "stone": 30,
+    "ore": 10,
+    "iron": 2,
+    "tools": 1,
+    "food": 28,
+    "flour": 0,
+    "ration": 4,
+    "water": 26,
+    "gold": 88,
+    "blueprint": 1,
+    "wool": 0,
+    "cloth": 0,
+    "clothes": 4,
+    "fruit": 0,
+    "ale": 2
+  },
+  "morale": 82.5,
+  "tax_rate_index": 1,
+  "wave_number": 1,
+  "year": 1,
+  "season_index": 1,
+  "day_in_season": 3,
+  "total_days_survived": 8,
+  "villager_count": 3,
+  "noble_rank_index": 1,
+  "earned_prestige": 65,
+  "buildings": [
+    {"type": "campfire", "level": 1, "cx": 0, "cy": 0, "hp": 300.0, "target_mode": 0},
+    {"type": "warehouse", "level": 1, "cx": -2, "cy": -1, "hp": 260.0, "target_mode": 0},
+    {"type": "notice_board", "level": 1, "cx": 2, "cy": 0, "hp": 180.0, "target_mode": 0}
+  ]
+}

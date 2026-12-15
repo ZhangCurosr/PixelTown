@@ -1,0 +1,10 @@
+{
+	"id": "demo_bad_json",
+	"version": 1,
+	"compat_range": [7, 8],
+	"dependencies": ["base"],
+	"data": {
+		"crops": [
+			{"id": "demo_bad_json_crop", "name": "坏 JSON 作物"}
+		]
+	}
